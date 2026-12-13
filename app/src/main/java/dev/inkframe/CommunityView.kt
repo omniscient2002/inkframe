@@ -1,0 +1,497 @@
+package dev.inkframe
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.text.InputFilter
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import dev.inkframe.ReaderStyle.dp
+import dev.inkframe.ReaderStyle.pressable
+import dev.inkframe.ReaderStyle.surface
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URI
+
+internal object CommunityLinks {
+    fun configuredSite(override: String?, bundled: String): URI? =
+        runCatching { site(override ?: bundled) }.getOrNull()
+
+    fun site(input: String): URI {
+        val address = runCatching { URI(input.trim()) }.getOrNull()
+        require(address != null && address.scheme.equals("https", ignoreCase = true) &&
+            address.host != null && address.rawUserInfo == null && address.rawQuery == null &&
+            address.rawFragment == null && (address.port == -1 || address.port in 1..65535)) {
+            "Enter a valid HTTPS community address."
+        }
+        return address
+    }
+
+    fun directory(server: URI): URI = route(server, "space/spaces")
+
+    fun people(server: URI): URI = route(server, "user/people")
+
+    fun person(server: URI): URI = route(server, "inkframe/people/profile")
+
+    fun peopleEndpoint(server: URI): URI = route(server, "inkframe/people")
+
+    fun blocks(server: URI): URI = route(server, "inkframe/blocks")
+
+    fun clubEndpoint(server: URI): URI = route(server, "inkframe/clubs")
+
+    fun clubMembers(server: URI): URI = route(server, "inkframe/clubs/members")
+
+    fun clubPosts(server: URI): URI = route(server, "inkframe/clubs/posts")
+
+    fun applications(server: URI): URI = route(server, "inkframe/membership/applications")
+
+    fun membership(server: URI): URI = route(server, "inkframe/membership")
+
+    fun account(server: URI): URI = route(server, "user/account/edit-settings")
+
+    fun notificationSettings(server: URI): URI = route(server, "notification/user")
+
+    fun deleteAccount(server: URI): URI = route(server, "user/account/delete")
+
+    fun inbox(server: URI): URI = route(server, "inkframe/inbox")
+
+    fun discover(server: URI): URI = route(server, "inkframe/discover")
+
+    fun feed(server: URI): URI = route(server, "inkframe/feed")
+
+    fun watch(server: URI): URI = route(server, "inkframe/watch")
+    fun forYou(server: URI): URI = route(server, "inkframe/for-you")
+    fun postSearch(server: URI): URI = route(server, "inkframe/search")
+    fun saved(server: URI): URI = route(server, "inkframe/saved")
+    fun reactions(server: URI): URI = route(server, "inkframe/reactions")
+
+    fun reports(server: URI): URI = route(server, "inkframe/reports")
+
+    fun publishing(server: URI): URI = route(server, "inkframe/publishing")
+
+    fun discussion(server: URI): URI = route(server, "inkframe/discussion")
+
+    fun attachment(server: URI, postId: Long, fileId: Long): URI {
+        require(postId > 0 && fileId > 0)
+        val endpoint = route(server, "inkframe/discussion/attachment").toASCIIString()
+        return URI(endpoint + (if ('?' in endpoint) "&" else "?") + "id=$postId&file=$fileId")
+    }
+
+    private fun route(server: URI, route: String): URI {
+        val base = server.toASCIIString().trimEnd('/')
+        return URI(if (server.path.trimEnd('/').endsWith("/index.php")) {
+            "$base?r=${route.replace("/", "%2F")}"
+        } else {
+            "$base/$route"
+        })
+    }
+
+    fun club(input: String, server: URI): URI {
+        val address = runCatching { URI(input.trim()) }.getOrNull()
+        require(address != null && sameOrigin(address, server) && address.rawFragment == null) {
+            "Use a club link from your connected community."
+        }
+        val query = address.rawQuery
+        require(query == null || humHubQuery.matches(query)) {
+            "Copy the post, profile, or club link from HumHub."
+        }
+        return address
+    }
+
+    fun sameOrigin(address: URI, server: URI): Boolean =
+        address.scheme.equals("https", ignoreCase = true) && address.host != null &&
+            address.rawUserInfo == null && address.host.equals(server.host, ignoreCase = true) &&
+            effectivePort(address) == effectivePort(server)
+
+    private val humHubQuery = Regex("(?:r|id|cguid|contentId)=[A-Za-z0-9_/%.-]+(?:&(?:r|id|cguid|contentId)=[A-Za-z0-9_/%.-]+)*")
+
+    private fun effectivePort(address: URI) = if (address.port == -1) 443 else address.port
+}
+
+internal class CommunityView(
+    private val activity: Activity,
+    private val saveAttachment: (Long, Long, String) -> Unit,
+) : LinearLayout(activity) {
+    private val store = activity.getSharedPreferences("community", Activity.MODE_PRIVATE)
+    private val content = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(activity.dp(20), activity.dp(14), activity.dp(20), activity.dp(24))
+    }
+    private var selected = "Following"
+    private var nativeSite: URI? = null
+    private var native: CommunityContentView? = null
+    private var showingOptions = false
+    private var nativeSection = "Feed"
+    private val setup = ScrollView(activity).apply {
+        isFillViewport = true
+        isVerticalScrollBarEnabled = false
+        addView(content)
+    }
+
+    init {
+        orientation = VERTICAL
+        setBackgroundColor(HomeStyle.background)
+        addView(setup, LayoutParams(-1, 0, 1f))
+    }
+
+    private data class Club(val name: String, val url: String)
+
+    fun render() {
+        val site = activity.connectedCommunity()
+        if (site != null && !showingOptions) {
+            if (native == null || nativeSite != site) showNative(site)
+            else native?.refresh()
+            return
+        }
+        closeNative()
+        setup.visibility = View.VISIBLE
+        renderSetup(site)
+    }
+
+    private fun showNative(site: URI) {
+        closeNative()
+        nativeSite = site
+        setup.visibility = View.GONE
+        val shell = LinearLayout(activity).apply { orientation = VERTICAL }
+        val header = LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(activity.dp(16), activity.dp(6), activity.dp(16), 0)
+            addView(activity.homeText("Community", 28f, face = ReaderStyle.preset.headingFace).apply {
+                isAccessibilityHeading = true
+            }, LayoutParams(0, -2, 1f))
+            addView(activity.communityIconButton(InkIcon.FOLDER, "Discover public files", ::openPublicFiles))
+            addView(activity.communityIconButton(InkIcon.MORE, "Community options") {
+                showingOptions = true
+                render()
+            })
+        }
+        shell.addView(header)
+        val directory = CommunityContentView(
+            activity, site,
+            openClub = { activity.openCommunity(it, web = true) },
+            saveAttachment = saveAttachment,
+            openWebDirectory = { activity.openCommunity(CommunityLinks.directory(site), web = true) },
+            openWebFeed = { activity.openCommunity(site, web = true) },
+            openWebPeople = { activity.openCommunity(CommunityLinks.people(site), web = true) },
+            reconnect = { configure(site) },
+        )
+        native = directory
+        val tabs = LinearLayout(activity).apply {
+            setPadding(activity.dp(12), 0, activity.dp(12), 0)
+        }
+        val buttons = listOf("Feed", "Clubs", "People", "Discover").associateWith { name ->
+            LinearLayout(activity).apply {
+                orientation = VERTICAL
+                val label = activity.homeText(name, 14f, face = "sans-serif-medium").apply {
+                    gravity = Gravity.CENTER
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                val indicator = View(activity).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+                addView(label, LayoutParams(-1, 0, 1f))
+                addView(indicator, LayoutParams(activity.dp(24), activity.dp(2)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+                contentDescription = name
+                background = activity.pressable(HomeStyle.background, 8)
+            }
+        }
+        fun select(section: String) {
+            nativeSection = section
+            buttons.forEach { (name, button) ->
+                button.isSelected = name == section
+                (button.getChildAt(0) as android.widget.TextView)
+                    .setTextColor(if (button.isSelected) HomeStyle.ink else HomeStyle.muted)
+                button.getChildAt(1).setBackgroundColor(if (button.isSelected) HomeStyle.accent else android.graphics.Color.TRANSPARENT)
+            }
+            when (section) {
+                "Clubs" -> directory.showDirectory()
+                "People" -> directory.showPeople()
+                "Discover" -> directory.showDiscover()
+                else -> directory.showFeed()
+            }
+        }
+        buttons.forEach { (key, button) ->
+            button.setOnClickListener { select(key) }
+            tabs.addView(button, LayoutParams(0, activity.dp(48), 1f))
+        }
+        shell.addView(tabs)
+        shell.addView(directory, LayoutParams(-1, 0, 1f))
+        addView(shell, LayoutParams(-1, 0, 1f))
+        select(nativeSection)
+    }
+
+    fun suspendContent() = native?.clear()
+
+    fun backWithinCommunity(): Boolean {
+        if (showingOptions) {
+            showingOptions = false
+            render()
+            return true
+        }
+        return native?.backToDirectory() == true
+    }
+
+    fun closeNative() {
+        native?.close()
+        native = null
+        nativeSite = null
+        if (childCount > 1) removeViewAt(1)
+    }
+
+    private fun renderSetup(site: URI?) {
+        content.removeAllViews()
+        val header = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+        header.addView(activity.homeText("Community", 37f, face = "serif").apply {
+            isAccessibilityHeading = true
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (site != null) {
+            header.addView(action("Settings", outlined = true) { configure(site) },
+                LinearLayout.LayoutParams(-2, activity.dp(48)))
+            header.addView(action("Done", outlined = true) { backWithinCommunity() },
+                LinearLayout.LayoutParams(-2, activity.dp(48)))
+        }
+        content.addView(header)
+        rule()
+        val tabs = LinearLayout(activity)
+        for (name in listOf("Following", "Clubs")) {
+            tabs.addView(activity.homeText(name, 15f, if (name == selected) HomeStyle.accent else HomeStyle.ink,
+                "sans-serif-medium").apply {
+                gravity = Gravity.CENTER
+                isSelected = name == selected
+                isFocusable = true
+                val active = name == selected
+                if (ReaderStyle.preset == ColorPreset.COLOR_BLOCK || ReaderStyle.preset == ColorPreset.COLLECTORS) {
+                    if (active) setTextColor(HomeStyle.onAccent)
+                    background = activity.pressable(if (active) HomeStyle.accent else HomeStyle.surface, 28)
+                } else {
+                    background = android.graphics.drawable.LayerDrawable(arrayOf(
+                        activity.pressable(HomeStyle.background, 5),
+                        activity.surface(if (active) HomeStyle.accent else HomeStyle.rule, 0),
+                    )).apply {
+                        setLayerHeight(1, activity.dp(if (active) 3 else 1))
+                        setLayerGravity(1, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
+                    }
+                }
+                setOnClickListener { selected = name; render() }
+            }, LinearLayout.LayoutParams(0, activity.dp(48), 1f))
+        }
+        content.addView(tabs, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(12) })
+        content.addView(action("Discover public files", outlined = true, run = ::openPublicFiles), LinearLayout.LayoutParams(-1, activity.dp(48)).apply { topMargin = activity.dp(8) })
+        if (site == null) {
+            communityCard(
+                if (selected == "Clubs") "Find your club" else "Follow your community",
+                "Connect to HumHub to join clubs, follow people, and share posts.",
+                "Connect community",
+            ) { configure(null) }
+            if (store.contains("site") &&
+                CommunityLinks.configuredSite(null, activity.getString(R.string.inkframe_community_origin)) != null) {
+                content.addView(action("Use default community", outlined = true, run = ::restoreDefaultCommunity),
+                    LayoutParams(-1, activity.dp(48)))
+            }
+            return
+        }
+        if (selected == "Following") {
+            content.addView(action("Community account", outlined = true) {
+                activity.openCommunity(CommunityLinks.account(site), web = true)
+            }, LayoutParams(-1, activity.dp(48)).apply { topMargin = activity.dp(8) })
+            content.addView(action("Open community tools", outlined = true) {
+                activity.openCommunity(site, web = true)
+            }, LayoutParams(-1, activity.dp(48)))
+            content.addView(action("Notification preferences", outlined = true) {
+                activity.openCommunity(CommunityLinks.notificationSettings(site), web = true)
+            }, LayoutParams(-1, activity.dp(48)))
+            content.addView(action("Delete community account", outlined = true) {
+                AlertDialog.Builder(activity).setTitle("Delete community account")
+                    .setMessage("Continue to your community’s account deletion page. This applies to your online account. Your local library and reading progress stay on this device.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Continue") { _, _ ->
+                        activity.openCommunity(CommunityLinks.deleteAccount(site), web = true)
+                    }.inkShow(DialogPalette.Home)
+            }, LayoutParams(-1, activity.dp(48)))
+            content.addView(action("Share a post or profile link", outlined = true) { shareLink(site) },
+                LinearLayout.LayoutParams(-1, activity.dp(50)).apply { topMargin = activity.dp(8) })
+            return
+        }
+
+        val clubs = clubs()
+        if (clubs.isEmpty()) copy("Save a club link from ${site.host} for quick access here.")
+        clubs.forEach { club ->
+            val uri = runCatching { CommunityLinks.club(club.url, site) }.getOrNull() ?: return@forEach
+            val row = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+            row.addView(action(club.name, outlined = true) { activity.openCommunity(uri) },
+                LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(action("Share", outlined = true) {
+                activity.previewCommunityLink(uri)
+            }.apply { contentDescription = "Share ${club.name} link" }, LinearLayout.LayoutParams(-2, -2))
+            row.addView(action("Remove", outlined = true) {
+                saveClubs(clubs.filterNot { it.url == club.url })
+                render()
+            }.apply { contentDescription = "Remove ${club.name} shortcut" }, LinearLayout.LayoutParams(-2, -2))
+            content.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(6) })
+        }
+        content.addView(action("Browse clubs") {
+            nativeSection = "Clubs"
+            backWithinCommunity()
+        },
+            LinearLayout.LayoutParams(-1, activity.dp(52)).apply { topMargin = activity.dp(14) })
+        if (clubs.size < 24) content.addView(action("Save a club link", outlined = true) { addClub(site) },
+            LinearLayout.LayoutParams(-1, activity.dp(50)).apply { topMargin = activity.dp(8) })
+    }
+
+    private fun openPublicFiles() {
+        activity.startActivity(android.content.Intent(activity, PublicCatalogActivity::class.java))
+    }
+
+    private fun communityCard(title: String, detail: String, button: String, open: () -> Unit) {
+        val fill = if (ReaderStyle.preset == ColorPreset.COLOR_BLOCK) 0xffffdc54.toInt() else HomeStyle.surface
+        val ink = readableOn(fill)
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = activity.surface(fill, 14, HomeStyle.rule)
+            setPadding(activity.dp(16), activity.dp(18), activity.dp(16), activity.dp(16))
+            addView(activity.homeText(title, 26f, ink, "serif"))
+            addView(activity.homeText(detail, 15f, ink), LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = activity.dp(7)
+            })
+            addView(action(button, run = open), LinearLayout.LayoutParams(-1, activity.dp(48)).apply {
+                topMargin = activity.dp(14)
+            })
+        }
+        content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(18) })
+    }
+
+    private fun restoreDefaultCommunity() {
+        store.edit().remove("site").apply()
+        showingOptions = false
+        render()
+    }
+
+    private fun configure(current: URI?) {
+        val form = form()
+        val address = field(form, "HTTPS community address", current?.toString().orEmpty(), url = true)
+        val builder = AlertDialog.Builder(activity).setTitle("Connect community").setView(form)
+            .setMessage("Enter the address provided by your club. Use your community account to sign in inside Inkframe.")
+            .setNegativeButton("Cancel", null).setPositiveButton("Connect", null)
+        if (current != null) builder.setNeutralButton("Disconnect") { _, _ ->
+            store.edit().putString("site", "").remove("clubs").apply()
+            showingOptions = false
+            render()
+        }
+        val dialog = builder.inkShow(DialogPalette.Home)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val site = runCatching { CommunityLinks.site(address.text.toString()) }.getOrElse {
+                address.error = it.message
+                return@setOnClickListener
+            }
+            val retained = clubs().filter { runCatching { CommunityLinks.club(it.url, site) }.isSuccess }
+            store.edit().putString("site", site.toString()).putString("clubs", encode(retained)).apply()
+            dialog.dismiss()
+            showingOptions = false
+            render()
+        }
+    }
+
+    private fun addClub(site: URI) {
+        val form = form()
+        val name = field(form, "Club name", "", url = false)
+        val address = field(form, "Club link", "", url = true)
+        val dialog = AlertDialog.Builder(activity).setTitle("Save a club link").setView(form)
+            .setNegativeButton("Cancel", null).setPositiveButton("Save", null).inkShow(DialogPalette.Home)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val title = name.text.toString().trim()
+            if (title.isEmpty()) {
+                name.error = "Enter a club name."
+                return@setOnClickListener
+            }
+            val url = runCatching { CommunityLinks.club(address.text.toString(), site).toString() }.getOrElse {
+                address.error = it.message
+                return@setOnClickListener
+            }
+            saveClubs((clubs().filterNot { it.url == url } + Club(title, url)).take(24))
+            dialog.dismiss()
+            render()
+        }
+    }
+
+    private fun shareLink(site: URI) {
+        val form = form()
+        val link = field(form, "HumHub post or profile link", "", url = true)
+        val dialog = AlertDialog.Builder(activity).setTitle("Share from HumHub")
+            .setMessage("Copy a post or profile link from HumHub and paste it here.")
+            .setView(form).setNegativeButton("Cancel", null)
+            .setPositiveButton("Preview", null).inkShow(DialogPalette.Home)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val address = runCatching { CommunityLinks.club(link.text.toString(), site) }.getOrElse {
+                link.error = it.message
+                return@setOnClickListener
+            }
+            dialog.dismiss()
+            activity.previewCommunityLink(address)
+        }
+    }
+
+    private fun clubs(): List<Club> = runCatching {
+        val data = JSONArray(store.getString("clubs", "[]"))
+        List(data.length().coerceAtMost(24)) { index ->
+            val club = data.getJSONObject(index)
+            Club(club.getString("name"), club.getString("url"))
+        }
+    }.getOrDefault(emptyList())
+
+    private fun encode(clubs: List<Club>) = JSONArray().apply {
+        clubs.forEach { put(JSONObject().put("name", it.name).put("url", it.url)) }
+    }.toString()
+
+    private fun saveClubs(clubs: List<Club>) {
+        store.edit().putString("clubs", encode(clubs)).apply()
+    }
+
+    private fun copy(value: String) {
+        content.addView(activity.homeText(value, 15f, HomeStyle.muted),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(10) })
+    }
+
+    private fun rule() {
+        content.addView(View(activity).apply { setBackgroundColor(HomeStyle.rule) },
+            LinearLayout.LayoutParams(-1, activity.dp(1)).apply { topMargin = activity.dp(12) })
+    }
+
+    private fun form() = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(activity.dp(20), 0, activity.dp(20), 0)
+    }
+
+    private fun field(form: LinearLayout, label: String, value: String, url: Boolean) = EditText(activity).apply {
+        hint = label
+        contentDescription = label
+        inputType = InputType.TYPE_CLASS_TEXT or if (url) InputType.TYPE_TEXT_VARIATION_URI else InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        setSingleLine()
+        filters = arrayOf(InputFilter.LengthFilter(if (url) 2048 else 70))
+        setText(value)
+        form.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
+    }
+
+    private fun action(label: String, outlined: Boolean = false, run: () -> Unit) =
+        activity.homeText(label, 15f, if (outlined) HomeStyle.accent else HomeStyle.onAccent, "sans-serif-medium").apply {
+            gravity = Gravity.CENTER
+            minHeight = activity.dp(48)
+            setPadding(activity.dp(10), 0, activity.dp(10), 0)
+            isFocusable = true
+            background = if (outlined) activity.surface(HomeStyle.background, 7, HomeStyle.rule)
+                else activity.pressable(HomeStyle.accent, 7)
+            setOnClickListener { run() }
+        }
+}
+
+internal fun android.content.Context.communityIconButton(icon: InkIcon, label: String, run: () -> Unit) =
+    android.widget.ImageButton(this).apply {
+        val touchSize = dp(48)
+        layoutParams = LinearLayout.LayoutParams(touchSize, touchSize)
+        scaleType = android.widget.ImageView.ScaleType.CENTER
+        background = pressable(HomeStyle.background, 10)
+        setImageDrawable(InkIconDrawable(icon, HomeStyle.ink, dp(22)))
+        contentDescription = label
+        tooltipText = label
+        setOnClickListener { run() }
+    }

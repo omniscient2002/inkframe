@@ -1,0 +1,4 @@
+services:
+  humhub:
+    ports:
+      - "127.0.0.1:${INKFRAME_STAGE_PORT:-18766}:80"

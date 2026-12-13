@@ -1,0 +1,7 @@
+{
+    "id": "inkframe",
+    "name": "Inkframe Community",
+    "description": "Member-scoped club discovery for Inkframe.",
+    "version": "0.1.0",
+    "humhub": {"minVersion": "1.19"}
+}

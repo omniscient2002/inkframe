@@ -1,0 +1,74 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <application android:name=".InkframeApplication" android:label="Inkframe" android:icon="@drawable/icon_gold" android:allowBackup="false"
+        android:enableOnBackInvokedCallback="false" android:theme="@style/InkframeDark">
+        <service android:name=".AudioPlaybackService" android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <activity android:name=".ReaderActivity" android:exported="true" android:launchMode="singleTop" />
+        <activity android:name=".CommunityActivity" android:exported="false" />
+        <activity android:name=".PublicCatalogActivity" android:exported="false" />
+        <activity android:name=".SharedLibraryActivity" android:exported="false" />
+        <provider android:name=".SharedDownloadProvider" android:authorities="${applicationId}.shared-downloads"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/shared_download_paths" />
+        </provider>
+        <activity android:name=".VideoLibraryActivity" android:exported="false"
+            android:supportsPictureInPicture="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" />
+        <activity android:name=".MusicLibraryActivity" android:exported="false" />
+        <activity-alias android:name=".ReceiveMusicSession" android:targetActivity=".MusicLibraryActivity"
+            android:exported="true" android:label="Resume in Inkframe">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.inkframe.music-session+json" />
+            </intent-filter>
+        </activity-alias>
+        <provider android:name=".MusicSessionShareProvider" android:authorities="${applicationId}.music-sessions"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/music_session_share_paths" />
+        </provider>
+        <service android:name=".MusicPlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback">
+            <intent-filter><action android:name="androidx.media3.session.MediaSessionService" /></intent-filter>
+        </service>
+        <activity-alias android:name=".LauncherGold" android:targetActivity=".ReaderActivity"
+            android:enabled="true" android:exported="true" android:icon="@drawable/icon_gold">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherRose" android:targetActivity=".ReaderActivity"
+            android:enabled="false" android:exported="true" android:icon="@drawable/icon_rose">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherOcean" android:targetActivity=".ReaderActivity"
+            android:enabled="false" android:exported="true" android:icon="@drawable/icon_ocean">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherForest" android:targetActivity=".ReaderActivity"
+            android:enabled="false" android:exported="true" android:icon="@drawable/icon_forest">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherViolet" android:targetActivity=".ReaderActivity"
+            android:enabled="false" android:exported="true" android:icon="@drawable/icon_violet">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+    </application>
+</manifest>
