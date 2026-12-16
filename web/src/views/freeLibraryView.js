@@ -1,8 +1,8 @@
 // Unified Free Library View — matches Android FreeLibraryActivity 1:1 (Books · Comics · Audiobooks).
 import { CATALOGS } from '../../data/catalogs.js';
 import { esc, formatBytes, initialsOf, openModal, toast } from '../config.js';
-import { fetchRssXml, parseRssEpisodes, searchFreeAudiobooksLive, searchFreeBooksLive } from '../services/api.js?v=2';
-import { playTrack } from '../services/audioPlayer.js?v=2';
+import { fetchRssXml, parseRssEpisodes, searchFreeAudiobooksLive, searchFreeBooksLive } from '../services/api.js?v=3';
+import { playTrack } from '../services/audioPlayer.js?v=3';
 
 let activeTab = 'books';
 let activeGenre = 'All';

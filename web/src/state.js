@@ -1,12 +1,14 @@
 // Centralized Inkframe state persisted to localStorage — mirrors Android SharedPreferences ("reader").
-import { applyInkframePalette } from './theme.js';
+import { applyInkframePalette } from './theme.js?v=3';
 
-const KEY = 'inkframe_web_state_v2';
+const KEY = 'inkframe_web_state_v3';
 
 const defaultState = {
-  colorPreset: 'KYOTO_KINTSUGI', // Rich dark Inkframe default matching Android dark feel; all 18 presets selectable in Settings!
+  colorPreset: 'MONOCHROME', // Exact match to user's Pixel 7 (Monochrome + #D97706 custom accent + sans-serif-black!)
   themeMode: 'system', // 'system' | 'light' | 'dark'
-  oledBlack: false,
+  oledBlack: true,
+  customAccent: '#D97706',
+  customHeading: 'sans-serif-black',
   region: (navigator.language || '').toUpperCase().includes('IN') ? 'IN' : 'US',
   profile: {
     name: 'Alex Reader',
@@ -28,7 +30,14 @@ const defaultState = {
   ],
   wishlist: [],
   notes: [],
-  recentItem: null, // { kind, title, subtitle, progress, route }
+  recentItem: {
+    kind: 'books',
+    title: 'Pride and Prejudice',
+    subtitle: 'Chapter 2',
+    progress: 22,
+    coverUrl: 'https://www.gutenberg.org/cache/epub/1342/pg1342.cover.medium.jpg',
+    route: '#/free-library?tab=books',
+  },
   partners: {
     libroFmAffiliateId: '',
     playBooksPartnerToken: '',
@@ -78,14 +87,16 @@ export function subscribe(fn) {
 }
 
 export function applyCurrentAppearance() {
-  return applyInkframePalette(state.colorPreset, state.themeMode, state.oledBlack);
+  return applyInkframePalette(state.colorPreset, state.themeMode, state.oledBlack, state.customAccent, state.customHeading);
 }
 
-export function setAppearance({ colorPreset, themeMode, oledBlack }) {
+export function setAppearance({ colorPreset, themeMode, oledBlack, customAccent, customHeading }) {
   updateState((s) => {
     if (colorPreset !== undefined) s.colorPreset = colorPreset;
     if (themeMode !== undefined) s.themeMode = themeMode;
     if (oledBlack !== undefined) s.oledBlack = Boolean(oledBlack);
+    if (customAccent !== undefined) s.customAccent = customAccent;
+    if (customHeading !== undefined) s.customHeading = customHeading;
   });
   return applyCurrentAppearance();
 }

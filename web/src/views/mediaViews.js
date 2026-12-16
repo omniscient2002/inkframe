@@ -1,8 +1,8 @@
 // Podcasts (105), Spotify-style Live Radio (81 incl. 24 India), and Essential Daily Reading (68).
 import { CATALOGS } from '../../data/catalogs.js';
 import { esc, initialsOf, openModal, toast } from '../config.js';
-import { fetchRssXml, parseRssArticles, parseRssEpisodes } from '../services/api.js?v=2';
-import { playTrack } from '../services/audioPlayer.js?v=2';
+import { fetchRssXml, parseRssArticles, parseRssEpisodes } from '../services/api.js?v=3';
+import { playTrack } from '../services/audioPlayer.js?v=3';
 
 let podCat = 'All';
 let podQuery = '';

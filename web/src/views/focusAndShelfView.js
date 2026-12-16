@@ -1,6 +1,6 @@
 // Deep Focus Studio (Background-safe Pomodoro + 12 Ambient Soundscapes matching Android FocusStudioActivity).
 import { esc, formatClock, toast } from '../config.js';
-import { getState, updateState } from '../state.js?v=2';
+import { getState, updateState } from '../state.js?v=3';
 
 let focusEndAt = 0;
 let focusRemainingSec = 25 * 60;

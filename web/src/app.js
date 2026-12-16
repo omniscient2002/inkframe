@@ -1,18 +1,18 @@
 // Inkframe Web App Bootstrapper — 1:1 Android Shell (Top Bar + 4 Bottom Destinations + Draggable Note FAB).
-import { initPlayerBar } from './components/playerBar.js?v=2';
-import { initStickyNotes } from './components/stickyNotes.js?v=2';
+import { initPlayerBar } from './components/playerBar.js?v=3';
+import { initStickyNotes } from './components/stickyNotes.js?v=3';
 import { esc, toast } from './config.js';
-import { iconSvg } from './icons.js';
-import { checkBackendHealth, syncRemotePartners } from './services/api.js?v=2';
-import { openLocalFile } from './services/localReader.js?v=2';
-import { applyCurrentAppearance, getState, registerLocalFile } from './state.js?v=2';
-import { renderActivityView, renderProfileView, renderSettingsView } from './views/accountViews.js?v=2';
-import { renderBookstoreView } from './views/bookstoreView.js?v=2';
-import { renderCommunityView } from './views/communityView.js?v=2';
-import { renderFocusView } from './views/focusAndShelfView.js?v=2';
-import { renderFreeLibraryView } from './views/freeLibraryView.js?v=2';
-import { renderHomeView } from './views/homeView.js?v=2';
-import { renderFeedsView, renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=2';
+import { iconSvg } from './icons.js?v=3';
+import { checkBackendHealth, syncRemotePartners } from './services/api.js?v=3';
+import { openLocalFile } from './services/localReader.js?v=3';
+import { applyCurrentAppearance, getState, registerLocalFile } from './state.js?v=3';
+import { renderActivityView, renderProfileView, renderSettingsView } from './views/accountViews.js?v=3';
+import { renderBookstoreView } from './views/bookstoreView.js?v=3';
+import { renderCommunityView } from './views/communityView.js?v=3';
+import { renderFocusView } from './views/focusAndShelfView.js?v=3';
+import { renderFreeLibraryView } from './views/freeLibraryView.js?v=3';
+import { renderHomeView } from './views/homeView.js?v=3';
+import { renderFeedsView, renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=3';
 import {
   renderAudiobooksShelf,
   renderBooksShelf,
@@ -22,7 +22,7 @@ import {
   renderMusicShelf,
   renderSharedView,
   renderVideosShelf,
-} from './views/shelvesView.js?v=2';
+} from './views/shelvesView.js?v=3';
 
 const DESTINATIONS = [
   { id: 'home', hash: '#/home', label: 'Library', icon: 'book' },
@@ -70,9 +70,9 @@ function renderChrome() {
 
   if (topbar) {
     if (activeId === 'home') {
-      // Exact Android Library Home header: right-aligned Search + Import icons
+      // Exact Android Library Home header: left "Inkframe" wordmark + right Search & Import icons
       topbar.innerHTML = `
-        <div class="topbar-title-wrap"></div>
+        <div class="topbar-title-wrap"><span class="inkframe-wordmark">Inkframe</span></div>
         <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library" title="Search">${iconSvg('search', 22)}</button>
         <button type="button" class="ink-icon-btn" id="tb-import" aria-label="Import files" title="Import files">${iconSvg('import', 22)}</button>
       `;

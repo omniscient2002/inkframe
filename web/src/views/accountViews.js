@@ -1,8 +1,8 @@
 // Exact Android Destination Tabs: Activity (JournalView), Profile (ProfileView), and Settings (18 ColorPresets)!
 import { esc, getApiBaseUrl, setApiBaseUrl, toast } from '../config.js';
-import { checkBackendHealth } from '../services/api.js?v=2';
-import { getState, localShelfFiles, setAppearance, updateState } from '../state.js?v=2';
-import { COLOR_PRESETS } from '../theme.js';
+import { checkBackendHealth } from '../services/api.js?v=3';
+import { getState, localShelfFiles, setAppearance, updateState } from '../state.js?v=3';
+import { COLOR_PRESETS, CUSTOM_ACCENT_SWATCHES } from '../theme.js?v=3';
 
 export function renderActivityView(root) {
   const s = getState();
@@ -125,6 +125,24 @@ export function renderSettingsView(root, onThemeChanged) {
         <span style="color:var(--accent);font-weight:700">${s.oledBlack ? 'ON' : 'OFF'}</span>
       </button>
 
+      <div class="settings-sec">Custom Theme Studio</div>
+      <div class="settings-row" style="flex-direction:column;align-items:stretch;gap:8px">
+        <div class="settings-row-title">Custom Accent Color</div>
+        <div class="chips-row" style="margin:0;padding:0">
+          ${CUSTOM_ACCENT_SWATCHES.map((sw) => `
+            <button type="button" class="chip ${(s.customAccent || '').toUpperCase() === sw.hex.toUpperCase() ? 'active' : ''}" data-accent-hex="${sw.hex}">
+              ${sw.hex ? `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${sw.hex};margin-right:5px;vertical-align:middle"></span>` : ''}${sw.label}
+            </button>
+          `).join('')}
+        </div>
+        <div class="settings-row-title" style="margin-top:4px">Heading Typography</div>
+        <div class="chips-row" style="margin:0;padding:0">
+          ${[['sans-serif-black', 'Bold Sans'], ['serif', 'Editorial Serif'], ['', 'Theme Default']].map(([val, lbl]) => `
+            <button type="button" class="chip ${(s.customHeading || '') === val ? 'active' : ''}" data-head-face="${val}">${lbl}</button>
+          `).join('')}
+        </div>
+      </div>
+
       <div class="settings-sec">Inkframe Theme (${COLOR_PRESETS.length} Android Presets)</div>
       ${COLOR_PRESETS.map((p) => `
         <button type="button" class="settings-row ${s.colorPreset === p.id ? 'selected' : ''}" data-preset="${p.id}">
@@ -166,6 +184,12 @@ export function renderSettingsView(root, onThemeChanged) {
       setAppearance({ oledBlack: !getState().oledBlack });
       onThemeChanged?.();
       paint();
+    });
+    root.querySelectorAll('[data-accent-hex]').forEach((b) => {
+      b.onclick = () => { setAppearance({ customAccent: b.getAttribute('data-accent-hex') }); onThemeChanged?.(); paint(); };
+    });
+    root.querySelectorAll('[data-head-face]').forEach((b) => {
+      b.onclick = () => { setAppearance({ customHeading: b.getAttribute('data-head-face') }); onThemeChanged?.(); paint(); };
     });
     root.querySelectorAll('[data-preset]').forEach((b) => {
       b.onclick = () => {

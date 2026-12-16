@@ -1,10 +1,10 @@
 // Exact Android Shelf Views: Comics, Books, Audiobooks, Music, Videos, Collections, Shared & Global Search!
 import { CATALOGS } from '../../data/catalogs.js';
 import { esc, formatBytes, openModal, toast } from '../config.js';
-import { iconSvg } from '../icons.js';
-import { playTrack } from '../services/audioPlayer.js?v=2';
-import { openLocalFile } from '../services/localReader.js?v=2';
-import { getState, localShelfFiles, registerLocalFile, updateState } from '../state.js?v=2';
+import { iconSvg } from '../icons.js?v=3';
+import { playTrack } from '../services/audioPlayer.js?v=3';
+import { openLocalFile } from '../services/localReader.js?v=3';
+import { getState, localShelfFiles, registerLocalFile, updateState } from '../state.js?v=3';
 
 function renderLocalMediaShelf(root, { bucket, title, emptyTitle, emptyDetail, accept, freeRoute, freeLabel, storeRoute }) {
   function paint() {

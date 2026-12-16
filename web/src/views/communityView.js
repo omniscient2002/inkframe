@@ -7,7 +7,7 @@ import {
   fetchDiscussion,
   postCommunityReply,
   voteCommunityPost,
-} from '../services/api.js?v=2';
+} from '../services/api.js?v=3';
 
 let sortMode = 'hot';
 

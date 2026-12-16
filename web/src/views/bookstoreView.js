@@ -1,8 +1,8 @@
 // 100% Digital-Only Bookstore View — matches Android BookstoreActivity 1:1.
 import { CATALOGS } from '../../data/catalogs.js';
 import { esc, initialsOf, openModal, toast } from '../config.js';
-import { buildDigitalOffers, searchStoreLive, trackReferralClick } from '../services/api.js?v=2';
-import { getState, isWishlisted, toggleWishlist, updateState } from '../state.js?v=2';
+import { buildDigitalOffers, searchStoreLive, trackReferralClick } from '../services/api.js?v=3';
+import { getState, isWishlisted, toggleWishlist, updateState } from '../state.js?v=3';
 
 let activeTab = 'book';
 let activeCategory = 'All';

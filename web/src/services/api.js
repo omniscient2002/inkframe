@@ -1,6 +1,6 @@
 // Unified API & Live Discovery Client with in-memory TTL caching, timeout protection, and RSS/Atom parser.
 import { getApiBaseUrl } from '../config.js';
-import { getState, updateState } from '../state.js?v=2';
+import { getState, updateState } from '../state.js?v=3';
 
 const memCache = new Map(); // key -> { data, exp }
 

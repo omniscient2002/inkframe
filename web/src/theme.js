@@ -1,4 +1,4 @@
-// Exact 1:1 port of Android Inkframe's AppPalette.kt (all 18 ColorPresets + PaletteArea blending + OLED Black).
+// Exact 1:1 port of Android Inkframe's AppPalette.kt + ThemeStudio custom accent & heading typography.
 
 export const COLOR_PRESETS = [
   { id: 'MONOCHROME', label: 'Monochrome', desc: 'Porcelain, black and artwork', heading: 'sans-black', darkShell: false,
@@ -57,6 +57,16 @@ export const COLOR_PRESETS = [
     cats: ['#000000', '#111111', '#222222', '#111111', '#000000', '#1a1a1a', '#262626'] },
 ];
 
+export const CUSTOM_ACCENT_SWATCHES = [
+  { label: 'Default', hex: '' },
+  { label: 'Burnished Amber', hex: '#D97706' },
+  { label: 'Cobalt Ink', hex: '#1D4ED8' },
+  { label: 'Terracotta', hex: '#C25438' },
+  { label: 'Emerald Pine', hex: '#0F766E' },
+  { label: 'Royal Violet', hex: '#7C3AED' },
+  { label: 'Crimson Rose', hex: '#BE123C' },
+];
+
 function hexToRgb(hex) {
   const h = hex.replace('#', '');
   return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
@@ -94,7 +104,8 @@ export function getPresetById(id) {
   return COLOR_PRESETS.find((p) => p.id === id) || COLOR_PRESETS[0];
 }
 
-export function resolvePalette(presetId, mode = 'system', oledBlack = false) {
+// Exact match to AppPalette.kt PaletteArea.accentFor(preset) lines 101-118!
+export function resolvePalette(presetId, mode = 'system', oledBlack = false, customAccent = '', customHeading = '') {
   const preset = getPresetById(presetId);
   const light = mode === 'light' || (mode === 'system' && !preset.darkShell);
   const dark = !light;
@@ -108,15 +119,27 @@ export function resolvePalette(presetId, mode = 'system', oledBlack = false) {
     : (light !== preset.darkShell ? preset.shellSurface : (light ? '#eeece5' : '#232629'));
 
   let accent = preset.shellAccent;
-  if (light && preset.darkShell) accent = '#006577';
-  else if (dark && !preset.darkShell) accent = preset.id === 'MONOCHROME' ? '#ffffff' : blendHex('#ffffff', preset.shellAccent, 0.35);
+  if (customAccent && /^#[0-9a-f]{6}$/i.test(customAccent.trim())) {
+    let tint = customAccent.trim();
+    const toward = light ? '#000000' : '#ffffff';
+    const base = light ? '#f4f2ec' : '#121316';
+    let guard = 0;
+    while (contrastRatio(tint, base) < 4.5 && guard++ < 8) {
+      tint = blendHex(tint, toward, 0.18);
+    }
+    accent = tint;
+  } else if (light && preset.darkShell) {
+    accent = '#006577';
+  } else if (dark && !preset.darkShell) {
+    accent = preset.id === 'MONOCHROME' ? '#ffffff' : blendHex('#ffffff', preset.shellAccent, 0.35);
+  }
 
   const ink = dark ? '#f8f4eb' : '#121212';
   const muted = dark ? '#ccc4bc' : '#4d4c48';
   const rule = blendHex(bg, muted, 0.28);
   const onAccent = readableOn(accent);
 
-  return { preset, light, dark, bg, surface, accent, onAccent, ink, muted, rule };
+  return { preset, light, dark, bg, surface, accent, onAccent, ink, muted, rule, customHeading };
 }
 
 export function tileStyleForCategory(palette, catIndex) {
@@ -128,8 +151,8 @@ export function tileStyleForCategory(palette, catIndex) {
   return { fill, fg, marker };
 }
 
-export function applyInkframePalette(presetId, mode = 'system', oledBlack = false) {
-  const p = resolvePalette(presetId, mode, oledBlack);
+export function applyInkframePalette(presetId, mode = 'system', oledBlack = false, customAccent = '', customHeading = '') {
+  const p = resolvePalette(presetId, mode, oledBlack, customAccent, customHeading);
   const root = document.documentElement.style;
   root.setProperty('--bg', p.bg);
   root.setProperty('--surface', p.surface);
@@ -149,10 +172,11 @@ export function applyInkframePalette(presetId, mode = 'system', oledBlack = fals
   root.setProperty('--notes', p.preset.cats[6]);
   root.setProperty('--radio', p.preset.cats[3]);
 
-  const headingFont = p.preset.heading === 'serif'
+  const effectiveHead = customHeading || p.preset.heading;
+  const headingFont = effectiveHead === 'serif'
     ? "Georgia, 'Iowan Old Style', 'Palatino Linotype', serif"
     : "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
-  const headingWeight = p.preset.heading === 'sans-black' ? '800' : '700';
+  const headingWeight = (effectiveHead === 'sans-black' || effectiveHead === 'sans-serif-black') ? '900' : '700';
   root.setProperty('--font-heading', headingFont);
   root.setProperty('--weight-heading', headingWeight);
 
