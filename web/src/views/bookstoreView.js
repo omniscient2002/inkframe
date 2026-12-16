@@ -1,15 +1,22 @@
-// 100% Digital-Only Bookstore View (eBooks · Comics & Manga · Audiobooks · Wishlist).
+// 100% Digital-Only Bookstore View — matches Android BookstoreActivity 1:1.
 import { CATALOGS } from '../../data/catalogs.js';
 import { esc, initialsOf, openModal, toast } from '../config.js';
-import { buildDigitalOffers, searchStoreLive, trackReferralClick } from '../services/api.js';
-import { getState, isWishlisted, toggleWishlist, updateState } from '../state.js';
+import { buildDigitalOffers, searchStoreLive, trackReferralClick } from '../services/api.js?v=2';
+import { getState, isWishlisted, toggleWishlist, updateState } from '../state.js?v=2';
 
-let activeTab = 'book'; // 'book' | 'comic' | 'audiobook' | 'wishlist'
+let activeTab = 'book';
 let activeCategory = 'All';
 let searchQuery = '';
 let liveResults = null;
 
-export function renderBookstoreView(root) {
+export function renderBookstoreView(root, params) {
+  const reqTab = params?.get('tab')?.toLowerCase();
+  if (reqTab && ['book', 'comic', 'audiobook', 'wishlist'].includes(reqTab)) {
+    activeTab = reqTab;
+    activeCategory = 'All';
+    liveResults = null;
+  }
+
   function categoriesFor(tab) {
     if (tab === 'wishlist') return [];
     const items = CATALOGS.storeTitles.filter((t) => t.format === tab);
@@ -29,17 +36,12 @@ export function renderBookstoreView(root) {
     const cats = categoriesFor(activeTab);
 
     root.innerHTML = `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">Digital Bookstore</h1>
-          <p class="page-sub">100% digital eBooks, Comics &amp; Manga, and Audiobooks — zero shipping, instant access.</p>
-        </div>
-        <button type="button" class="btn btn-secondary btn-sm" id="bs-partners-btn">Partners (${s.referralClicks || 0} clicks)</button>
-      </div>
-
       <div class="ribbon-note">
-        <span>Region: <b>${s.region === 'IN' ? 'India' : 'Global'}</b> · Digital partner links support Inkframe</span>
-        <button type="button" class="btn btn-secondary btn-sm" id="bs-region-toggle">Switch to ${s.region === 'IN' ? 'Global' : 'India'}</button>
+        <span>100% Digital · ${s.region === 'IN' ? 'India' : 'Global'} store</span>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="btn btn-secondary btn-sm" id="bs-region-toggle">${s.region === 'IN' ? 'Switch US' : 'Switch India'}</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="bs-partners-btn">Partners</button>
+        </div>
       </div>
 
       <div class="tabs-row">
@@ -51,7 +53,7 @@ export function renderBookstoreView(root) {
 
       ${activeTab !== 'wishlist' ? `
         <form class="search-row" id="bs-search-form">
-          <input class="input" id="bs-search-input" value="${esc(searchQuery)}" placeholder="Search millions of latest eBooks, manga &amp; audiobooks…" />
+          <input class="input" id="bs-search-input" value="${esc(searchQuery)}" placeholder="Search millions of eBooks, manga &amp; audiobooks…" />
           <button type="submit" class="btn btn-primary">Search</button>
           ${liveResults ? `<button type="button" class="btn btn-secondary" id="bs-clear">Clear</button>` : ''}
         </form>
@@ -60,7 +62,7 @@ export function renderBookstoreView(root) {
         </div>
       ` : ''}
 
-      <div class="media-grid">
+      <div class="cards-stack">
         ${list.map((item, idx) => {
           const saved = isWishlisted(item.id);
           const color = item.format === 'comic' ? 'var(--comics)' : item.format === 'audiobook' ? 'var(--audio)' : 'var(--books)';
@@ -83,7 +85,7 @@ export function renderBookstoreView(root) {
               </div>
             </article>
           `;
-        }).join('') || `<div class="loading-shell">${activeTab === 'wishlist' ? 'Your wishlist is empty. Tap Save on any title.' : 'No titles found.'}</div>`}
+        }).join('') || `<div class="loading-shell">${activeTab === 'wishlist' ? 'Your wishlist is empty.' : 'No titles found.'}</div>`}
       </div>
     `;
 
@@ -92,30 +94,21 @@ export function renderBookstoreView(root) {
       paint();
     });
     root.querySelector('#bs-partners-btn')?.addEventListener('click', openPartnerModal);
-
     root.querySelectorAll('[data-bs-tab]').forEach((b) => {
-      b.onclick = () => {
-        activeTab = b.getAttribute('data-bs-tab');
-        activeCategory = 'All';
-        liveResults = null;
-        searchQuery = '';
-        paint();
-      };
+      b.onclick = () => { activeTab = b.getAttribute('data-bs-tab'); activeCategory = 'All'; liveResults = null; searchQuery = ''; paint(); };
     });
     root.querySelectorAll('[data-bs-cat]').forEach((b) => {
       b.onclick = () => { activeCategory = b.getAttribute('data-bs-cat'); liveResults = null; searchQuery = ''; paint(); };
     });
     root.querySelector('#bs-clear')?.addEventListener('click', () => { liveResults = null; searchQuery = ''; paint(); });
-
     root.querySelector('#bs-search-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       searchQuery = (root.querySelector('#bs-search-input')?.value || '').trim();
       if (searchQuery.length < 2) { liveResults = null; paint(); return; }
-      toast(`Searching global catalog for “${searchQuery}”…`);
+      toast(`Searching “${searchQuery}”…`);
       liveResults = await searchStoreLive(searchQuery, activeTab === 'wishlist' ? 'book' : activeTab).catch(() => []);
       paint();
     });
-
     root.querySelectorAll('[data-buy-idx]').forEach((b) => {
       b.onclick = () => openBuyModal(list[Number(b.getAttribute('data-buy-idx'))]);
     });
@@ -133,21 +126,17 @@ export function renderBookstoreView(root) {
     openModal({
       title: item.title,
       bodyHtml: `
-        <div style="font-size:13px;color:var(--accent);font-weight:600;margin-bottom:6px">${esc(item.author)}${item.releaseYear ? ` · ${esc(item.releaseYear)}` : ''}</div>
-        <p style="font-size:13.5px;color:var(--muted);margin:0 0 14px">${esc(item.description)}</p>
-        <div style="font-weight:700;font-size:14px;margin-bottom:8px">Choose digital store</div>
-        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
+        <div style="font-size:13px;color:var(--accent);font-weight:600;margin-bottom:6px">${esc(item.author)}</div>
+        <p style="font-size:13px;color:var(--muted);margin:0 0 12px">${esc(item.description)}</p>
+        <div class="cards-stack" style="margin-bottom:12px">
           ${offers.map((o) => `
-            <a class="discover-card" href="${esc(o.url)}" target="_blank" rel="noopener" data-ref-partner="${esc(o.id)}" style="text-decoration:none;color:inherit;padding:12px 14px">
-              <div>
-                <div style="font-weight:700;font-size:14.5px">${esc(o.name)}</div>
-                <div style="font-size:12px;color:var(--muted)">${esc(o.sub)}</div>
-              </div>
-              <span class="discover-badge">Open ›</span>
+            <a class="settings-row" href="${esc(o.url)}" target="_blank" rel="noopener" data-ref-partner="${esc(o.id)}" style="text-decoration:none;color:inherit">
+              <div><div class="settings-row-title">${esc(o.name)}</div><div class="settings-row-sub">${esc(o.sub)}</div></div>
+              <span style="color:var(--accent);font-weight:700">Open ›</span>
             </a>
           `).join('')}
         </div>
-        <p style="font-size:11.5px;color:var(--muted);margin:0">Affiliate disclosure: Inkframe may earn a small commission when you buy through partner digital links, at no extra cost to you.</p>
+        <p style="font-size:11.5px;color:var(--muted);margin:0">Affiliate disclosure: Inkframe may earn a small commission from partner digital links, at no extra cost to you.</p>
       `,
       onMount: (slot) => {
         slot.querySelectorAll('[data-ref-partner]').forEach((a) => {
@@ -162,25 +151,23 @@ export function renderBookstoreView(root) {
     openModal({
       title: 'Digital Partner Commission Setup',
       bodyHtml: `
-        <p style="margin:0 0 12px;font-size:13px;color:var(--muted)">Configure your digital affiliate IDs locally for testing, or set them as Render environment variables (<code>INKFRAME_LIBROFM_ID</code>, <code>INKFRAME_PLAYBOOKS_TOKEN</code>, etc.) so every Web &amp; Android user syncs them automatically.</p>
-        <form id="partner-form" style="display:flex;flex-direction:column;gap:9px">
-          <label style="font-size:12px;font-weight:700">Libro.fm Affiliate ID (10%–30% DRM-free audio)<input class="input" name="libroFmAffiliateId" value="${esc(p.libroFmAffiliateId)}" placeholder="e.g. inkframe" /></label>
-          <label style="font-size:12px;font-weight:700">Google Play Books Partner Token (~7%)<input class="input" name="playBooksPartnerToken" value="${esc(p.playBooksPartnerToken)}" placeholder="Partnerize token" /></label>
-          <label style="font-size:12px;font-weight:700">Rakuten Kobo Partner Code (5%)<input class="input" name="koboAffiliateCode" value="${esc(p.koboAffiliateCode)}" placeholder="Kobo code" /></label>
-          <label style="font-size:12px;font-weight:700">DriveThruComics Affiliate ID (5%–15%)<input class="input" name="driveThruAffiliateId" value="${esc(p.driveThruAffiliateId)}" placeholder="e.g. 123456" /></label>
-          <label style="font-size:12px;font-weight:700">Amazon India Tag (Kindle / Audible IN)<input class="input" name="amazonInTag" value="${esc(p.amazonInTag)}" placeholder="e.g. inkframe-21" /></label>
-          <label style="font-size:12px;font-weight:700">Amazon US Tag (Kindle / Audible US)<input class="input" name="amazonUsTag" value="${esc(p.amazonUsTag)}" placeholder="e.g. inkframe-20" /></label>
-          <button type="submit" class="btn btn-primary" style="margin-top:6px">Save Partner IDs</button>
+        <p style="margin:0 0 10px;font-size:12.5px;color:var(--muted)">Set your digital affiliate IDs here for testing, or in Render environment variables so every Web &amp; Android user gets them automatically.</p>
+        <form id="partner-form" style="display:flex;flex-direction:column;gap:8px">
+          <label style="font-size:12px;font-weight:700">Libro.fm Affiliate ID (10%–30%)<input class="input" name="libroFmAffiliateId" value="${esc(p.libroFmAffiliateId)}" /></label>
+          <label style="font-size:12px;font-weight:700">Google Play Books Partner Token (~7%)<input class="input" name="playBooksPartnerToken" value="${esc(p.playBooksPartnerToken)}" /></label>
+          <label style="font-size:12px;font-weight:700">Rakuten Kobo Code (5%)<input class="input" name="koboAffiliateCode" value="${esc(p.koboAffiliateCode)}" /></label>
+          <label style="font-size:12px;font-weight:700">DriveThruComics Affiliate ID (5%–15%)<input class="input" name="driveThruAffiliateId" value="${esc(p.driveThruAffiliateId)}" /></label>
+          <label style="font-size:12px;font-weight:700">Amazon India Tag<input class="input" name="amazonInTag" value="${esc(p.amazonInTag)}" /></label>
+          <label style="font-size:12px;font-weight:700">Amazon US Tag<input class="input" name="amazonUsTag" value="${esc(p.amazonUsTag)}" /></label>
+          <button type="submit" class="btn btn-primary" style="margin-top:6px">Save IDs</button>
         </form>
       `,
       onMount: (slot, close) => {
         slot.querySelector('#partner-form')?.addEventListener('submit', (e) => {
           e.preventDefault();
           const fd = new FormData(e.target);
-          updateState((st) => {
-            for (const [k, v] of fd.entries()) st.partners[k] = String(v).trim();
-          });
-          toast('Digital partner IDs saved.');
+          updateState((st) => { for (const [k, v] of fd.entries()) st.partners[k] = String(v).trim(); });
+          toast('Partner IDs saved.');
           close();
           paint();
         });

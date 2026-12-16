@@ -1,81 +1,109 @@
-// Inkframe Web Home Hub — mirrors Android's LibraryHomeView cleanly across desktop & mobile.
+// Exact 1:1 port of Android Inkframe's LibraryHomeView.kt!
 import { CATALOGS } from '../../data/catalogs.js';
 import { esc } from '../config.js';
-import { getState } from '../state.js';
+import { iconSvg } from '../icons.js';
+import { applyCurrentAppearance, getState, localShelfFiles } from '../state.js?v=2';
+import { blendHex, readableOn, tileStyleForCategory } from '../theme.js';
 
 export function renderHomeView(root) {
   const s = getState();
-  const recent = s.recentItem;
-  const tiles = [
-    { icon: '📚', label: 'My Shelf', sub: 'Drop EPUB, CBZ, PDF, MP3', count: 'Local', route: '#/shelf' },
-    { icon: '🎙️', label: 'Podcasts', sub: 'Free global & Indian shows', count: `${CATALOGS.podcasts.length}`, route: '#/podcasts' },
-    { icon: '📻', label: 'Live Radio', sub: '24 Indian + 57 global', count: `${CATALOGS.radios.length}`, route: '#/radio' },
-    { icon: '📰', label: 'Daily Reading', sub: 'Science, Ideas, Tech, World', count: `${CATALOGS.feeds.length}`, route: '#/feeds' },
-    { icon: '💬', label: 'Community', sub: 'Clubs, polls & discussions', count: 'Live', route: '#/community' },
-    { icon: '⏱️', label: 'Deep Focus', sub: 'Pomodoro + ambient audio', count: s.focusMinutesToday ? `${s.focusMinutesToday}m` : 'Studio', route: '#/focus' },
+  const palette = applyCurrentAppearance();
+
+  // Exact Android 8 category tiles in exact LibrarySearchKind order (excluding ALL & NOTES):
+  // Comics(0), Books(1), Audiobooks(2), Music(3), Videos(4), Podcasts(2), Radio(3), Feeds(5)
+  const categories = [
+    { label: 'Comics', icon: 'pages', catIdx: 0, count: localShelfFiles.comics.length, route: '#/comics' },
+    { label: 'Books', icon: 'book', catIdx: 1, count: localShelfFiles.books.length, route: '#/books' },
+    { label: 'Audiobooks', icon: 'headphones', catIdx: 2, count: localShelfFiles.audiobooks.length, route: '#/audiobooks' },
+    { label: 'Music', icon: 'note', catIdx: 3, count: localShelfFiles.music.length, route: '#/music' },
+    { label: 'Videos', icon: 'video', catIdx: 4, count: localShelfFiles.videos.length, route: '#/videos' },
+    { label: 'Podcasts', icon: 'podcast', catIdx: 2, count: CATALOGS.podcasts.length, route: '#/podcasts' },
+    { label: 'Radio', icon: 'radio', catIdx: 3, count: CATALOGS.radios.length, route: '#/radio' },
+    { label: 'Feeds', icon: 'feed', catIdx: 5, count: CATALOGS.feeds.length, route: '#/feeds' },
   ];
 
+  // Discovery strip exact Android blending (BOOKS marker for Free Library, COMICS marker for Bookstore)
+  const flFill = blendHex(palette.surface, palette.preset.cats[1], palette.light ? 0.16 : 0.22);
+  const flFg = readableOn(flFill);
+  const bsFill = blendHex(palette.surface, palette.preset.cats[0], palette.light ? 0.16 : 0.22);
+  const bsFg = readableOn(bsFill);
+
+  const recent = s.recentItem;
+  const totalLocal = localShelfFiles.comics.length + localShelfFiles.books.length + localShelfFiles.audiobooks.length + localShelfFiles.music.length + localShelfFiles.videos.length;
+
   root.innerHTML = `
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">Library</h1>
-        <p class="page-sub">Read, listen, discover &amp; connect — fast on both Web and Android.</p>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <a class="btn btn-primary" href="#/free-library">Explore Free Library</a>
-        <a class="btn btn-secondary" href="#/shelf">Open Local File</a>
-      </div>
+    <h1 class="home-heading">Library</h1>
+
+    <div class="ribbon-strip">
+      ${s.activity.streakDays > 0 ? `<a class="ribbon-pill highlight" href="#/activity">🔥 ${s.activity.streakDays}d streak</a>` : ''}
+      ${s.activity.focusMinutesToday > 0 ? `<a class="ribbon-pill" href="#/focus">⏱ ${s.activity.focusMinutesToday}m focused</a>` : ''}
+      <a class="ribbon-pill" href="#/feeds">📰 ${CATALOGS.feeds.length} feeds</a>
+      ${s.notes.length > 0 ? `<button type="button" class="ribbon-pill" id="home-notes-pill">✎ ${s.notes.length} notes</button>` : ''}
     </div>
 
     ${recent ? `
-      <div class="hero-banner">
-        <div>
-          <div style="font-size:12px;font-weight:700;opacity:0.85;text-transform:uppercase;letter-spacing:0.8px">Continue · ${esc(recent.type)}</div>
-          <h2>${esc(recent.title)}</h2>
-          <p>${esc(recent.subtitle || 'Pick up right where you left off.')}</p>
+      <a class="continue-hero" href="${esc(recent.route || '#/home')}" style="text-decoration:none">
+        <div class="continue-art">
+          ${iconSvg(recent.kind === 'comics' ? 'pages' : recent.kind === 'radio' ? 'radio' : 'book', 30)}
         </div>
-        <a class="btn btn-secondary" href="${esc(recent.route || '#/home')}">Resume ›</a>
-      </div>
+        <div style="flex:1;min-width:0">
+          <div class="continue-label">Continue</div>
+          <div class="continue-title">${esc(recent.title)}</div>
+          <div class="continue-sub">${esc(recent.subtitle || recent.kind || '')}</div>
+        </div>
+      </a>
     ` : `
-      <div class="hero-banner">
-        <div>
-          <h2>Welcome to Inkframe Web</h2>
-          <p>${CATALOGS.freeBooks.length} free books, ${CATALOGS.freeComics.length} public-domain &amp; CC comics, ${CATALOGS.freeAudiobooks.length} audiobooks, ${CATALOGS.podcasts.length} podcasts, ${CATALOGS.radios.length} live radios, ${CATALOGS.feeds.length} daily feeds &amp; a 100% digital bookstore — zero bloat.</p>
-        </div>
-        <a class="btn btn-secondary" href="#/bookstore">Browse Store ›</a>
+      <div class="empty-home-card">
+        <p>${totalLocal === 0 ? 'Add files to your library.' : 'Start a title to see it here.'}</p>
+        <button type="button" class="text-link-btn" id="home-import-btn">Import files</button>
       </div>
     `}
 
-    <div class="discover-row">
-      <a class="discover-card" href="#/free-library" style="text-decoration:none;color:inherit">
-        <div>
-          <h3>Free Library</h3>
-          <p>${CATALOGS.freeBooks.length} Books · ${CATALOGS.freeComics.length} Comics · ${CATALOGS.freeAudiobooks.length} Audiobooks</p>
+    <!-- EXACT 3-Column Colored Category Grid -->
+    <div class="cat-grid-3">
+      ${categories.map((c) => {
+        const { fill, fg } = tileStyleForCategory(palette, c.catIdx);
+        return `
+          <a class="cat-tile" href="${c.route}" style="background:${fill};color:${fg};text-decoration:none">
+            ${c.count > 0 ? `<span class="cat-tile-count">${c.count}</span>` : ''}
+            <span class="cat-tile-icon">${iconSvg(c.icon, 24)}</span>
+            <span class="cat-tile-label">${esc(c.label)}</span>
+          </a>
+        `;
+      }).join('')}
+    </div>
+
+    <!-- EXACT 2-Card Discovery Strip (Free Library + Bookstore) -->
+    <div class="discover-strip-2">
+      <a class="discover-tile" href="#/free-library" style="background:${flFill};color:${flFg};text-decoration:none">
+        <div class="discover-top">
+          <span class="discover-title">Free Library</span>
+          <span class="discover-cta">Free ›</span>
         </div>
-        <span class="discover-badge">All Free ›</span>
+        <div class="discover-sub">Books · Comics · Audio</div>
       </a>
-      <a class="discover-card" href="#/bookstore" style="text-decoration:none;color:inherit">
-        <div>
-          <h3>Digital Bookstore</h3>
-          <p>Latest eBooks, Comics &amp; Manga, Audiobooks — 100% digital</p>
+      <a class="discover-tile" href="#/bookstore" style="background:${bsFill};color:${bsFg};text-decoration:none">
+        <div class="discover-top">
+          <span class="discover-title">Bookstore</span>
+          <span class="discover-cta">Shop ›</span>
         </div>
-        <span class="discover-badge">Shop ›</span>
+        <div class="discover-sub">Latest books &amp; manga</div>
       </a>
     </div>
 
-    <div class="tile-grid">
-      ${tiles.map((t) => `
-        <a class="cat-tile" href="${t.route}" style="text-decoration:none;color:inherit">
-          <div class="cat-tile-top">
-            <span class="cat-tile-icon">${t.icon}</span>
-            <span class="cat-tile-count">${esc(t.count)}</span>
-          </div>
-          <div>
-            <div class="cat-tile-label">${esc(t.label)}</div>
-            <div class="cat-tile-sub">${esc(t.sub)}</div>
-          </div>
-        </a>
-      `).join('')}
+    <!-- EXACT 4-Item Utility Row -->
+    <div class="utility-row-4">
+      <a class="utility-btn" href="#/focus">Focus</a>
+      <a class="utility-btn" href="#/collections">Collections</a>
+      <a class="utility-btn" href="#/shared">Shared</a>
+      <a class="utility-btn" href="#/settings">Settings</a>
     </div>
   `;
+
+  root.querySelector('#home-import-btn')?.addEventListener('click', () => {
+    document.getElementById('global-import-input')?.click();
+  });
+  root.querySelector('#home-notes-pill')?.addEventListener('click', () => {
+    document.getElementById('sticky-fab')?.click();
+  });
 }

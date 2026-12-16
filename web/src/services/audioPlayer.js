@@ -1,5 +1,5 @@
 // Global Persistent HTML5 Audio Engine (Live Radio, Podcasts, Free Audiobooks, Local MP3s).
-import { updateState } from '../state.js';
+import { updateState } from '../state.js?v=2';
 
 const audio = new Audio();
 audio.preload = 'metadata';

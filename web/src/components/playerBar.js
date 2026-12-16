@@ -9,7 +9,7 @@ import {
   stopPlayback,
   subscribePlayer,
   togglePlayPause,
-} from '../services/audioPlayer.js';
+} from '../services/audioPlayer.js?v=2';
 
 export function initPlayerBar() {
   const bar = document.getElementById('player-bar');

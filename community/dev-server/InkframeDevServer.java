@@ -1499,8 +1499,17 @@ public class InkframeDevServer {
         else if (name.endsWith(".ico")) mime = "image/x-icon";
 
         byte[] data = java.nio.file.Files.readAllBytes(target.toPath());
+        String etag = "\"" + sha256Hex(data).substring(0, 16) + "\"";
         ex.getResponseHeaders().set("Content-Type", mime);
-        ex.getResponseHeaders().set("Cache-Control", name.endsWith(".html") || name.equals("sw.js") ? "no-cache" : "public, max-age=3600");
+        ex.getResponseHeaders().set("ETag", etag);
+        ex.getResponseHeaders().set("Cache-Control", "no-cache");
+        String inm = ex.getRequestHeaders().getFirst("If-None-Match");
+        if (inm != null && etagMatches(inm, etag)) {
+            REQ_304.incrementAndGet();
+            ex.sendResponseHeaders(304, -1);
+            ex.close();
+            return true;
+        }
         if (headOnly) {
             ex.sendResponseHeaders(200, -1);
             ex.close();

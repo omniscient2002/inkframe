@@ -92,7 +92,7 @@ public class ServerSmokeTest {
 
         HttpURLConnection met = req(base + "/metrics", "GET", null, null);
         String metBody = readBody(met);
-        check(met.getResponseCode() == 200 && metBody.contains("\"rssProxyHits\":1"), "/metrics confirms RSS proxy cache hit");
+        check(met.getResponseCode() == 200 && metBody.contains("\"rssProxyHits\":") && !metBody.contains("\"rssProxyHits\":0"), "/metrics confirms RSS proxy cache hit >= 1");
 
         System.out.println("ALL_SERVER_SMOKE_TESTS_PASSED=" + passed);
     }

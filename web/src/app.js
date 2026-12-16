@@ -1,151 +1,156 @@
-// Inkframe Web App Bootstrapper & Hash Router — zero dependencies, fast startup, PWA-ready.
-import { initPlayerBar } from './components/playerBar.js';
-import { initStickyNotes } from './components/stickyNotes.js';
-import { esc, getApiBaseUrl, openModal, setApiBaseUrl, toast } from './config.js';
-import { checkBackendHealth, syncRemotePartners } from './services/api.js';
-import { applyTheme, getState } from './state.js';
-import { renderBookstoreView } from './views/bookstoreView.js';
-import { renderCommunityView } from './views/communityView.js';
-import { renderFocusView, renderShelfView } from './views/focusAndShelfView.js';
-import { renderFreeLibraryView } from './views/freeLibraryView.js';
-import { renderHomeView } from './views/homeView.js';
-import { renderFeedsView, renderPodcastsView, renderRadioView } from './views/mediaViews.js';
+// Inkframe Web App Bootstrapper — 1:1 Android Shell (Top Bar + 4 Bottom Destinations + Draggable Note FAB).
+import { initPlayerBar } from './components/playerBar.js?v=2';
+import { initStickyNotes } from './components/stickyNotes.js?v=2';
+import { esc, toast } from './config.js';
+import { iconSvg } from './icons.js';
+import { checkBackendHealth, syncRemotePartners } from './services/api.js?v=2';
+import { openLocalFile } from './services/localReader.js?v=2';
+import { applyCurrentAppearance, getState, registerLocalFile } from './state.js?v=2';
+import { renderActivityView, renderProfileView, renderSettingsView } from './views/accountViews.js?v=2';
+import { renderBookstoreView } from './views/bookstoreView.js?v=2';
+import { renderCommunityView } from './views/communityView.js?v=2';
+import { renderFocusView } from './views/focusAndShelfView.js?v=2';
+import { renderFreeLibraryView } from './views/freeLibraryView.js?v=2';
+import { renderHomeView } from './views/homeView.js?v=2';
+import { renderFeedsView, renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=2';
+import {
+  renderAudiobooksShelf,
+  renderBooksShelf,
+  renderCollectionsView,
+  renderComicsShelf,
+  renderGlobalSearchModal,
+  renderMusicShelf,
+  renderSharedView,
+  renderVideosShelf,
+} from './views/shelvesView.js?v=2';
 
-const ROUTES = [
-  { id: 'home', hash: '#/home', icon: '🏠', label: 'Library', mobile: true, render: renderHomeView },
-  { id: 'free-library', hash: '#/free-library', icon: '✨', label: 'Free Library', mobile: true, render: renderFreeLibraryView },
-  { id: 'bookstore', hash: '#/bookstore', icon: '🛍️', label: 'Bookstore', mobile: true, render: renderBookstoreView },
-  { id: 'podcasts', hash: '#/podcasts', icon: '🎙️', label: 'Podcasts', mobile: false, render: renderPodcastsView },
-  { id: 'radio', hash: '#/radio', icon: '📻', label: 'Live Radio', mobile: false, render: renderRadioView },
-  { id: 'feeds', hash: '#/feeds', icon: '📰', label: 'Daily Reading', mobile: false, render: renderFeedsView },
-  { id: 'community', hash: '#/community', icon: '💬', label: 'Community', mobile: true, render: renderCommunityView },
-  { id: 'shelf', hash: '#/shelf', icon: '📚', label: 'My Shelf', mobile: true, render: renderShelfView },
-  { id: 'focus', hash: '#/focus', icon: '⏱️', label: 'Deep Focus', mobile: false, render: renderFocusView },
+const DESTINATIONS = [
+  { id: 'home', hash: '#/home', label: 'Library', icon: 'book' },
+  { id: 'community', hash: '#/community', label: 'Community', icon: 'community' },
+  { id: 'activity', hash: '#/activity', label: 'Activity', icon: 'journal' },
+  { id: 'profile', hash: '#/profile', label: 'Profile', icon: 'profile' },
 ];
 
-let currentRoute = ROUTES[0];
+const ROUTES = {
+  home: { title: 'Library', topLevel: true, render: renderHomeView },
+  community: { title: 'Community', topLevel: true, render: renderCommunityView },
+  activity: { title: 'Activity', topLevel: true, render: renderActivityView },
+  profile: { title: 'Profile', topLevel: true, render: renderProfileView },
+  comics: { title: 'Comics', topLevel: false, render: renderComicsShelf },
+  books: { title: 'Books', topLevel: false, render: renderBooksShelf },
+  audiobooks: { title: 'Audiobooks', topLevel: false, render: renderAudiobooksShelf },
+  music: { title: 'Music', topLevel: false, render: renderMusicShelf },
+  videos: { title: 'Videos', topLevel: false, render: renderVideosShelf },
+  podcasts: { title: 'Podcasts', topLevel: false, render: renderPodcastsView },
+  radio: { title: 'Live Radio', topLevel: false, render: renderRadioView },
+  feeds: { title: 'Daily Reading', topLevel: false, render: renderFeedsView },
+  'free-library': { title: 'Free Library', topLevel: false, render: renderFreeLibraryView },
+  bookstore: { title: 'Digital Bookstore', topLevel: false, render: renderBookstoreView },
+  focus: { title: 'Focus Studio', topLevel: false, render: renderFocusView },
+  collections: { title: 'Collections', topLevel: false, render: renderCollectionsView },
+  shared: { title: 'Shared', topLevel: false, render: renderSharedView },
+  settings: { title: 'Settings', topLevel: false, render: (r) => renderSettingsView(r, renderChrome) },
+};
 
-function resolveRoute() {
-  const clean = (window.location.hash || '#/home').replace(/^#\/?/, '').split('?')[0].toLowerCase();
-  return ROUTES.find((r) => r.id === clean) || ROUTES[0];
+let activeId = 'home';
+
+function parseHash() {
+  const raw = (window.location.hash || '#/home').replace(/^#\/?/, '');
+  const [pathPart, qs] = raw.split('?');
+  const id = ROUTES[pathPart?.toLowerCase()] ? pathPart.toLowerCase() : 'home';
+  return { id, params: new URLSearchParams(qs || '') };
 }
 
-function renderNav() {
-  const side = document.getElementById('sidebar-nav');
-  if (side) {
-    side.innerHTML = ROUTES.map((r) => `
-      <a class="nav-item ${r.id === currentRoute.id ? 'active' : ''}" href="${r.hash}">
-        <span class="nav-icon">${r.icon}</span>
-        <span>${r.label}</span>
+function renderChrome() {
+  const route = ROUTES[activeId];
+  const topbar = document.getElementById('ink-topbar');
+  const bottombar = document.getElementById('ink-bottombar');
+  const playerBar = document.getElementById('player-bar');
+  const presetId = getState().colorPreset;
+
+  if (topbar) {
+    if (activeId === 'home') {
+      // Exact Android Library Home header: right-aligned Search + Import icons
+      topbar.innerHTML = `
+        <div class="topbar-title-wrap"></div>
+        <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library" title="Search">${iconSvg('search', 22)}</button>
+        <button type="button" class="ink-icon-btn" id="tb-import" aria-label="Import files" title="Import files">${iconSvg('import', 22)}</button>
+      `;
+    } else if (route.topLevel) {
+      topbar.innerHTML = `
+        <div class="topbar-title-wrap"></div>
+        <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library" title="Search">${iconSvg('search', 22)}</button>
+        <a class="ink-icon-btn" href="#/settings" aria-label="Settings" title="Settings">${iconSvg('settings', 21)}</a>
+      `;
+    } else {
+      // Exact Android sub-section header: Back button + Title + Search
+      topbar.innerHTML = `
+        <button type="button" class="ink-icon-btn surface" id="tb-back" aria-label="Back to Library">${iconSvg('back', 22)}</button>
+        <div class="topbar-title-wrap">
+          <h1 class="topbar-title">${esc(route.title)}</h1>
+        </div>
+        <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library">${iconSvg('search', 21)}</button>
+      `;
+    }
+    topbar.querySelector('#tb-back')?.addEventListener('click', () => { window.location.hash = '#/home'; });
+    topbar.querySelector('#tb-search')?.addEventListener('click', renderGlobalSearchModal);
+    topbar.querySelector('#tb-import')?.addEventListener('click', () => {
+      document.getElementById('global-import-input')?.click();
+    });
+  }
+
+  if (bottombar) {
+    bottombar.classList.toggle('hidden', !route.topLevel);
+    playerBar?.classList.toggle('no-bottom-bar', !route.topLevel);
+    const pillClass = presetId === 'COLLECTORS' ? 'pill-style' : (presetId === 'MONOCHROME' ? 'underline-style' : '');
+    bottombar.innerHTML = DESTINATIONS.map((d) => `
+      <a class="dest-btn ${d.id === activeId ? `active ${pillClass}` : ''}" href="${d.hash}" style="text-decoration:none">
+        ${iconSvg(d.icon, 21)}
+        <span>${d.label}</span>
       </a>
     `).join('');
   }
-  const mob = document.getElementById('mobile-nav');
-  if (mob) {
-    mob.innerHTML = ROUTES.filter((r) => r.mobile).map((r) => `
-      <a class="mnav-btn ${r.id === currentRoute.id ? 'active' : ''}" href="${r.hash}" style="text-decoration:none">
-        <span>${r.icon}</span>
-        <span>${r.label.split(' ')[0]}</span>
-      </a>
-    `).join('');
-  }
-  const activeTheme = getState().theme;
-  document.querySelectorAll('[data-set-theme]').forEach((btn) => {
-    btn.classList.toggle('active', btn.getAttribute('data-set-theme') === activeTheme);
-  });
 }
 
 function navigate() {
-  currentRoute = resolveRoute();
-  renderNav();
+  const { id, params } = parseHash();
+  activeId = id;
+  renderChrome();
   const root = document.getElementById('view-root');
   if (root) {
-    currentRoute.render(root);
+    ROUTES[activeId].render(root, params);
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 }
 
-async function refreshServerBadge() {
-  const dot = document.getElementById('server-dot');
-  const label = document.getElementById('server-status-label');
-  const health = await checkBackendHealth();
-  if (dot) {
-    dot.classList.toggle('ok', health.ok);
-    dot.classList.toggle('warn', !health.ok);
-  }
-  if (label) {
-    label.textContent = health.ok ? 'Server online' : 'Offline · Configure';
-  }
-  if (health.ok) syncRemotePartners();
-}
-
-function openServerSettingsModal() {
-  const cur = getApiBaseUrl();
-  openModal({
-    title: 'Backend Server Settings',
-    bodyHtml: `
-      <p style="margin:0 0 12px;font-size:13.5px;color:var(--muted)">
-        Point Inkframe Web &amp; Android to the same Render or local server URL to share Community posts, RSS/Podcast streaming, and digital partner commission tags.
-      </p>
-      <form id="srv-form" style="display:flex;flex-direction:column;gap:10px">
-        <label style="font-size:12px;font-weight:700">Server URL
-          <input class="input" name="url" value="${esc(cur)}" placeholder="https://inkframe-api.onrender.com" />
-        </label>
-        <div style="display:flex;gap:8px;justify-content:flex-end">
-          <button type="button" class="btn btn-secondary btn-sm" id="srv-reset">Auto-detect</button>
-          <button type="submit" class="btn btn-primary btn-sm">Save &amp; Test</button>
-        </div>
-      </form>
-    `,
-    onMount: (slot, close) => {
-      slot.querySelector('#srv-reset')?.addEventListener('click', () => {
-        setApiBaseUrl('');
-        toast('Reset to automatic server detection.');
-        close();
-        refreshServerBadge();
-        if (currentRoute.id === 'community') navigate();
-      });
-      slot.querySelector('#srv-form')?.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const url = String(new FormData(e.target).get('url') || '').trim();
-        setApiBaseUrl(url);
-        close();
-        await refreshServerBadge();
-        toast('Server URL updated.');
-        if (currentRoute.id === 'community') navigate();
-      });
-    },
-  });
-}
-
 function boot() {
-  applyTheme(getState().theme);
+  applyCurrentAppearance();
 
-  document.querySelectorAll('[data-set-theme]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      applyTheme(btn.getAttribute('data-set-theme'));
-      renderNav();
-    });
+  const fabIcon = document.getElementById('sticky-fab-icon');
+  if (fabIcon) fabIcon.innerHTML = iconSvg('notes', 16);
+
+  document.getElementById('global-import-input')?.addEventListener('change', (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    let lastEntry = null;
+    files.forEach((f) => { lastEntry = registerLocalFile(f); });
+    toast(`Imported ${files.length} file${files.length > 1 ? 's' : ''}.`);
+    if (lastEntry) {
+      window.location.hash = `#/${lastEntry.bucket}`;
+      if (files.length === 1 && !['mp4', 'webm', 'mkv'].includes(lastEntry.ext)) {
+        openLocalFile(lastEntry.file);
+      }
+    }
+    e.target.value = '';
   });
-
-  document.getElementById('mobile-theme-cycle')?.addEventListener('click', () => {
-    const order = ['paper', 'midnight', 'oled'];
-    const next = order[(order.indexOf(getState().theme) + 1) % order.length];
-    applyTheme(next);
-    renderNav();
-  });
-
-  document.getElementById('brand-home')?.addEventListener('click', () => { window.location.hash = '#/home'; });
-  document.getElementById('mobile-brand-home')?.addEventListener('click', () => { window.location.hash = '#/home'; });
-  document.getElementById('server-status-btn')?.addEventListener('click', openServerSettingsModal);
-  document.getElementById('mobile-server-btn')?.addEventListener('click', openServerSettingsModal);
 
   initPlayerBar();
-  initStickyNotes(() => currentRoute.label);
+  initStickyNotes(() => ROUTES[activeId]?.title || 'Library');
 
   window.addEventListener('hashchange', navigate);
   navigate();
-  refreshServerBadge();
+
+  checkBackendHealth().then((h) => { if (h.ok) syncRemotePartners(); });
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});

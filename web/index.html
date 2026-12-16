@@ -1,77 +1,47 @@
 <!doctype html>
-<html lang="en" data-theme="paper">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#F7F3EA" id="theme-color-meta" />
-  <meta name="description" content="Inkframe — Fast, distraction-free Books, Comics, Audiobooks, Podcasts, Live Radio, Daily Reading, Digital Bookstore & Community across Web and Android." />
-  <title>Inkframe — Reading, Audio &amp; Community</title>
+  <meta name="theme-color" content="#151719" id="theme-color-meta" />
+  <meta name="description" content="Inkframe — Comics, Books, Audiobooks, Music, Videos, Podcasts, Radio, Feeds, Free Library, Digital Bookstore & Community." />
+  <title>Inkframe</title>
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231C1917'/%3E%3Cpath d='M18 16h28v32H18z' fill='none' stroke='%23D9A441' stroke-width='4' rx='3'/%3E%3Cpath d='M25 25h14M25 33h14M25 41h9' stroke='%23F7F3EA' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/styles/tokens.css" />
-  <link rel="stylesheet" href="/styles/app.css" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23121212'/%3E%3Crect x='17' y='15' width='30' height='34' rx='4' fill='none' stroke='%23d4af37' stroke-width='4'/%3E%3Cpath d='M24 25h16M24 33h16M24 41h10' stroke='%23f8f4eb' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles/app.css?v=2" />
 </head>
 <body>
-  <div id="app" class="app-shell">
-    <aside class="sidebar" aria-label="Primary navigation">
-      <div class="brand" id="brand-home" role="button" tabindex="0">
-        <span class="brand-mark" aria-hidden="true">IF</span>
-        <div>
-          <div class="brand-title">Inkframe</div>
-          <div class="brand-sub">Web &amp; Android</div>
-        </div>
-      </div>
+  <div id="app" class="ink-shell">
+    <!-- Top Bar (Exact Android ReaderActivity header: Back on sub-screens; Search + Import on Home) -->
+    <header class="ink-topbar" id="ink-topbar"></header>
 
-      <nav class="nav-list" id="sidebar-nav"></nav>
+    <!-- Main Scrollable Viewport -->
+    <main id="view-root" class="ink-viewport" tabindex="-1">
+      <div class="loading-shell">Loading Inkframe…</div>
+    </main>
 
-      <div class="sidebar-footer">
-        <div class="theme-pills" role="group" aria-label="Appearance theme">
-          <button type="button" class="pill-btn" data-set-theme="paper" title="Warm Paper">Paper</button>
-          <button type="button" class="pill-btn" data-set-theme="midnight" title="Midnight Ink">Dark</button>
-          <button type="button" class="pill-btn" data-set-theme="oled" title="True OLED Black">OLED</button>
-        </div>
-        <button type="button" class="server-pill" id="server-status-btn" title="Configure backend server">
-          <span class="status-dot" id="server-dot"></span>
-          <span id="server-status-label">Checking server…</span>
-        </button>
-      </div>
-    </aside>
-
-    <div class="main-col">
-      <header class="mobile-topbar">
-        <div class="mobile-brand" id="mobile-brand-home">
-          <span class="brand-mark sm">IF</span>
-          <span>Inkframe</span>
-        </div>
-        <div class="mobile-actions">
-          <button type="button" class="icon-btn" id="mobile-theme-cycle" title="Switch theme" aria-label="Switch theme">◐</button>
-          <button type="button" class="icon-btn" id="mobile-server-btn" title="Server settings" aria-label="Server settings">⚡</button>
-        </div>
-      </header>
-
-      <main id="view-root" class="view-root" tabindex="-1">
-        <div class="loading-shell">Loading Inkframe…</div>
-      </main>
-    </div>
-
-    <nav class="mobile-bottomnav" id="mobile-nav" aria-label="Mobile navigation"></nav>
+    <!-- Exact 4-Tab Android Destination Bar: Library | Community | Activity | Profile -->
+    <nav class="ink-bottombar" id="ink-bottombar" aria-label="Primary destinations"></nav>
   </div>
 
-  <!-- Persistent Bottom Audio Bar (Podcasts, Live Radio, Audiobooks, Local MP3) -->
+  <!-- Persistent Mini Audio Player Bar -->
   <div id="player-bar" class="player-bar hidden" role="region" aria-label="Audio player"></div>
 
-  <!-- Draggable Floating Quick Notes Assistant (synced across views via localStorage) -->
-  <button type="button" id="sticky-fab" class="sticky-fab" aria-label="Quick Notes (drag to move)">
-    <span class="sticky-fab-icon" aria-hidden="true">✎</span>
+  <!-- Draggable Floating Quick Note Pill (Exact Android StickyNotesAssistant) -->
+  <button type="button" id="sticky-fab" class="sticky-fab" aria-label="Quick notes (drag to move)">
+    <span class="sticky-fab-icon" id="sticky-fab-icon"></span>
     <span>Note</span>
   </button>
 
-  <!-- Modal / Reader Overlay Root -->
+  <!-- Modal / Reader Overlay -->
   <div id="modal-root" class="modal-root hidden" role="dialog" aria-modal="true"></div>
 
-  <!-- Toast Root -->
+  <!-- Toast Notice -->
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
 
-  <script type="module" src="/src/app.js"></script>
+  <!-- Hidden global file picker for the top-right Import button -->
+  <input type="file" id="global-import-input" multiple accept=".epub,.cbz,.zip,.pdf,.txt,.md,.mp3,.m4a,.m4b,.ogg,.wav,.flac,.mp4,.webm" hidden />
+
+  <script type="module" src="/src/app.js?v=2"></script>
 </body>
 </html>

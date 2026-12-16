@@ -1,10 +1,9 @@
-// Podcasts (102+ shows), Live Radio (81 stations incl. 24 India), and Daily Reading Feeds (68 sources).
+// Podcasts (105), Spotify-style Live Radio (81 incl. 24 India), and Essential Daily Reading (68).
 import { CATALOGS } from '../../data/catalogs.js';
 import { esc, initialsOf, openModal, toast } from '../config.js';
-import { fetchRssXml, parseRssArticles, parseRssEpisodes } from '../services/api.js';
-import { playTrack } from '../services/audioPlayer.js';
+import { fetchRssXml, parseRssArticles, parseRssEpisodes } from '../services/api.js?v=2';
+import { playTrack } from '../services/audioPlayer.js?v=2';
 
-// === PODCASTS ===
 let podCat = 'All';
 let podQuery = '';
 let podLimit = 30;
@@ -25,22 +24,13 @@ export function renderPodcastsView(root) {
     const all = filtered();
     const shown = all.slice(0, podLimit);
     root.innerHTML = `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">Podcasts</h1>
-          <p class="page-sub">${CATALOGS.podcasts.length} curated free shows (Global &amp; Indian) — streams directly from publishers.</p>
-        </div>
-      </div>
-
       <div class="search-row">
-        <input class="input" id="pod-q" value="${esc(podQuery)}" placeholder="Filter shows by title, host, or topic…" />
+        <input class="input" id="pod-q" value="${esc(podQuery)}" placeholder="Search ${CATALOGS.podcasts.length} free podcasts…" />
       </div>
-
       <div class="chips-row">
         ${cats.map((c) => `<button type="button" class="chip ${podCat === c ? 'active' : ''}" data-pod-cat="${esc(c)}">${esc(c)}</button>`).join('')}
       </div>
-
-      <div class="media-grid">
+      <div class="cards-stack">
         ${shown.map((p, i) => `
           <article class="media-card">
             <div class="cover-box square" style="background:linear-gradient(135deg,var(--audio),#1f2937)">
@@ -59,47 +49,36 @@ export function renderPodcastsView(root) {
           </article>
         `).join('')}
       </div>
-
-      ${all.length > shown.length ? `
-        <div style="text-align:center;margin-top:16px">
-          <button type="button" class="btn btn-secondary" id="pod-more">Show more (${all.length - shown.length} remaining)</button>
-        </div>
-      ` : ''}
+      ${all.length > shown.length ? `<div style="text-align:center;margin-top:12px"><button type="button" class="btn btn-secondary" id="pod-more">Show more (${all.length - shown.length})</button></div>` : ''}
     `;
 
     root.querySelector('#pod-q')?.addEventListener('input', (e) => {
-      podQuery = e.target.value;
-      podLimit = 30;
-      paint();
+      podQuery = e.target.value; podLimit = 30; paint();
       const el = root.querySelector('#pod-q');
       if (el) { el.focus(); el.selectionStart = el.selectionEnd = el.value.length; }
     });
-    root.querySelectorAll('[data-pod-cat]').forEach((b) => {
-      b.onclick = () => { podCat = b.getAttribute('data-pod-cat'); podLimit = 30; paint(); };
-    });
+    root.querySelectorAll('[data-pod-cat]').forEach((b) => { b.onclick = () => { podCat = b.getAttribute('data-pod-cat'); podLimit = 30; paint(); }; });
     root.querySelector('#pod-more')?.addEventListener('click', () => { podLimit += 36; paint(); });
-    root.querySelectorAll('[data-open-pod]').forEach((b) => {
-      b.onclick = () => openPodcastEpisodes(shown[Number(b.getAttribute('data-open-pod'))]);
-    });
+    root.querySelectorAll('[data-open-pod]').forEach((b) => { b.onclick = () => openPodcastEpisodes(shown[Number(b.getAttribute('data-open-pod'))]); });
   }
 
   async function openPodcastEpisodes(show) {
     openModal({
       title: show.title,
-      bodyHtml: `<div class="loading-shell">Fetching latest episodes…</div>`,
+      bodyHtml: `<div class="loading-shell">Loading episodes…</div>`,
       onMount: async (slot) => {
         try {
           const xml = await fetchRssXml(show.feedUrl);
           const eps = parseRssEpisodes(xml);
-          if (!eps.length) throw new Error('No playable episodes found in feed.');
+          if (!eps.length) throw new Error('No playable episodes found.');
           slot.innerHTML = `
-            <p style="margin:0 0 12px;font-size:13px;color:var(--muted)">${esc(show.author)} · ${eps.length} latest episodes</p>
-            <div style="display:flex;flex-direction:column;gap:8px">
+            <p style="margin:0 0 10px;font-size:13px;color:var(--muted)">${esc(show.author)} · ${eps.length} episodes</p>
+            <div class="cards-stack">
               ${eps.map((ep, idx) => `
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 12px;background:var(--surface);border-radius:10px">
-                  <div style="min-width:0">
-                    <div style="font-weight:600;font-size:14px">${esc(ep.title)}</div>
-                    <div style="font-size:12px;color:var(--muted)">${esc([ep.pubDate, ep.duration].filter(Boolean).join(' · '))}</div>
+                <div class="settings-row">
+                  <div>
+                    <div class="settings-row-title">${esc(ep.title)}</div>
+                    <div class="settings-row-sub">${esc([ep.pubDate, ep.duration].filter(Boolean).join(' · '))}</div>
                   </div>
                   <button type="button" class="btn btn-primary btn-sm" data-ep-idx="${idx}">▶ Play</button>
                 </div>
@@ -109,30 +88,32 @@ export function renderPodcastsView(root) {
           slot.querySelectorAll('[data-ep-idx]').forEach((btn) => {
             btn.onclick = () => {
               const ep = eps[Number(btn.getAttribute('data-ep-idx'))];
-              playTrack({
-                title: ep.title,
-                subtitle: show.title,
-                src: ep.audioUrl,
-                coverUrl: show.imageUrl,
-                isLive: false,
-                route: '#/podcasts',
-              });
+              playTrack({ title: ep.title, subtitle: show.title, src: ep.audioUrl, coverUrl: show.imageUrl, isLive: false, route: '#/podcasts' });
               toast(`Playing ${ep.title}`);
             };
           });
         } catch (err) {
-          slot.innerHTML = `<div class="loading-shell">Connect your Inkframe backend server to fetch podcast episodes (${esc(err.message)}).</div>`;
+          slot.innerHTML = `<div class="loading-shell">Could not load feed (${esc(err.message)}).</div>`;
         }
       },
     });
   }
-
   paint();
 }
 
-// === LIVE RADIO ===
+// === SPOTIFY-STYLE LIVE RADIO (matches RadioLibraryActivity) ===
 let radioGenre = 'All';
 let radioQuery = '';
+
+const RADIO_GRADIENTS = {
+  India: 'linear-gradient(135deg,#c2410c,#7c2d12)',
+  'Focus & Ambient': 'linear-gradient(135deg,#0f766e,#1e293b)',
+  'Indie & Rock': 'linear-gradient(135deg,#b91c1c,#3b0764)',
+  'Jazz & Soul': 'linear-gradient(135deg,#b45309,#1e1b4b)',
+  Classical: 'linear-gradient(135deg,#4338ca,#111827)',
+  Electronic: 'linear-gradient(135deg,#7e22ce,#0f172a)',
+  'News & World': 'linear-gradient(135deg,#1d4ed8,#0f172a)',
+};
 
 export function renderRadioView(root) {
   const genres = ['All', ...new Set(CATALOGS.radios.map((r) => r.genre).filter(Boolean))];
@@ -146,66 +127,43 @@ export function renderRadioView(root) {
     });
 
     root.innerHTML = `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">Live Radio</h1>
-          <p class="page-sub">${CATALOGS.radios.length} live-verified Indian &amp; global stations — instant 1-tap streaming.</p>
-        </div>
-      </div>
-
       <div class="search-row">
-        <input class="input" id="rad-q" value="${esc(radioQuery)}" placeholder="Search stations (Hindi, Tamil, Jazz, Ambient, BBC…)" />
+        <input class="input" id="rad-q" value="${esc(radioQuery)}" placeholder="Search ${CATALOGS.radios.length} Indian &amp; global stations…" />
       </div>
-
       <div class="chips-row">
         ${genres.map((g) => `<button type="button" class="chip ${radioGenre === g ? 'active' : ''}" data-rad-g="${esc(g)}">${esc(g)}</button>`).join('')}
       </div>
-
-      <div class="media-grid">
+      <div class="radio-grid">
         ${list.map((st, idx) => `
-          <article class="media-card">
-            <div class="cover-box square" style="background:linear-gradient(135deg,var(--radio),#1e293b)">
-              <span>📻</span>
+          <button type="button" class="radio-card" data-play-rad="${idx}">
+            <div class="radio-art" style="background:${RADIO_GRADIENTS[st.genre] || 'linear-gradient(135deg,var(--radio),#111827)'}">
               ${st.imageUrl ? `<img src="${esc(st.imageUrl)}" alt="" loading="lazy" onerror="this.remove()" />` : ''}
+              <div class="radio-art-scrim"></div>
+              <span class="radio-art-badge">LIVE · ${esc(st.country)}</span>
             </div>
-            <div class="card-body">
-              <h3 class="card-title">${esc(st.name)}</h3>
-              <div class="card-author">${esc(st.genre)} · ${esc(st.country)}</div>
-              <p class="card-desc">${esc(st.tagline || 'Live internet radio stream')}</p>
-              <div class="card-actions">
-                <button type="button" class="btn btn-primary btn-sm" data-play-rad="${idx}">▶ Listen Live</button>
-              </div>
+            <div>
+              <div class="card-title" style="font-size:15px">${esc(st.name)}</div>
+              <div class="card-meta" style="margin:2px 0 0">${esc(st.tagline || st.genre)}</div>
             </div>
-          </article>
+          </button>
         `).join('')}
       </div>
     `;
 
     root.querySelector('#rad-q')?.addEventListener('input', (e) => {
-      radioQuery = e.target.value;
-      paint();
+      radioQuery = e.target.value; paint();
       const el = root.querySelector('#rad-q');
       if (el) { el.focus(); el.selectionStart = el.selectionEnd = el.value.length; }
     });
-    root.querySelectorAll('[data-rad-g]').forEach((b) => {
-      b.onclick = () => { radioGenre = b.getAttribute('data-rad-g'); paint(); };
-    });
+    root.querySelectorAll('[data-rad-g]').forEach((b) => { b.onclick = () => { radioGenre = b.getAttribute('data-rad-g'); paint(); }; });
     root.querySelectorAll('[data-play-rad]').forEach((b) => {
       b.onclick = () => {
         const st = list[Number(b.getAttribute('data-play-rad'))];
-        playTrack({
-          title: st.name,
-          subtitle: `${st.genre} · ${st.country}`,
-          src: st.streamUrl,
-          coverUrl: st.imageUrl,
-          isLive: true,
-          route: '#/radio',
-        });
+        playTrack({ title: st.name, subtitle: `${st.genre} · ${st.country}`, src: st.streamUrl, coverUrl: st.imageUrl, isLive: true, route: '#/radio' });
         toast(`Tuning into ${st.name}…`);
       };
     });
   }
-
   paint();
 }
 
@@ -216,23 +174,12 @@ export function renderFeedsView(root) {
   const pillars = ['all', 'science', 'ideas', 'technology', 'world'];
 
   function paint() {
-    const list = feedPillar === 'all'
-      ? CATALOGS.feeds
-      : CATALOGS.feeds.filter((f) => f.pillar === feedPillar);
-
+    const list = feedPillar === 'all' ? CATALOGS.feeds : CATALOGS.feeds.filter((f) => f.pillar === feedPillar);
     root.innerHTML = `
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">Daily Reading</h1>
-          <p class="page-sub">${CATALOGS.feeds.length} verified publications across Science, Ideas, Technology &amp; World.</p>
-        </div>
-      </div>
-
       <div class="chips-row">
-        ${pillars.map((p) => `<button type="button" class="chip ${feedPillar === p ? 'active' : ''}" data-fd-p="${p}">${p === 'all' ? 'All Sources' : p[0].toUpperCase() + p.slice(1)}</button>`).join('')}
+        ${pillars.map((p) => `<button type="button" class="chip ${feedPillar === p ? 'active' : ''}" data-fd-p="${p}">${p === 'all' ? `All (${CATALOGS.feeds.length})` : p[0].toUpperCase() + p.slice(1)}</button>`).join('')}
       </div>
-
-      <div class="media-grid">
+      <div class="cards-stack">
         ${list.map((f, idx) => `
           <article class="media-card">
             <div class="cover-box square" style="background:linear-gradient(135deg,var(--feeds),#1f2937)">
@@ -251,49 +198,37 @@ export function renderFeedsView(root) {
         `).join('')}
       </div>
     `;
-
-    root.querySelectorAll('[data-fd-p]').forEach((b) => {
-      b.onclick = () => { feedPillar = b.getAttribute('data-fd-p'); paint(); };
-    });
-    root.querySelectorAll('[data-open-feed]').forEach((b) => {
-      b.onclick = () => openFeedArticles(list[Number(b.getAttribute('data-open-feed'))]);
-    });
+    root.querySelectorAll('[data-fd-p]').forEach((b) => { b.onclick = () => { feedPillar = b.getAttribute('data-fd-p'); paint(); }; });
+    root.querySelectorAll('[data-open-feed]').forEach((b) => { b.onclick = () => openFeedArticles(list[Number(b.getAttribute('data-open-feed'))]); });
   }
 
   async function openFeedArticles(feed) {
     openModal({
       title: feed.title,
       wide: true,
-      bodyHtml: `<div class="loading-shell">Fetching latest articles from ${esc(feed.title)}…</div>`,
+      bodyHtml: `<div class="loading-shell">Fetching latest articles…</div>`,
       onMount: async (slot) => {
         try {
           const xml = await fetchRssXml(feed.feedUrl);
           const articles = parseRssArticles(xml, feed.title);
           if (!articles.length) throw new Error('No articles parsed.');
           slot.innerHTML = `
-            <p style="margin:0 0 12px;font-size:12.5px;color:var(--muted)">${esc(feed.licenseNote || '')}</p>
-            <div style="display:flex;flex-direction:column;gap:10px">
+            <div class="cards-stack">
               ${articles.map((a) => `
-                <article style="padding:13px;background:var(--surface);border-radius:12px;border:1px solid var(--rule)">
-                  <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px">${esc(a.pubDate || feed.title)}</div>
-                  <h4 style="margin:0 0 6px;font-family:var(--font-serif);font-size:17px">${esc(a.title)}</h4>
-                  ${a.summary ? `<p style="margin:0 0 8px;font-size:13.5px;color:var(--muted);line-height:1.45">${esc(a.summary)}</p>` : ''}
+                <article class="post-card" style="margin:0">
+                  <div class="card-meta">${esc(a.pubDate || feed.title)}</div>
+                  <h4 class="post-title" style="font-size:17px">${esc(a.title)}</h4>
+                  ${a.summary ? `<p class="post-text" style="font-size:13px;color:var(--muted)">${esc(a.summary)}</p>` : ''}
                   ${a.link ? `<a class="btn btn-primary btn-sm" href="${esc(a.link)}" target="_blank" rel="noopener">Read Full Article ›</a>` : ''}
                 </article>
               `).join('')}
             </div>
           `;
         } catch (err) {
-          slot.innerHTML = `
-            <div class="loading-shell">
-              <p>Connect your Inkframe backend server to fetch live articles in-browser (${esc(err.message)}).</p>
-              <a class="btn btn-primary btn-sm" href="${esc(feed.siteUrl)}" target="_blank" rel="noopener">Open ${esc(feed.title)} Directly ›</a>
-            </div>
-          `;
+          slot.innerHTML = `<div class="loading-shell"><p>Could not fetch feed (${esc(err.message)}).</p><a class="btn btn-primary btn-sm" href="${esc(feed.siteUrl)}" target="_blank" rel="noopener">Open ${esc(feed.title)} ›</a></div>`;
         }
       },
     });
   }
-
   paint();
 }

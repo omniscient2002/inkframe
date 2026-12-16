@@ -1,6 +1,6 @@
 // Draggable Floating Quick Notes Assistant — mirrors Android's StickyNotesAssistant.kt!
 import { esc, openModal, toast } from '../config.js';
-import { addQuickNote, deleteQuickNote, getState } from '../state.js';
+import { addQuickNote, deleteQuickNote, getState } from '../state.js?v=2';
 
 const POS_KEY = 'inkframe_sticky_fab_pos_v1';
 
