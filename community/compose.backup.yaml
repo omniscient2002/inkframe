@@ -1,0 +1,15 @@
+services:
+  backup:
+    extends:
+      file: compose.yaml
+      service: humhub
+    profiles: [manual]
+    restart: "no"
+    user: root
+    entrypoint: [/app/bin/humhub-backup.sh]
+    volumes:
+      - type: bind
+        source: ${INKFRAME_BACKUP_DIR:?Set a private backup directory}
+        target: /backup
+    environment:
+      HUMHUB_DOCKER__BACKUP_MERGE_ARCHIVES: "true"

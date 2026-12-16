@@ -1,0 +1,28 @@
+# Render Blueprint — 1-click Free Backend + Web PWA deployment (zero credit card needed!)
+services:
+  - type: web
+    name: inkframe-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./community/dev-server/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: INKFRAME_CORS_ORIGINS
+        value: "*"
+      - key: INKFRAME_RATE_LIMIT_PER_MIN
+        value: "600"
+      # Set your digital affiliate commission IDs right in Render's dashboard (syncs automatically to Web & Android!):
+      - key: INKFRAME_LIBROFM_ID
+        value: ""
+      - key: INKFRAME_PLAYBOOKS_TOKEN
+        value: ""
+      - key: INKFRAME_KOBO_CODE
+        value: ""
+      - key: INKFRAME_DRIVETHRU_ID
+        value: ""
+      - key: INKFRAME_AMAZON_IN_TAG
+        value: ""
+      - key: INKFRAME_AMAZON_US_TAG
+        value: ""

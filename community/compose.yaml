@@ -1,0 +1,37 @@
+services:
+  humhub:
+    image: ${INKFRAME_HUMHUB_IMAGE:-humhub/humhub@sha256:468260bff019ead92546a793883fb29338b7183e604697e33ee21a342961d8dc}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SERVER_NAME: ${INKFRAME_SERVER_NAME:?Set the HumHub URL}
+      HUMHUB_CONFIG__COMPONENTS__DB__DSN: mysql:host=db;dbname=humhub;charset=utf8mb4
+      HUMHUB_CONFIG__COMPONENTS__DB__USERNAME: humhub
+      HUMHUB_CONFIG__COMPONENTS__DB__PASSWORD: ${INKFRAME_DB_PASSWORD:?Set the app database password}
+    volumes:
+      - humhub:/data
+    security_opt:
+      - no-new-privileges:true
+  db:
+    image: ${INKFRAME_MARIADB_IMAGE:-mariadb@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476}
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: humhub
+      MARIADB_USER: humhub
+      MARIADB_PASSWORD: ${INKFRAME_DB_PASSWORD:?Set the app database password}
+      MARIADB_ROOT_PASSWORD: ${INKFRAME_DB_ROOT_PASSWORD:?Set the database root password}
+    command: [--character-set-server=utf8mb4, --collation-server=utf8mb4_unicode_ci]
+    volumes:
+      - database:/var/lib/mysql
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  humhub:
+  database:

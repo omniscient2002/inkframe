@@ -1,0 +1,10 @@
+.gradle/
+.kotlin/
+**/build/
+local.properties
+.idea/
+*.class
+**/__pycache__/
+community/stage.secrets.env
+*.apk
+.DS_Store

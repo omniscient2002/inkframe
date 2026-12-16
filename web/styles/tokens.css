@@ -1,0 +1,74 @@
+/* Inkframe Design Tokens — Editorial Warm Paper, Midnight Ink, and True OLED Black */
+:root,
+[data-theme="paper"] {
+  --bg: #F7F3EA;
+  --surface: #EFE9DC;
+  --surface-elevated: #FFFDF8;
+  --ink: #1C1917;
+  --muted: #655E55;
+  --rule: rgba(28, 25, 23, 0.11);
+  --accent: #9A5B13;
+  --accent-soft: rgba(154, 91, 19, 0.14);
+  --on-accent: #FFFDF8;
+  --books: #2E6F5E;
+  --comics: #B84A39;
+  --audio: #8B5E1A;
+  --radio: #3B5998;
+  --feeds: #5C4D8C;
+  --community: #1F6F78;
+  --shadow: 0 8px 28px rgba(28, 25, 23, 0.08);
+  --shadow-lg: 0 18px 46px rgba(28, 25, 23, 0.16);
+}
+
+[data-theme="midnight"] {
+  --bg: #111318;
+  --surface: #1A1E26;
+  --surface-elevated: #222732;
+  --ink: #F2EFE8;
+  --muted: #9BA3B0;
+  --rule: rgba(242, 239, 232, 0.10);
+  --accent: #E2A94B;
+  --accent-soft: rgba(226, 169, 75, 0.16);
+  --on-accent: #14120F;
+  --books: #49A88E;
+  --comics: #E0705E;
+  --audio: #E2A94B;
+  --radio: #6B94E8;
+  --feeds: #9D88E0;
+  --community: #44B2BE;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.55);
+}
+
+[data-theme="oled"] {
+  --bg: #000000;
+  --surface: #0D0F13;
+  --surface-elevated: #15181F;
+  --ink: #F5F3EE;
+  --muted: #8E96A4;
+  --rule: rgba(255, 255, 255, 0.11);
+  --accent: #E7B254;
+  --accent-soft: rgba(231, 178, 84, 0.18);
+  --on-accent: #090806;
+  --books: #4CB094;
+  --comics: #E27563;
+  --audio: #E7B254;
+  --radio: #709AEB;
+  --feeds: #A28DE6;
+  --community: #4AB8C4;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
+  --shadow-lg: 0 22px 60px rgba(0, 0, 0, 0.85);
+}
+
+:root {
+  --font-serif: Georgia, 'Iowan Old Style', 'Palatino Linotype', 'Times New Roman', serif;
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+  --sidebar-w: 244px;
+  --player-h: 74px;
+  --bottomnav-h: 64px;
+  --max-content: 1120px;
+}

@@ -1,0 +1,306 @@
+// Unified API & Live Discovery Client with in-memory TTL caching, timeout protection, and RSS/Atom parser.
+import { getApiBaseUrl } from '../config.js';
+import { getState, updateState } from '../state.js';
+
+const memCache = new Map(); // key -> { data, exp }
+
+async function cachedJson(key, ttlMs, fetcher) {
+  const now = Date.now();
+  const hit = memCache.get(key);
+  if (hit && hit.exp > now) return hit.data;
+  const data = await fetcher();
+  if (memCache.size > 200) memCache.clear();
+  memCache.set(key, { data, exp: now + ttlMs });
+  return data;
+}
+
+async function fetchWithTimeout(url, opts = {}, timeoutMs = 10000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...opts, signal: ctrl.signal });
+    return res;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// === Backend Health & Remote Partner Config ===
+export async function checkBackendHealth() {
+  try {
+    const res = await fetchWithTimeout(`${getApiBaseUrl()}/health`, {}, 4500);
+    if (!res.ok) return { ok: false };
+    const data = await res.json();
+    return { ok: data?.state === 'OK' || data?.status === 'healthy', data };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function syncRemotePartners() {
+  try {
+    const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/store/config`, {}, 5000);
+    if (!res.ok) return;
+    const remote = await res.json();
+    updateState((s) => {
+      for (const k of ['libroFmAffiliateId', 'playBooksPartnerToken', 'koboAffiliateCode', 'driveThruAffiliateId', 'amazonInTag', 'amazonUsTag']) {
+        if (remote[k] && String(remote[k]).trim()) {
+          s.partners[k] = String(remote[k]).trim();
+        }
+      }
+    });
+  } catch { /* backend optional */ }
+}
+
+export function trackReferralClick(partnerId) {
+  updateState((s) => { s.referralClicks = (s.referralClicks || 0) + 1; });
+  fetch(`${getApiBaseUrl()}/inkframe/store/referral`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `partner=${encodeURIComponent(partnerId)}`,
+  }).catch(() => {});
+}
+
+// === RSS / Atom / Podcast / LibriVox Proxy & XML Parser ===
+export async function fetchRssXml(feedUrl) {
+  return cachedJson(`rss:${feedUrl}`, 5 * 60_000, async () => {
+    const proxyUrl = `${getApiBaseUrl()}/inkframe/proxy/rss?url=${encodeURIComponent(feedUrl)}`;
+    const res = await fetchWithTimeout(proxyUrl, {}, 12000);
+    if (!res.ok) throw new Error(`Feed server returned ${res.status}`);
+    return await res.text();
+  });
+}
+
+function stripTags(html) {
+  return String(html || '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function parseRssEpisodes(xml) {
+  const doc = new DOMParser().parseFromString(xml, 'text/xml');
+  const items = Array.from(doc.querySelectorAll('item, entry')).slice(0, 60);
+  return items.map((el, idx) => {
+    const title = stripTags(el.querySelector('title')?.textContent) || `Episode ${idx + 1}`;
+    const enc = el.querySelector('enclosure');
+    let audioUrl = enc?.getAttribute('url') || '';
+    if (!audioUrl) {
+      const media = Array.from(el.getElementsByTagName('*')).find((n) => n.localName === 'content' && n.getAttribute('url'));
+      audioUrl = media?.getAttribute('url') || '';
+    }
+    if (audioUrl.startsWith('http://')) audioUrl = 'https://' + audioUrl.slice(7);
+    const pubDate = stripTags(el.querySelector('pubDate, published, updated')?.textContent).slice(0, 22);
+    const durNode = Array.from(el.getElementsByTagName('*')).find((n) => n.localName === 'duration');
+    const duration = stripTags(durNode?.textContent);
+    const desc = stripTags(el.querySelector('description, summary')?.textContent).slice(0, 220);
+    return { title, audioUrl, pubDate, duration, description: desc };
+  }).filter((ep) => ep.audioUrl.startsWith('https://'));
+}
+
+export function parseRssArticles(xml, sourceName) {
+  const doc = new DOMParser().parseFromString(xml, 'text/xml');
+  const items = Array.from(doc.querySelectorAll('item, entry')).slice(0, 24);
+  return items.map((el) => {
+    const title = stripTags(el.querySelector('title')?.textContent);
+    let link = el.querySelector('link')?.getAttribute('href') || el.querySelector('link')?.textContent?.trim() || '';
+    const summary = stripTags(el.querySelector('description, summary, content')?.textContent).slice(0, 280);
+    const pubDate = stripTags(el.querySelector('pubDate, published, updated')?.textContent).slice(0, 22);
+    return { title, link, summary, pubDate, source: sourceName };
+  }).filter((a) => a.title);
+}
+
+// === Live Multi-Provider Search (Free Books, Free Audiobooks, Digital Bookstore) ===
+export async function searchFreeBooksLive(query) {
+  return cachedJson(`guten:${query.toLowerCase()}`, 10 * 60_000, async () => {
+    const res = await fetchWithTimeout(`https://gutendex.com/books/?search=${encodeURIComponent(query)}&languages=en`, {}, 9000);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.results || []).slice(0, 20).map((b) => ({
+      id: `pg-${b.id}`,
+      title: b.title || 'Untitled',
+      author: (b.authors?.[0]?.name || 'Classic Author').split(',').reverse().map((s) => s.trim()).join(' '),
+      genre: 'Public Domain',
+      description: (b.subjects || []).slice(0, 2).join(' · ') || 'Free public-domain eBook from Project Gutenberg.',
+      epubUrl: b.formats?.['application/epub+zip'] || `https://www.gutenberg.org/ebooks/${b.id}.epub3.images`,
+      coverUrl: b.formats?.['image/jpeg'] || `https://www.gutenberg.org/cache/epub/${b.id}/pg${b.id}.cover.medium.jpg`,
+      sizeBytes: 0,
+      licenseLabel: 'Public Domain',
+    }));
+  });
+}
+
+export async function searchFreeAudiobooksLive(query) {
+  const cleaned = query.trim().replace(/^(the|a|an)\s+/i, '');
+  if (cleaned.length < 2) return [];
+  return cachedJson(`lv:${cleaned.toLowerCase()}`, 10 * 60_000, async () => {
+    const res = await fetchWithTimeout(`https://librivox.org/api/feed/audiobooks/?title=^${encodeURIComponent(cleaned)}&format=json&limit=20`, {}, 9000);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.books || []).filter((b) => b.url_rss?.startsWith('https://')).map((b) => ({
+      id: String(b.id),
+      title: stripTags(b.title),
+      author: b.authors?.[0] ? `${b.authors[0].first_name || ''} ${b.authors[0].last_name || ''}`.trim() : 'LibriVox',
+      durationLabel: b.totaltime || 'Public Domain',
+      durationSeconds: Number(b.totaltimesecs) || 0,
+      sectionsCount: Number(b.num_sections) || 0,
+      rssUrl: b.url_rss,
+      genre: b.language || 'Public Domain',
+      description: stripTags(b.description).slice(0, 220),
+    }));
+  });
+}
+
+export async function searchStoreLive(query, format) {
+  return cachedJson(`store:${format}:${query.toLowerCase()}`, 10 * 60_000, async () => {
+    if (format === 'audiobook') {
+      const res = await fetchWithTimeout(`https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=audiobook&limit=20`, {}, 9000);
+      if (!res.ok) return [];
+      const data = await res.json();
+      return (data.results || []).map((r) => ({
+        id: `it-${r.collectionId}`,
+        title: r.collectionName || '',
+        author: r.artistName || 'Audiobook',
+        format: 'audiobook',
+        category: r.primaryGenreName || 'Audiobook',
+        description: stripTags(r.description).slice(0, 220),
+        coverUrl: (r.artworkUrl100 || '').replace('/100x100bb.', '/300x300bb.'),
+        priceLabel: r.collectionPrice ? `${r.currency === 'INR' ? '₹' : '$'}${r.collectionPrice}` : '',
+        ratingLabel: '',
+        isbn: '',
+        releaseYear: (r.releaseDate || '').slice(0, 4),
+      })).filter((x) => x.title);
+    }
+
+    const q = format === 'comic' ? `${query} comic OR manga OR graphic novel` : query;
+    const res = await fetchWithTimeout(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=20&printType=books`, {}, 9000);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.items || []).map((v) => {
+      const info = v.volumeInfo || {};
+      const sale = v.saleInfo || {};
+      const price = sale.retailPrice || sale.listPrice;
+      const thumb = (info.imageLinks?.thumbnail || info.imageLinks?.smallThumbnail || '').replace(/^http:\/\//i, 'https://');
+      const isbn = (info.industryIdentifiers || []).find((i) => i.type === 'ISBN_13')?.identifier || '';
+      return {
+        id: `gb-${v.id}`,
+        title: info.title || '',
+        author: (info.authors || []).slice(0, 2).join(', ') || 'Publisher Edition',
+        format,
+        category: info.categories?.[0] || (format === 'comic' ? 'Comics & Manga' : 'eBooks'),
+        description: stripTags(info.description).slice(0, 220),
+        coverUrl: thumb,
+        priceLabel: price?.amount ? `${price.currencyCode === 'INR' ? '₹' : '$'}${price.amount}` : '',
+        ratingLabel: info.averageRating ? `${info.averageRating} ★` : '',
+        isbn,
+        releaseYear: (info.publishedDate || '').slice(0, 4),
+        playBooksUrl: sale.buyLink || info.infoLink || '',
+      };
+    }).filter((x) => x.title);
+  });
+}
+
+// === Digital-Only Store Purchase Offer Builder (Matches Android BookstoreCatalog.kt) ===
+export function buildDigitalOffers(item) {
+  const { partners, region } = getState();
+  const cleanQuery = `${item.title} ${item.author || ''}`.trim();
+  const enc = encodeURIComponent(cleanQuery);
+  const isIndia = (region || 'US').toUpperCase() === 'IN';
+
+  let playUrl = item.playBooksUrl?.startsWith('https://')
+    ? item.playBooksUrl
+    : `https://play.google.com/store/search?q=${enc}&c=books`;
+  if (partners.playBooksPartnerToken) {
+    playUrl += (playUrl.includes('?') ? '&' : '?') + `pcampaignid=${encodeURIComponent(partners.playBooksPartnerToken)}`;
+  }
+
+  const amazonHost = isIndia ? 'www.amazon.in' : 'www.amazon.com';
+  const amazonTag = isIndia ? (partners.amazonInTag || partners.amazonUsTag) : partners.amazonUsTag;
+  const amzQuery = item.format === 'audiobook' ? `${cleanQuery} audible audiobook`
+    : item.format === 'comic' ? `${cleanQuery} kindle comic manga` : `${cleanQuery} kindle ebook`;
+  let amzUrl = `https://${amazonHost}/s?k=${encodeURIComponent(amzQuery)}&i=digital-text`;
+  if (amazonTag) amzUrl += `&tag=${encodeURIComponent(amazonTag)}`;
+
+  let libroUrl = `https://libro.fm/search?q=${enc}`;
+  if (partners.libroFmAffiliateId) libroUrl += `&affiliate=${encodeURIComponent(partners.libroFmAffiliateId)}`;
+
+  let koboUrl = `https://www.kobo.com/search?query=${enc}`;
+  if (partners.koboAffiliateCode) koboUrl += `&utm_source=inkframe&utm_medium=affiliate&utm_campaign=${encodeURIComponent(partners.koboAffiliateCode)}`;
+
+  let dtcUrl = `https://www.drivethrucomics.com/browse.php?keywords=${enc}`;
+  if (partners.driveThruAffiliateId) dtcUrl += `&affiliate_id=${encodeURIComponent(partners.driveThruAffiliateId)}`;
+
+  if (item.format === 'audiobook') {
+    return [
+      { id: 'librofm', name: 'Libro.fm (DRM-Free MP3)', sub: 'Download MP3s & play right inside Inkframe', url: libroUrl, drmFree: true },
+      { id: 'play_books', name: 'Google Play Audiobooks', sub: 'Instant digital audiobook on Android & Web', url: playUrl },
+      { id: isIndia ? 'amazon_in' : 'amazon_us', name: isIndia ? 'Audible India' : 'Audible', sub: 'Instant streaming & member trial offers', url: amzUrl },
+    ];
+  }
+  if (item.format === 'comic') {
+    return [
+      { id: 'play_books', name: 'Google Play Comics & Manga', sub: 'Instant digital comic & manga volumes', url: playUrl },
+      { id: 'drivethru', name: 'DriveThruComics (DRM-Free PDF/CBZ)', sub: 'Many indie comics open directly in Inkframe', url: dtcUrl, drmFree: true },
+      { id: isIndia ? 'amazon_in' : 'amazon_us', name: isIndia ? 'Kindle / ComiXology India' : 'Kindle / ComiXology', sub: 'Instant digital graphic novels & manga', url: amzUrl },
+    ];
+  }
+  return [
+    { id: 'play_books', name: 'Google Play Books (eBook)', sub: 'Instant digital eBook on Android & Web', url: playUrl },
+    { id: 'kobo', name: 'Rakuten Kobo (eBook)', sub: 'Global digital EPUB & eBook store', url: koboUrl },
+    { id: isIndia ? 'amazon_in' : 'amazon_us', name: isIndia ? 'Kindle Store India' : 'Kindle eBook Store', sub: 'Instant Kindle digital edition', url: amzUrl },
+  ];
+}
+
+// === Community API (Shared with Android App via Render / Local Backend) ===
+export async function fetchCommunityFeed(sort = 'hot') {
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/feed?sort=${encodeURIComponent(sort)}`, {}, 8000);
+  if (!res.ok) throw new Error(`Server returned ${res.status}`);
+  return await res.json();
+}
+
+export async function fetchCommunityClubs() {
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/clubs`, {}, 8000);
+  if (!res.ok) throw new Error(`Server returned ${res.status}`);
+  return await res.json();
+}
+
+export async function fetchDiscussion(postId) {
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/discussion?id=${encodeURIComponent(postId)}`, {}, 8000);
+  if (!res.ok) throw new Error(`Server returned ${res.status}`);
+  return await res.json();
+}
+
+export async function postCommunityReply(postId, message) {
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/discussion`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `id=${encodeURIComponent(postId)}&message=${encodeURIComponent(message)}`,
+  }, 8000);
+  if (!res.ok) throw new Error(`Reply failed (${res.status})`);
+  return await res.json();
+}
+
+export async function voteCommunityPost(postId, emoji) {
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/react`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `id=${encodeURIComponent(postId)}&emoji=${encodeURIComponent(emoji)}`,
+  }, 8000);
+  return res.ok ? await res.json() : null;
+}
+
+export async function createCommunityPost(clubId, title, message, flair = 'Discussion') {
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/post`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `club=${encodeURIComponent(clubId)}&title=${encodeURIComponent(title)}&message=${encodeURIComponent(message)}&flair=${encodeURIComponent(flair)}`,
+  }, 8000);
+  if (!res.ok) throw new Error(`Post failed (${res.status})`);
+  return await res.json();
+}

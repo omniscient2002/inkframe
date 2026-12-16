@@ -1,0 +1,34 @@
+<resources>
+    <style name="InkframeDark" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#141615</item>
+        <item name="android:colorBackground">#141615</item>
+        <item name="android:colorBackgroundFloating">#222522</item>
+        <item name="android:colorAccent">#E5C994</item>
+        <item name="android:textColorPrimary">#F6F3E9</item>
+        <item name="android:textColorSecondary">#B5B9AE</item>
+        <item name="android:alertDialogTheme">@style/InkframeDialogDark</item>
+    </style>
+    <style name="InkframeLight" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F7F3EB</item>
+        <item name="android:colorBackground">#F7F3EB</item>
+        <item name="android:colorBackgroundFloating">#EEE8DB</item>
+        <item name="android:colorAccent">#73501E</item>
+        <item name="android:textColorPrimary">#25241E</item>
+        <item name="android:textColorSecondary">#5C594E</item>
+        <item name="android:alertDialogTheme">@style/InkframeDialogLight</item>
+    </style>
+    <style name="InkframeDialogDark" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorBackground">#222522</item>
+        <item name="android:colorBackgroundFloating">#222522</item>
+        <item name="android:colorAccent">#E5C994</item>
+        <item name="android:textColorPrimary">#F6F3E9</item>
+        <item name="android:textColorSecondary">#B5B9AE</item>
+    </style>
+    <style name="InkframeDialogLight" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorBackground">#EEE8DB</item>
+        <item name="android:colorBackgroundFloating">#EEE8DB</item>
+        <item name="android:colorAccent">#73501E</item>
+        <item name="android:textColorPrimary">#25241E</item>
+        <item name="android:textColorSecondary">#5C594E</item>
+    </style>
+</resources>

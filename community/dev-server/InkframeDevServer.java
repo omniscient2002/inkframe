@@ -1,0 +1,1543 @@
+import com.sun.net.httpserver.*;
+import java.awt.*;
+import java.awt.image.*;
+import javax.imageio.*;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.List;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import java.util.regex.*;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
+
+/**
+ * High-concurrency InkFrame Multi-Platform Backend (Android + Web PWA) — v5 Cloud-Ready.
+ *
+ * Designed to scale smoothly for thousands of concurrent clients on Render, Docker, or OCI:
+ * - Cloud-native $PORT / 0.0.0.0 binding + CORS preflight for Cloudflare Pages frontends
+ * - Bounded thread pool (16..128 workers, 2048 queue, backlog 1024) with 503 overload shedding
+ * - Per-IP sliding-window rate limiting (429 + Retry-After) & 1 MiB request body cap (413)
+ * - O(1) indexed post/club/person maps + atomic versioned read-response cache + ETag (304)
+ * - SSRF-hardened, 5-min TTL cached, streaming GZIP RSS/Podcast proxy (/inkframe/proxy/rss)
+ * - Remote affiliate commission config (/inkframe/store/config) & referral telemetry
+ * - Optional static Web PWA serving (auto-detects ../../web or INKFRAME_WEB_DIR)
+ * - Headless-safe pre-rendered PNG artwork & live /health + /metrics observability
+ */
+public class InkframeDevServer {
+    static final String CSRF = "inkframe-dev-csrf-token";
+    static final int MAX_BODY_BYTES = 1024 * 1024; // 1 MiB safety cap
+    static final int GZIP_MIN_BYTES = 512;
+
+    static final Map<Integer, Map<String, Object>> CLUBS = new ConcurrentHashMap<>();
+    static final Map<Long, Map<String, Object>> PEOPLE = new ConcurrentHashMap<>();
+    static final List<Map<String, Object>> POSTS = new CopyOnWriteArrayList<>();
+    static final Map<Long, Map<String, Object>> POSTS_BY_ID = new ConcurrentHashMap<>();
+    static final Map<Long, List<Map<String, Object>>> REPLIES = new ConcurrentHashMap<>();
+    static final Map<Long, Map<String, Integer>> EMOJIS = new ConcurrentHashMap<>();
+    static final Map<Long, Set<String>> MY_EMOJIS = new ConcurrentHashMap<>();
+    static final Map<Long, Map<String, Object>> POLLS = new ConcurrentHashMap<>();
+    static final Map<Long, Map<String, Object>> BUDDY_READS = new ConcurrentHashMap<>();
+    static final Map<String, Map<String, Object>> SYNC_PROGRESS = new ConcurrentHashMap<>();
+    static final Map<String, String> KOSYNC_USERS = new ConcurrentHashMap<>();
+    static final List<Map<String, Object>> INBOX = new CopyOnWriteArrayList<>();
+    static final Set<Long> SAVED = ConcurrentHashMap.newKeySet();
+    static final Set<Long> BLOCKED = ConcurrentHashMap.newKeySet();
+    static final Set<String> SELECTED_TOPICS = ConcurrentHashMap.newKeySet();
+
+    static final AtomicLong NEXT_POST_ID = new AtomicLong(200);
+    static final AtomicLong NEXT_REPLY_ID = new AtomicLong(700);
+    static final AtomicLong NEXT_INBOX_ID = new AtomicLong(950);
+
+    // High-throughput response & media caches (versioned; invalidated atomically on writes)
+    static final AtomicLong DATA_VERSION = new AtomicLong(1);
+    static final ConcurrentHashMap<Integer, CachedPayload> ARTWORK_CACHE = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, CachedPayload> READ_CACHE = new ConcurrentHashMap<>();
+    static volatile long cachedDataVersion = 1;
+
+    // Observability counters
+    static final long STARTED_AT_MS = System.currentTimeMillis();
+    static final AtomicLong REQ_TOTAL = new AtomicLong();
+    static final AtomicLong REQ_304 = new AtomicLong();
+    static final AtomicLong REQ_429 = new AtomicLong();
+    static final AtomicLong REQ_5XX = new AtomicLong();
+    static final AtomicLong CACHE_HITS = new AtomicLong();
+    static final AtomicLong CACHE_MISSES = new AtomicLong();
+    static final AtomicLong TOTAL_LATENCY_US = new AtomicLong();
+    static final AtomicLong RSS_PROXY_HITS = new AtomicLong();
+    static final AtomicLong STORE_REFERRALS = new AtomicLong();
+    static final ConcurrentHashMap<String, AtomicLong> STORE_REFERRALS_BY_PARTNER = new ConcurrentHashMap<>();
+
+    static final class CachedRss {
+        final byte[] raw;
+        final byte[] gzipped;
+        final String contentType;
+        final long expiresAtMs;
+        CachedRss(byte[] raw, String contentType, long ttlMs) throws IOException {
+            this.raw = raw;
+            this.contentType = contentType;
+            this.gzipped = raw.length >= GZIP_MIN_BYTES ? gzipBytes(raw) : null;
+            this.expiresAtMs = System.currentTimeMillis() + ttlMs;
+        }
+    }
+
+    static final ConcurrentHashMap<String, CachedRss> RSS_PROXY_CACHE = new ConcurrentHashMap<>();
+    static final long RSS_CACHE_TTL_MS = 5L * 60_000L;
+    static final int RSS_CACHE_MAX_ENTRIES = 256;
+    static volatile String corsOrigin = "*";
+    static volatile File webRootDir = null;
+
+    static int rateLimitPerMinute = 600;
+    static final ConcurrentHashMap<String, RateBucket> RATE_BUCKETS = new ConcurrentHashMap<>();
+    static ThreadPoolExecutor executor;
+
+    static final class CachedPayload {
+        final byte[] raw;
+        final byte[] gzipped;
+        final String etag;
+        final String contentType;
+
+        CachedPayload(byte[] raw, String contentType) throws IOException {
+            this.raw = raw;
+            this.contentType = contentType;
+            this.etag = "\"" + sha256Hex(raw).substring(0, 16) + "\"";
+            this.gzipped = (raw.length >= GZIP_MIN_BYTES && contentType.startsWith("application/json"))
+                ? gzipBytes(raw) : null;
+        }
+    }
+
+    static final class RateBucket {
+        long windowStartMs;
+        int count;
+
+        synchronized boolean allow(long nowMs, int limit) {
+            if (limit <= 0) return true;
+            if (nowMs - windowStartMs >= 60_000L) {
+                windowStartMs = nowMs;
+                count = 1;
+                return true;
+            }
+            if (count >= limit) return false;
+            count++;
+            return true;
+        }
+    }
+
+    static void invalidateReadCache() {
+        long v = DATA_VERSION.incrementAndGet();
+        READ_CACHE.clear();
+        cachedDataVersion = v;
+    }
+
+    static void seed() {
+        SELECTED_TOPICS.addAll(Arrays.asList("manga", "scifi", "audiobooks", "music", "comics"));
+
+        addClub(1, "Comics & Manga", "Weekly manga discussions, graphic novel reading orders, and panel breakdowns.", true, "Manga");
+        addClub(2, "Sci-Fi & Fantasy Book Club", "Deep dives into Dune, Hyperion, Project Hail Mary, and buddy reads.", true, "Sci-Fi");
+        addClub(3, "Audiobook Listeners", "Best narrators, full-cast productions, and long-commute listening picks.", true, "Audiobooks");
+        addClub(4, "Vinyl & Music Lounge", "Album of the week, soundtrack appreciation, and hi-fi listening setups.", true, "Music");
+        addClub(5, "Indie Graphic Novels", "Hidden gems, small-press zines, and creator-owned art showcases.", false, "Comics");
+
+        addPerson(10, "Maya Lin", "maya_lin", "Graphic novel collector, sci-fi reader, and late-night manga binge reader.", true, 142, 38, 4, 3, Arrays.asList("Manga", "Sci-Fi", "Comics"));
+        addPerson(11, "Devon Brooks", "devon_b", "Audiobook narrator enthusiast and fantasy worldbuilding nerd.", true, 89, 51, 4, 3, Arrays.asList("Audiobooks", "Fantasy", "Sci-Fi"));
+        addPerson(12, "Sora Takahashi", "sora_t", "Curating cyberpunk manga shelves and ambient synthwave playlists.", true, 215, 64, 4, 3, Arrays.asList("Manga", "Music", "Sci-Fi"));
+        addPerson(13, "Elena Vance", "elena_v", "Literary fiction, history podcasts, and weekend book club host.", false, 67, 29, 3, 2, Arrays.asList("Books", "Audiobooks"));
+        addPerson(14, "Marcus Chen", "marcus_c", "Indie comic artist & vinyl soundtrack hunter.", false, 118, 44, 3, 2, Arrays.asList("Comics", "Music", "Manga"));
+
+        addPost(35, 1, "Comics & Manga", 10, "Maya Lin", "maya_lin", "Poll",
+            "Weekend Buddy Read Vote: Which sci-fi manga should we read next? 🚀",
+            "Vote below for our December Buddy Read in c/Comics & Manga! @sora_t @devon_b @marcus_c drop your pitch in the replies! 📚",
+            42, false, "/inkframe/media?id=1", null, null);
+        addPoll(35, "Pick our December Buddy Read:", Arrays.asList("Planetes (Makoto Yukimura)", "Pluto (Naoki Urasawa)", "Blame! (Tsutomu Nihei)", "Nausicaä (Hayao Miyazaki)"), new int[]{24, 19, 15, 31});
+
+        addPost(34, 2, "Sci-Fi & Fantasy Book Club", 11, "Devon Brooks", "devon_b", "Discussion",
+            "Project Hail Mary audiobook vs EPUB — which hits harder? 🎧✨",
+            "Everyone says Ray Porter's narration elevates the story. @elena_v @maya_lin is it worth switching from EPUB to the audiobook halfway through?",
+            38, false, null, "https://archive.org/details/alice_in_wonderland_librivox", "Narrator comparison clip (2:14)");
+
+        addPost(33, 1, "Comics & Manga", 12, "Sora Takahashi", "sora_t", "Media Showcase",
+            "Akira 4K restoration vs original manga panel layout 🔥",
+            "Re-reading volume 1 alongside the film—the architectural detail in Neo-Tokyo still hasn't been topped. Tap the artwork below to zoom in!",
+            54, false, "/inkframe/media?id=2", null, null);
+
+        addPost(32, 4, "Vinyl & Music Lounge", 14, "Marcus Chen", "marcus_c", "Poll",
+            "Best reading soundtrack genre for late-night sessions? 🎵",
+            "Testing lossless FLAC albums on InkFrame's player tonight. @sora_t what's on your turntable right now?",
+            29, false, "/inkframe/media?id=3", null, null);
+        addPoll(32, "Favorite reading background music:", Arrays.asList("Lo-Fi & Ambient Synth", "Anime & Film OSTs", "Classical / Piano", "Pure Silence"), new int[]{34, 28, 19, 12});
+
+        addPost(31, 5, "Indie Graphic Novels", 14, "Marcus Chen", "marcus_c", "Art & Process",
+            "Color palette study: Kyoto Kintsugi vs Deep Reef for night reading 🎨",
+            "Tested both new InkFrame themes while lettering my indie sci-fi zine. @maya_lin @alex_reader which one feels easier on the eyes?",
+            46, false, "/inkframe/media?id=4", null, null);
+
+        addPost(30, 2, "Sci-Fi & Fantasy Book Club", 13, "Elena Vance", "elena_v", "Spoiler",
+            "[SPOILER] Dune Messiah ending discussion — did Paul make the only choice?",
+            "Full spoiler thread for Chapter 24 onwards! Let's unpack the golden path and Alia's transformation with @devon_b.",
+            31, true, null, null, null);
+
+        addPost(29, 3, "Audiobook Listeners", 13, "Elena Vance", "elena_v", "Community Shelf",
+            "Top 5 full-cast audiobooks for long holiday flights ✈️🎧",
+            "Compiling a community shelf for travel season. Drop your favorite multi-narrator productions below—tagging @devon_b for his sci-fi picks!",
+            27, false, null, "https://archive.org/details/alice_in_wonderland_librivox", "Sample full-cast preview (1:45)");
+
+        addPost(28, 1, "Comics & Manga", 10, "Maya Lin", "maya_lin", "Buddy Read",
+            "Buddy Read Check-in: Planetes Vol. 1 (Chapters 1–6) 🌌",
+            "Share your favorite panel from the first 6 chapters! No spoilers past Chapter 6 please—@sora_t loved the debris-collector EVA sequence.",
+            22, false, "/inkframe/media?id=5", null, null);
+        addBuddyRead(28, "Planetes Vol. 1", 12, 6, 14, true, 4, "Milestone Ch. 6 Unlocked: Hachimaki's EVA rescue sequence sets up his entire character arc for Vol. 2!");
+
+        addPost(27, 4, "Vinyl & Music Lounge", 12, "Sora Takahashi", "sora_t", "Media Showcase",
+            "Blade Runner & Cowboy Bebop vinyl pressings side-by-side 💿",
+            "Finally tracked down a clean Japanese pressing of Seatbelts' OST. Listen to the horn section warm-up clip!",
+            49, false, "/inkframe/media?id=6", "https://archive.org/details/alice_in_wonderland_librivox", "Turntable soundcheck (0:58)");
+
+        addPost(26, 2, "Sci-Fi & Fantasy Book Club", 11, "Devon Brooks", "devon_b", "Poll",
+            "How do you read long fantasy epics (Stormlight / Malazan)? 📖",
+            "Curious how everyone here splits between EPUB, physical hardcovers, and M4B audiobooks! @elena_v",
+            33, false, null, null, null);
+        addPoll(26, "Your preferred epic fantasy format:", Arrays.asList("EPUB / Digital Reader", "Audiobook (M4B / MP3)", "Both (Immersion Reading)", "Physical Hardcover"), new int[]{29, 22, 37, 18});
+
+        String[][] extraTopics = {
+            {"25", "5", "Indie Graphic Novels", "10", "Maya Lin", "maya_lin", "Recommendation", "5 European bande dessinée albums every Moebius fan needs", "Start with The Incal and World of Edena—@marcus_c the linework is jaw-dropping! ✨", "26", "/inkframe/media?id=7"},
+            {"24", "3", "Audiobook Listeners", "11", "Devon Brooks", "devon_b", "Discussion", "Playback speed check: 1.0x purist or 1.5x speed listener? ⏩", "I stick to 1.15x for fiction and 1.5x for non-fiction. Where do you land @elena_v?", "35", null},
+            {"23", "1", "Comics & Manga", "12", "Sora Takahashi", "sora_t", "Media Showcase", "Double-page spread appreciation: Berserk vs Vagabond ⚔️", "InkFrame's spread reader makes Inoue's brushwork look insane on a tablet.", "61", "/inkframe/media?id=8"},
+            {"22", "2", "Sci-Fi & Fantasy Book Club", "13", "Elena Vance", "elena_v", "Recommendation", "Cozy sci-fi books like Becky Chambers' Monk & Robot ☕🤖", "Looking for warm, low-stakes, philosophical sci-fi novellas for rainy weekends.", "28", null},
+            {"21", "4", "Vinyl & Music Lounge", "14", "Marcus Chen", "marcus_c", "Discussion", "FLAC vs 320kbps MP3 on mobile IEMs — can you hear the difference? 🎧", "Tested both in InkFrame's Music player today with a neutral EQ curve.", "24", null},
+            {"20", "5", "Indie Graphic Novels", "14", "Marcus Chen", "marcus_c", "Art & Process", "How I scan & package my handmade zines into CBZ files 📦", "Using 300 DPI PNGs + WebP compression keeps a 48-page zine under 18 MB!", "32", "/inkframe/media?id=9"},
+            {"19", "1", "Comics & Manga", "10", "Maya Lin", "maya_lin", "Spoiler", "[SPOILER] Chainsaw Man Part 1 finale retrospective", "Marking this spoiler-protected for anyone still catching up—@sora_t that pacing was wild.", "41", null},
+            {"18", "3", "Audiobook Listeners", "13", "Elena Vance", "elena_v", "Recommendation", "Best public-domain LibriVox recordings that sound studio-grade 🎙️", "Just imported Alice in Wonderland and The Time Machine—drop your favorites!", "19", null},
+            {"17", "2", "Sci-Fi & Fantasy Book Club", "11", "Devon Brooks", "devon_b", "Buddy Read", "Hyperion Cantos Buddy Read — Priest's Tale reactions 😱", "That first pilgrim tale sets the tone like nothing else in sci-fi. @maya_lin thoughts?", "37", "/inkframe/media?id=10"},
+            {"16", "4", "Vinyl & Music Lounge", "12", "Sora Takahashi", "sora_t", "Recommendation", "Ambient Japanese jazz albums for Sunday morning reading 🎷", "Ryo Fukui's Scenery + a cup of pour-over coffee is undefeated.", "44", null},
+            {"15", "1", "Comics & Manga", "14", "Marcus Chen", "marcus_c", "Discussion", "Vertical scroll vs page-by-page spread mode for webtoons & manga?", "InkFrame's toggle between scroll and spread is honestly my favorite feature.", "29", null},
+            {"14", "5", "Indie Graphic Novels", "10", "Maya Lin", "maya_lin", "Media Showcase", "Risograph zine haul from this weekend's indie comic fest! 🎨", "Picked up 6 tiny print runs—sharing the cover collage below!", "36", "/inkframe/media?id=11"},
+            {"13", "3", "Audiobook Listeners", "11", "Devon Brooks", "devon_b", "Discussion", "Sleep timer habits: 15 min, 30 min, or End of Chapter? 🌙", "End of Chapter saves me from losing my place every single night.", "23", null},
+            {"12", "2", "Sci-Fi & Fantasy Book Club", "13", "Elena Vance", "elena_v", "Discussion", "Importing .FB2, .MD, and .TXT fan-translations cleanly into Books 📚", "Just tested InkFrame's new automatic EPUB3 converter on an old .fb2 sci-fi novel—flawless!", "48", null},
+            {"11", "4", "Vinyl & Music Lounge", "14", "Marcus Chen", "marcus_c", "Media Showcase", "Studio Ghibli Joe Hisaishi symphonic suite appreciation 🎻", "Nothing pairs better with reading Nausicaä than the original orchestral vinyl.", "52", "/inkframe/media?id=12"},
+            {"10", "1", "Comics & Manga", "12", "Sora Takahashi", "sora_t", "Recommendation", "Underrated cyberpunk manga from the 1990s besides Ghost in the Shell", "Check out Battle Angel Alita, Eden: It's an Endless World, and Appleseed!", "33", null},
+            {"9", "2", "Sci-Fi & Fantasy Book Club", "10", "Maya Lin", "maya_lin", "Spoiler", "[SPOILER] Three-Body Problem: Dark Forest theory breakdown", "Full spoiler zone for Book 2! @devon_b @elena_v did you see the droplet twist coming?", "39", null},
+            {"8", "3", "Audiobook Listeners", "13", "Elena Vance", "elena_v", "Buddy Read", "December Audiobook Challenge: 10 hours before New Year's! 🎯", "Post your InkFrame Wrapped stats here when you hit the milestone!", "25", null},
+            {"7", "5", "Indie Graphic Novels", "14", "Marcus Chen", "marcus_c", "Discussion", "Best wordless / silent graphic novels? (The Arrival, Robot Dreams)", "Visual storytelling without a single speech bubble is pure magic.", "31", null},
+            {"6", "4", "Vinyl & Music Lounge", "12", "Sora Takahashi", "sora_t", "Discussion", "Favorite video game soundtracks for focus work? (Hollow Knight, Nier)", "Christopher Larkin's Greenpath track has been on loop all week.", "40", null},
+            {"5", "1", "Comics & Manga", "11", "Devon Brooks", "devon_b", "Discussion", "What was the very first manga or comic that got you hooked?", "Mine was Bone by Jeff Smith in middle school—still holds up!", "27", null},
+            {"4", "2", "Sci-Fi & Fantasy Book Club", "13", "Elena Vance", "elena_v", "Recommendation", "Short story anthologies by Ted Chiang & Ken Liu ✨", "Stories of Your Life and Others is mandatory reading for sci-fi fans.", "45", null},
+            {"3", "3", "Audiobook Listeners", "10", "Maya Lin", "maya_lin", "Discussion", "Do you annotate quotes while listening to audiobooks?", "I drop quick timestamp bookmarks and post my favorite quotes to c/Audiobook Listeners!", "18", null},
+            {"2", "5", "Indie Graphic Novels", "12", "Sora Takahashi", "sora_t", "Recommendation", "Best indie sci-fi comics of the last 5 years (Saga, Descender, Monstress)", "Monstress's art style alone deserves a physical deluxe edition.", "34", null},
+            {"1", "1", "Comics & Manga", "10", "Maya Lin", "maya_lin", "Recommendation", "Best completed sci-fi manga to read in a weekend? 🚀📚", "Just finished Pluto and looking for another tight, completed sci-fi series under 10 volumes. @sora_t @marcus_c any hidden gems?", "28", "/inkframe/media?id=1"}
+        };
+
+        for (String[] row : extraTopics) {
+            long id = Long.parseLong(row[0]);
+            boolean spoiler = "Spoiler".equals(row[6]);
+            addPost(id, Integer.parseInt(row[1]), row[2], Long.parseLong(row[3]), row[4], row[5], row[6],
+                row[7], row[8], Integer.parseInt(row[9]), spoiler, row[10], null, null);
+        }
+
+        seedEmojis(35, "🔥", 18, "❤️", 14, "🤯", 6, "👏", 9);
+        addBuddyRead(17, "Hyperion Cantos", 10, 3, 9, false, 0, "Milestone Ch. 3 Unlocked: Father Hoyt's journal reveals the Cruciform secret on Hyperion!");
+        addBuddyRead(8, "December Audiobook Challenge", 10, 5, 19, true, 5, "Milestone 5h Unlocked: Halfway there! Drop your favorite narrator pick in the replies.");
+        seedEmojis(34, "❤️", 19, "👏", 11, "🔥", 8);
+        seedEmojis(33, "🤯", 24, "🔥", 17, "❤️", 15);
+        seedEmojis(32, "🔥", 12, "❤️", 10, "😂", 4);
+        seedEmojis(31, "👏", 16, "❤️", 13, "🔥", 9);
+        seedEmojis(29, "❤️", 11, "👏", 7);
+        seedEmojis(27, "🔥", 21, "❤️", 18, "🤯", 9);
+        seedEmojis(1, "🔥", 12, "❤️", 8, "🤯", 4);
+
+        REPLIES.put(35L, new CopyOnWriteArrayList<>(Arrays.asList(
+            reply(501, 11, "Devon Brooks", "devon_b", "@maya_lin Voting Planetes! Only 4 omnibus volumes and the hard sci-fi character work is phenomenal. 🚀", 14),
+            reply(502, 12, "Sora Takahashi", "sora_t", "Seconding @devon_b on Planetes! Though Nausicaä's manga is a masterpiece too 🔥", 11),
+            reply(503, 14, "Marcus Chen", "marcus_c", "@maya_lin @sora_t If Nausicaä wins I'll share my favorite panel breakdowns every week! 🎨", 9),
+            reply(504, 13, "Elena Vance", "elena_v", "Count me in for whichever wins—first time doing a manga Buddy Read! ❤️", 7)
+        )));
+        REPLIES.put(34L, new CopyOnWriteArrayList<>(Arrays.asList(
+            reply(505, 10, "Maya Lin", "maya_lin", "@devon_b 100% switch to the audiobook—there's a musical element in the second half that hits way harder in audio! 🎶", 16),
+            reply(506, 13, "Elena Vance", "elena_v", "Agreed with @maya_lin! Ray Porter's comedic timing makes Rocky unforgettable. 😂", 12)
+        )));
+        REPLIES.put(33L, new CopyOnWriteArrayList<>(Arrays.asList(
+            reply(507, 14, "Marcus Chen", "marcus_c", "@sora_t Otomo's perspective grids are still the gold standard. That Neo-Tokyo skyline spread is pure art! 🤯", 15),
+            reply(508, 10, "Maya Lin", "maya_lin", "Zooming in on the lightbox view makes those background buildings pop!", 8)
+        )));
+        REPLIES.put(31L, new CopyOnWriteArrayList<>(Arrays.asList(
+            reply(509, 10, "Maya Lin", "maya_lin", "@marcus_c Kyoto Kintsugi for late-night reading, Botanical Café for Sunday mornings! ✨", 10)
+        )));
+        REPLIES.put(1L, new CopyOnWriteArrayList<>(Arrays.asList(
+            reply(510, 11, "Devon Brooks", "devon_b", "@maya_lin Try Planetes! Only 4 omnibus volumes and unforgettable character arcs.", 9),
+            reply(511, 12, "Sora Takahashi", "sora_t", "Seconding @devon_b! Also check out Blame! for pure atmosphere.", 6)
+        )));
+
+        INBOX.add(inbox(901, "Mentioned you", "@marcus_c tagged you in c/Indie Graphic Novels", false, "2026-12-14 23:10:00", 31L, null));
+        INBOX.add(inbox(902, "Replied to a discussion", "Devon Brooks replied in c/Comics & Manga", false, "2026-12-14 22:45:00", 35L, 501L));
+        INBOX.add(inbox(903, "Started following you", "Sora Takahashi (@sora_t)", false, "2026-12-14 21:40:00", null, null));
+        INBOX.add(inbox(904, "Liked your post", "Maya Lin reacted 🔥 to your discussion", true, "2026-12-14 20:10:00", 35L, null));
+
+        KOSYNC_USERS.put("alex_reader", "inkframe");
+        putSync("demo-alice-epub-md5", "Alice in Wonderland", 0.42, "Chapter 5 · Advice from a Caterpillar", "Kobo Libra Colour (KOReader)", "kobo-libra-01");
+        putSync("demo-planetes-cbz-md5", "Planetes Vol. 1", 0.50, "Chapter 6 · Page 112", "Boox Page E-Ink", "boox-page-01");
+        putSync("demo-orbital-fb2-md5", "Orbital Drift", 0.78, "Chapter 9 · Re-entry", "Kobo Clara BW (Nickel)", "kobo-clara-01");
+        putSync("15dd3107f199ca36c96cde18893e6073", "Alice's Adventures in Wonderland", 0.4667, "/body/DocFragment[7]/body", "Google Pixel 7", "inkframe-client");
+
+        // Pre-warm all 12 gallery PNGs into memory cache at startup (0ms first-load latency)
+        for (int i = 1; i <= 12; i++) {
+            try { getOrRenderArtwork(i); } catch (IOException ignored) {}
+        }
+    }
+
+    static void putSync(String doc, String title, double pct, String progress, String device, String deviceId) {
+        Map<String, Object> rec = new ConcurrentHashMap<>();
+        rec.put("document", doc);
+        rec.put("title", title != null && !title.isEmpty() ? title : doc);
+        rec.put("percentage", Math.max(0.0, Math.min(1.0, pct)));
+        rec.put("progress", progress != null ? progress : "");
+        rec.put("device", device != null && !device.isEmpty() ? device : "Unknown Device");
+        rec.put("device_id", deviceId != null ? deviceId : "device-0");
+        rec.put("timestamp", System.currentTimeMillis() / 1000L);
+        SYNC_PROGRESS.put(doc, rec);
+    }
+
+    static void addBuddyRead(long postId, String bookTitle, int totalChapters, int targetChapter, int participants, boolean joined, int myChapter, String milestoneNote) {
+        Map<String, Object> br = new ConcurrentHashMap<>();
+        br.put("bookTitle", bookTitle);
+        br.put("totalChapters", totalChapters);
+        br.put("targetChapter", targetChapter);
+        br.put("participants", participants);
+        br.put("joined", joined);
+        br.put("myChapter", myChapter);
+        br.put("milestoneNote", milestoneNote);
+        BUDDY_READS.put(postId, br);
+    }
+
+    static void addPoll(long postId, String question, List<String> labels, int[] votes) {
+        List<Map<String, Object>> opts = new CopyOnWriteArrayList<>();
+        for (int i = 0; i < labels.size(); i++) {
+            Map<String, Object> o = new ConcurrentHashMap<>();
+            o.put("id", i + 1); o.put("label", labels.get(i)); o.put("votes", votes[i]);
+            opts.add(o);
+        }
+        Map<String, Object> poll = new ConcurrentHashMap<>();
+        poll.put("question", question); poll.put("options", opts); poll.put("myVote", 0);
+        POLLS.put(postId, poll);
+    }
+
+    static void seedEmojis(long postId, Object... kv) {
+        Map<String, Integer> m = new ConcurrentHashMap<>();
+        for (int i = 0; i < kv.length; i += 2) m.put((String) kv[i], (Integer) kv[i + 1]);
+        EMOJIS.put(postId, m);
+        MY_EMOJIS.put(postId, ConcurrentHashMap.newKeySet());
+    }
+
+    static void addClub(int id, String name, String desc, boolean member, String tag) {
+        Map<String, Object> c = new ConcurrentHashMap<>();
+        c.put("id", id); c.put("name", name); c.put("description", desc);
+        c.put("member", member); c.put("inviteOnly", false); c.put("tag", tag);
+        c.put("url", "/s/club-" + id);
+        CLUBS.put(id, c);
+    }
+
+    static void addPerson(long id, String name, String handle, String bio, boolean following, int followers, int followingCount, int clubs, int mutual, List<String> interests) {
+        Map<String, Object> p = new ConcurrentHashMap<>();
+        p.put("id", id); p.put("name", name); p.put("handle", handle); p.put("bio", bio); p.put("following", following);
+        p.put("followersCount", followers); p.put("followingCount", followingCount);
+        p.put("clubsCount", clubs); p.put("mutualClubsCount", mutual);
+        p.put("interests", interests); p.put("url", "/u/" + handle);
+        PEOPLE.put(id, p);
+    }
+
+    static void addPost(long id, int clubId, String club, long authorId, String author, String handle, String flair, String title, String text, int likes, boolean spoiler, String imageUrl, String videoUrl, String videoTitle) {
+        Map<String, Object> p = new ConcurrentHashMap<>();
+        p.put("id", id); p.put("clubId", clubId); p.put("club", club);
+        p.put("authorId", authorId); p.put("author", author); p.put("handle", handle);
+        p.put("flair", flair); p.put("title", title); p.put("text", text);
+        p.put("likes", likes); p.put("score", likes); p.put("vote", 0); p.put("liked", false);
+        p.put("spoiler", spoiler); p.put("membersOnly", false);
+        if (imageUrl != null) p.put("imageUrl", imageUrl);
+        if (videoUrl != null) { p.put("videoUrl", videoUrl); p.put("videoTitle", videoTitle); }
+        p.put("url", "/content/perma?id=" + id);
+        POSTS.add(p);
+        POSTS_BY_ID.put(id, p);
+    }
+
+    static Map<String, Object> reply(long id, long authorId, String author, String handle, String text, int likes) {
+        Map<String, Object> r = new ConcurrentHashMap<>();
+        r.put("id", id); r.put("authorId", authorId); r.put("author", author); r.put("handle", handle);
+        r.put("text", text); r.put("likes", likes); r.put("score", likes); r.put("vote", 0); r.put("liked", false);
+        r.put("canLike", true); r.put("reportReasons", Collections.emptyList()); r.put("reported", false);
+        r.put("authorProfile", map("id", authorId, "url", "/u/" + handle));
+        return r;
+    }
+
+    static Map<String, Object> inbox(long id, String title, String detail, boolean seen, String createdAt, Long postId, Long parentId) {
+        Map<String, Object> n = new LinkedHashMap<>();
+        n.put("id", id); n.put("title", title); n.put("detail", detail);
+        n.put("seen", seen); n.put("createdAt", createdAt);
+        n.put("postId", postId); n.put("parentId", parentId);
+        return Collections.synchronizedMap(n);
+    }
+
+    public static void main(String[] args) throws Exception {
+        System.setProperty("java.awt.headless", "true");
+        String renderPort = System.getenv("PORT");
+        boolean cloudMode = renderPort != null && !renderPort.isBlank();
+        String host = System.getenv().getOrDefault("INKFRAME_HOST", cloudMode ? "0.0.0.0" : "127.0.0.1");
+        int port = Integer.parseInt(cloudMode ? renderPort.trim() : System.getenv().getOrDefault("INKFRAME_PORT", "18766"));
+        rateLimitPerMinute = Integer.parseInt(System.getenv().getOrDefault("INKFRAME_RATE_LIMIT_PER_MIN", "600"));
+        corsOrigin = System.getenv().getOrDefault("INKFRAME_CORS_ORIGINS", "*").trim();
+        if (corsOrigin.isEmpty()) corsOrigin = "*";
+
+        String envWeb = System.getenv("INKFRAME_WEB_DIR");
+        if (envWeb != null && !envWeb.isBlank()) {
+            File f = new File(envWeb.trim());
+            if (f.isDirectory()) webRootDir = f.getCanonicalFile();
+        } else {
+            for (String candidate : new String[]{"web", "../../web", "../web"}) {
+                File f = new File(candidate);
+                if (f.isDirectory() && new File(f, "index.html").isFile()) {
+                    webRootDir = f.getCanonicalFile();
+                    break;
+                }
+            }
+        }
+
+        seed();
+
+        // Scalable bounded thread pool (16 core -> 128 max, 2048 queue, socket backlog 1024)
+        executor = new ThreadPoolExecutor(
+            16, 128, 60L, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(2048),
+            r -> {
+                Thread t = new Thread(r, "InkframeHttpWorker");
+                t.setDaemon(true);
+                return t;
+            },
+            new ThreadPoolExecutor.AbortPolicy()
+        );
+
+        HttpServer server = HttpServer.create(new InetSocketAddress(host, port), 1024);
+        server.createContext("/", ex -> {
+            try {
+                handle(ex);
+            } catch (RejectedExecutionException overloaded) {
+                REQ_5XX.incrementAndGet();
+                ex.getResponseHeaders().set("Retry-After", "1");
+                sendJsonRaw(ex, 503, map("error", "overloaded"), false);
+            }
+        });
+        server.setExecutor(executor);
+        server.start();
+
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            server.stop(2);
+            executor.shutdown();
+        }));
+
+        System.out.println("InkFrame Multi-Platform Server v5 (Cloud-Ready · CORS · Cached RSS Proxy · GZIP · ETag) running on http://" + host + ":" + port + (webRootDir != null ? " [serving Web PWA from " + webRootDir.getAbsolutePath() + "]" : " [API-only mode]"));
+    }
+
+    static void applyCorsHeaders(HttpExchange ex) {
+        Headers h = ex.getResponseHeaders();
+        String reqOrigin = ex.getRequestHeaders().getFirst("Origin");
+        if ("*".equals(corsOrigin)) {
+            h.set("Access-Control-Allow-Origin", "*");
+        } else if (reqOrigin != null && !reqOrigin.isBlank()) {
+            for (String allowed : corsOrigin.split(",")) {
+                if (allowed.trim().equalsIgnoreCase(reqOrigin.trim())) {
+                    h.set("Access-Control-Allow-Origin", reqOrigin.trim());
+                    h.set("Vary", "Origin, Accept-Encoding");
+                    break;
+                }
+            }
+        }
+        h.set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+        h.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token, If-None-Match, x-auth-user, x-auth-key");
+        h.set("Access-Control-Expose-Headers", "ETag");
+        h.set("Access-Control-Max-Age", "86400");
+    }
+
+    static String clientIp(HttpExchange ex) {
+        String fwd = ex.getRequestHeaders().getFirst("CF-Connecting-IP");
+        if (fwd != null && !fwd.isBlank()) return fwd.trim();
+        String xff = ex.getRequestHeaders().getFirst("X-Forwarded-For");
+        if (xff != null && !xff.isBlank()) return xff.split(",")[0].trim();
+        return ex.getRemoteAddress().getAddress().getHostAddress();
+    }
+
+    static boolean acceptsGzip(HttpExchange ex) {
+        String ae = ex.getRequestHeaders().getFirst("Accept-Encoding");
+        return ae != null && ae.toLowerCase(Locale.ROOT).contains("gzip");
+    }
+
+    static byte[] readBoundedBody(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(1024);
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = in.read(buf)) >= 0) {
+            total += n;
+            if (total > MAX_BODY_BYTES) throw new IllegalStateException("PAYLOAD_TOO_LARGE");
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    static void handle(HttpExchange ex) throws IOException {
+        long startNs = System.nanoTime();
+        REQ_TOTAL.incrementAndGet();
+        try {
+            String path = ex.getRequestURI().getPath();
+            String rawQuery = ex.getRequestURI().getRawQuery();
+            String method = ex.getRequestMethod();
+            applyCorsHeaders(ex);
+
+            if ("OPTIONS".equalsIgnoreCase(method)) {
+                ex.sendResponseHeaders(204, -1);
+                ex.close();
+                return;
+            }
+
+            // Health & Metrics bypass rate limit for Render / Load Balancer / Kubernetes probes
+            if (path.equals("/health") || path.equals("/healthcheck") || path.endsWith("/kosync/healthcheck")) {
+                sendJsonRaw(ex, 200, map("state", "OK", "status", "healthy", "version", "v5", "webEnabled", webRootDir != null, "uptimeSec", (System.currentTimeMillis() - STARTED_AT_MS) / 1000L), acceptsGzip(ex));
+                return;
+            }
+            if (path.equals("/metrics")) {
+                long total = Math.max(1L, REQ_TOTAL.get());
+                long hits = CACHE_HITS.get();
+                long misses = CACHE_MISSES.get();
+                double hitRate = (hits + misses) > 0 ? (100.0 * hits / (hits + misses)) : 0.0;
+                Runtime rt = Runtime.getRuntime();
+                long usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
+                sendJsonRaw(ex, 200, map(
+                    "uptimeSec", (System.currentTimeMillis() - STARTED_AT_MS) / 1000L,
+                    "requestsTotal", REQ_TOTAL.get(),
+                    "notModified304", REQ_304.get(),
+                    "rateLimited429", REQ_429.get(),
+                    "errors5xx", REQ_5XX.get(),
+                    "cacheHits", hits,
+                    "cacheMisses", misses,
+                    "cacheHitPercent", Math.round(hitRate * 10.0) / 10.0,
+                    "avgLatencyMs", Math.round((TOTAL_LATENCY_US.get() / (double) total) / 10.0) / 100.0,
+                    "activeWorkers", executor != null ? executor.getActiveCount() : 0,
+                    "queuedTasks", executor != null ? executor.getQueue().size() : 0,
+                    "heapUsedMb", usedMb,
+                    "dataVersion", DATA_VERSION.get(),
+                    "postsCount", POSTS.size(),
+                    "artworkCached", ARTWORK_CACHE.size(),
+                    "rssProxyCacheEntries", RSS_PROXY_CACHE.size(),
+                    "rssProxyHits", RSS_PROXY_HITS.get(),
+                    "storeReferrals", STORE_REFERRALS.get()
+                ), acceptsGzip(ex));
+                return;
+            }
+
+            // Per-IP sliding-window rate limiter
+            if (rateLimitPerMinute > 0) {
+                String ip = clientIp(ex);
+                RateBucket bucket = RATE_BUCKETS.computeIfAbsent(ip, k -> new RateBucket());
+                if (!bucket.allow(System.currentTimeMillis(), rateLimitPerMinute)) {
+                    REQ_429.incrementAndGet();
+                    ex.getResponseHeaders().set("Retry-After", "10");
+                    sendJsonRaw(ex, 429, map("error", "rate-limited", "retryAfterSec", 10), false);
+                    return;
+                }
+            }
+
+            Map<String, String> q = parseQuery(rawQuery);
+            String rawBody = "";
+            if ("POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method)) {
+                try {
+                    rawBody = new String(readBoundedBody(ex.getRequestBody()), StandardCharsets.UTF_8);
+                } catch (IllegalStateException tooBig) {
+                    sendJsonRaw(ex, 413, map("error", "payload-too-large"), false);
+                    return;
+                }
+            }
+            Map<String, String> form = rawBody.startsWith("{") ? Collections.emptyMap() : parseQuery(rawBody);
+            ex.getResponseHeaders().add("Set-Cookie", "inkframe_dev_session=alex_reader; Path=/; SameSite=Lax");
+            ex.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+
+            // === Remote Digital Bookstore Partner Config & Referral Telemetry ===
+            if (path.endsWith("/inkframe/store/config")) {
+                Map<String, Object> cfg = map(
+                    "version", 1,
+                    "digitalOnly", true,
+                    "libroFmAffiliateId", envOrEmpty("INKFRAME_LIBROFM_ID"),
+                    "playBooksPartnerToken", envOrEmpty("INKFRAME_PLAYBOOKS_TOKEN"),
+                    "koboAffiliateCode", envOrEmpty("INKFRAME_KOBO_CODE"),
+                    "amazonInTag", envOrEmpty("INKFRAME_AMAZON_IN_TAG"),
+                    "amazonUsTag", envOrEmpty("INKFRAME_AMAZON_US_TAG"),
+                    "driveThruAffiliateId", envOrEmpty("INKFRAME_DRIVETHRU_ID")
+                );
+                ex.getResponseHeaders().set("Cache-Control", "public, max-age=300");
+                sendJsonRaw(ex, 200, cfg, acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/store/referral") && "POST".equalsIgnoreCase(method)) {
+                String partner = form.getOrDefault("partner", jsonStr(rawBody, "partner"));
+                if (partner == null || partner.isBlank()) partner = "unknown";
+                String cleanPartner = partner.replaceAll("[^a-zA-Z0-9_-]", "").toLowerCase(Locale.ROOT);
+                if (cleanPartner.isEmpty()) cleanPartner = "unknown";
+                STORE_REFERRALS.incrementAndGet();
+                STORE_REFERRALS_BY_PARTNER.computeIfAbsent(cleanPartner, k -> new AtomicLong()).incrementAndGet();
+                sendJsonRaw(ex, 200, map("recorded", true, "partner", cleanPartner, "total", STORE_REFERRALS.get()), false);
+                return;
+            }
+
+            // === SSRF-Hardened, Cached, Streaming RSS / Podcast / LibriVox Proxy for Web PWA ===
+            if (path.endsWith("/inkframe/proxy/rss")) {
+                handleRssProxy(ex, q.get("url"));
+                return;
+            }
+
+            // === Cached PNG Media (immutable ETag + 24h Cache-Control) ===
+            if (path.endsWith("/inkframe/media")) {
+                int id = safeInt(q.get("id"), 1);
+                CachedPayload png = getOrRenderArtwork(id);
+                ex.getResponseHeaders().set("Cache-Control", "public, max-age=86400, immutable");
+                sendCachedPayload(ex, png, false);
+                return;
+            }
+
+            // === PROTOCOL 1: KOReader KoSync v1 ===
+            if (path.equals("/users/create") || path.endsWith("/kosync/users/create")) {
+                String u = jsonStr(rawBody, "username");
+                String p = jsonStr(rawBody, "password");
+                if (u != null && !u.isEmpty()) KOSYNC_USERS.put(u, p != null ? p : "");
+                sendJsonRaw(ex, 201, map("username", u != null ? u : "alex_reader"), acceptsGzip(ex));
+                return;
+            }
+            if (path.equals("/users/auth") || path.endsWith("/kosync/users/auth")) {
+                sendJsonRaw(ex, 200, map("authorized", "OK"), acceptsGzip(ex));
+                return;
+            }
+            if (path.equals("/syncs/progress") || path.endsWith("/kosync/syncs/progress")) {
+                String doc = jsonStr(rawBody, "document");
+                String prog = jsonStr(rawBody, "progress");
+                double pct = jsonDouble(rawBody, "percentage", 0.0);
+                String dev = jsonStr(rawBody, "device");
+                String devId = jsonStr(rawBody, "device_id");
+                if (doc == null || doc.isEmpty()) { sendJsonRaw(ex, 400, map("error", "missing-document"), false); return; }
+                String existingTitle = SYNC_PROGRESS.containsKey(doc) ? String.valueOf(SYNC_PROGRESS.get(doc).get("title")) : doc;
+                putSync(doc, existingTitle, pct, prog, dev != null ? dev : "KOReader Device", devId);
+                sendJsonRaw(ex, 200, map("document", doc, "timestamp", SYNC_PROGRESS.get(doc).get("timestamp")), acceptsGzip(ex));
+                return;
+            }
+            if (path.startsWith("/syncs/progress/") || path.contains("/kosync/syncs/progress/")) {
+                String doc = URLDecoder.decode(path.substring(path.lastIndexOf('/') + 1), StandardCharsets.UTF_8);
+                Map<String, Object> rec = SYNC_PROGRESS.get(doc);
+                if (rec == null) { sendJsonRaw(ex, 200, map("document", doc, "percentage", 0.0, "progress", "", "device", "", "timestamp", 0), acceptsGzip(ex)); return; }
+                Map<String, Object> out = new LinkedHashMap<>(rec);
+                String prog = String.valueOf(out.getOrDefault("progress", ""));
+                if (prog.endsWith("/body/p[1]")) {
+                    out.put("progress", prog.substring(0, prog.length() - "/p[1]".length()));
+                } else if (!prog.startsWith("/")) {
+                    out.put("progress", String.valueOf(out.get("percentage")));
+                }
+                sendJsonRaw(ex, 200, out, acceptsGzip(ex));
+                return;
+            }
+
+            // === PROTOCOL 2: Stock Kobo Nickel Sync API ===
+            if (path.startsWith("/kobo/") && path.contains("/v1/initialization")) {
+                String host = ex.getRequestHeaders().getFirst("Host");
+                String baseUrl = "https://" + (host != null ? host : "127.0.0.1:18766") + path.substring(0, path.indexOf("/v1/"));
+                sendJsonRaw(ex, 200, map("Resources", map(
+                    "library_sync", baseUrl + "/v1/library/sync",
+                    "library_state", baseUrl + "/v1/library/{Ids}/state",
+                    "user_profile", baseUrl + "/v1/user/profile",
+                    "image_host", baseUrl
+                )), acceptsGzip(ex));
+                return;
+            }
+            if (path.startsWith("/kobo/") && path.endsWith("/v1/library/sync")) {
+                List<Map<String, Object>> entitlements = new ArrayList<>();
+                for (Map<String, Object> rec : SYNC_PROGRESS.values()) {
+                    int pctInt = (int) Math.round(((Number) rec.get("percentage")).doubleValue() * 100);
+                    entitlements.add(map("NewEntitlement", map(
+                        "BookEntitlement", map("Id", rec.get("document"), "Title", rec.get("title"), "Status", "Active"),
+                        "ReadingState", map(
+                            "EntitlementId", rec.get("document"),
+                            "StatusInfo", map("Status", pctInt >= 99 ? "Finished" : (pctInt > 0 ? "Reading" : "ReadyToRead")),
+                            "CurrentBookmark", map("ProgressPercent", pctInt, "Location", map("Value", rec.get("progress")))
+                        )
+                    )));
+                }
+                sendJsonRaw(ex, 200, entitlements, acceptsGzip(ex));
+                return;
+            }
+            if (path.startsWith("/kobo/") && path.contains("/v1/library/") && path.endsWith("/state")) {
+                String seg = path.substring(path.indexOf("/v1/library/") + 12, path.lastIndexOf("/state"));
+                String doc = URLDecoder.decode(seg, StandardCharsets.UTF_8);
+                if ("PUT".equalsIgnoreCase(method)) {
+                    double pctInt = jsonDouble(rawBody, "ProgressPercent", -1);
+                    if (pctInt >= 0) {
+                        String existingTitle = SYNC_PROGRESS.containsKey(doc) ? String.valueOf(SYNC_PROGRESS.get(doc).get("title")) : doc;
+                        putSync(doc, existingTitle, pctInt / 100.0, "Kobo Bookmark " + (int) pctInt + "%", "Kobo eReader (Nickel)", "kobo-nickel");
+                    }
+                    sendJsonRaw(ex, 200, map("RequestResult", "Success", "UpdateResults", Collections.singletonList(map("EntitlementId", doc))), acceptsGzip(ex));
+                    return;
+                }
+                Map<String, Object> rec = SYNC_PROGRESS.get(doc);
+                int pctInt = rec != null ? (int) Math.round(((Number) rec.get("percentage")).doubleValue() * 100) : 0;
+                sendJsonRaw(ex, 200, Collections.singletonList(map(
+                    "EntitlementId", doc,
+                    "StatusInfo", map("Status", pctInt >= 99 ? "Finished" : (pctInt > 0 ? "Reading" : "ReadyToRead")),
+                    "CurrentBookmark", map("ProgressPercent", pctInt, "Location", map("Value", rec != null ? rec.get("progress") : ""))
+                )), acceptsGzip(ex));
+                return;
+            }
+
+            // === PROTOCOL 3: InkFrame Native Cross-Device Sync API ===
+            if (path.endsWith("/inkframe/sync/progress")) {
+                if ("POST".equalsIgnoreCase(method)) {
+                    String doc = form.getOrDefault("document", "").trim();
+                    String title = form.getOrDefault("title", doc).trim();
+                    double pct = safeDouble(form.get("percentage"), 0.0);
+                    String loc = form.getOrDefault("locator", "");
+                    String dev = form.getOrDefault("device", "InkFrame Android");
+                    if (doc.isEmpty()) { sendJsonRaw(ex, 400, map("error", "invalid-document"), false); return; }
+                    putSync(doc, title, pct, loc, dev, "inkframe-client");
+                    sendJsonRaw(ex, 200, map("version", 1, "record", SYNC_PROGRESS.get(doc)), acceptsGzip(ex));
+                    return;
+                }
+                String doc = q.get("document");
+                if (doc != null && !doc.isEmpty()) {
+                    sendJsonRaw(ex, 200, map("version", 1, "record", SYNC_PROGRESS.get(doc)), acceptsGzip(ex));
+                    return;
+                }
+                sendJsonRaw(ex, 200, map("version", 1, "records", new ArrayList<>(SYNC_PROGRESS.values()),
+                    "kosyncPath", "/syncs/progress", "koboToken", "inkframe-sync-token"), acceptsGzip(ex));
+                return;
+            }
+
+            if (path.equals("/") && webRootDir != null) {
+                if (tryServeStaticWeb(ex, "/", "HEAD".equalsIgnoreCase(method))) return;
+            }
+            if (path.equals("/") || path.equals("/index.php")) {
+                sendHtml(ex, 200, "<!doctype html><html><body style='font-family:sans-serif;padding:24px;background:#0e1113;color:#f1f5f9'><h2>InkFrame Community</h2><p>Signed in as <b>Alex Reader (@alex_reader)</b>. Press Back to enter the native Community tabs!</p></body></html>");
+                return;
+            }
+
+            // === WRITES (invalidate versioned read cache immediately) ===
+            if (path.endsWith("/inkframe/buddy-read")) {
+                long pid = safeLong(form.get("id"), 28L);
+                Map<String, Object> br = BUDDY_READS.get(pid);
+                if (br != null) {
+                    synchronized (br) {
+                        if (form.containsKey("join")) {
+                            boolean wantJoin = "1".equals(form.get("join"));
+                            boolean wasJoined = Boolean.TRUE.equals(br.get("joined"));
+                            if (wantJoin != wasJoined) {
+                                br.put("joined", wantJoin);
+                                int count = ((Number) br.get("participants")).intValue();
+                                br.put("participants", Math.max(0, count + (wantJoin ? 1 : -1)));
+                            }
+                        }
+                        if (form.containsKey("chapter")) {
+                            int total = ((Number) br.get("totalChapters")).intValue();
+                            int ch = Math.max(0, Math.min(total, safeInt(form.get("chapter"), 0)));
+                            br.put("myChapter", ch);
+                        }
+                    }
+                    invalidateReadCache();
+                    sendJsonRaw(ex, 200, map("version", 1, "buddyRead", br), acceptsGzip(ex));
+                    return;
+                }
+                sendJsonRaw(ex, 404, map("error", "buddy-read-not-found"), false);
+                return;
+            }
+            if (path.endsWith("/inkframe/poll")) {
+                long pid = safeLong(form.get("id"), 35L);
+                int optionId = safeInt(form.get("option"), 1);
+                Map<String, Object> poll = POLLS.get(pid);
+                if (poll != null) {
+                    synchronized (poll) {
+                        int prev = ((Number) poll.get("myVote")).intValue();
+                        @SuppressWarnings("unchecked")
+                        List<Map<String, Object>> opts = (List<Map<String, Object>>) poll.get("options");
+                        for (Map<String, Object> o : opts) {
+                            int oid = ((Number) o.get("id")).intValue();
+                            int v = ((Number) o.get("votes")).intValue();
+                            if (oid == prev) o.put("votes", Math.max(0, v - 1));
+                            if (oid == optionId && prev != optionId) o.put("votes", v + 1);
+                        }
+                        poll.put("myVote", prev == optionId ? 0 : optionId);
+                    }
+                    invalidateReadCache();
+                    sendJsonRaw(ex, 200, map("version", 1, "poll", poll), acceptsGzip(ex));
+                    return;
+                }
+                sendJsonRaw(ex, 404, map("error", "poll-not-found"), false);
+                return;
+            }
+            if (path.endsWith("/inkframe/emoji")) {
+                long pid = safeLong(form.get("id"), 35L);
+                String emoji = form.getOrDefault("emoji", "🔥");
+                Map<String, Integer> counts = EMOJIS.computeIfAbsent(pid, k -> new ConcurrentHashMap<>());
+                Set<String> mine = MY_EMOJIS.computeIfAbsent(pid, k -> ConcurrentHashMap.newKeySet());
+                synchronized (counts) {
+                    if (mine.contains(emoji)) {
+                        mine.remove(emoji);
+                        counts.put(emoji, Math.max(0, counts.getOrDefault(emoji, 1) - 1));
+                    } else {
+                        mine.add(emoji);
+                        counts.put(emoji, counts.getOrDefault(emoji, 0) + 1);
+                    }
+                }
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map("version", 1, "emojis", counts, "myEmojis", new ArrayList<>(mine)), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/membership")) {
+                int cid = safeInt(form.get("id"), 1);
+                boolean join = "1".equals(form.get("member")) || "join".equals(form.get("action"));
+                if (CLUBS.containsKey(cid)) CLUBS.get(cid).put("member", join);
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map("version", 1, "member", join), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/watch")) {
+                boolean watching = "1".equals(form.get("watch"));
+                sendJsonRaw(ex, 200, map("version", 1, "watching", watching), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/reactions")) {
+                long pid = safeLong(form.get("id"), 35L);
+                int dir = Math.max(-1, Math.min(1, safeInt(form.get("vote"), 1)));
+                Map<String, Object> p = POSTS_BY_ID.get(pid);
+                if (p != null) {
+                    int base = ((Number) p.get("likes")).intValue();
+                    p.put("vote", dir); p.put("liked", dir == 1); p.put("score", base + dir);
+                    invalidateReadCache();
+                    sendJsonRaw(ex, 200, map("version", 1, "likes", base + (dir == 1 ? 1 : 0), "score", base + dir, "vote", dir, "liked", dir == 1), acceptsGzip(ex));
+                    return;
+                }
+                sendJsonRaw(ex, 200, map("version", 1, "likes", 1, "score", 1, "vote", dir, "liked", dir == 1), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/publishing")) {
+                int cid = safeInt(form.get("club"), 1);
+                String title = form.getOrDefault("title", "New discussion");
+                String msg = form.getOrDefault("text", form.getOrDefault("message", ""));
+                String clubName = CLUBS.containsKey(cid) ? CLUBS.get(cid).get("name").toString() : "Comics & Manga";
+                long pid = NEXT_POST_ID.incrementAndGet();
+                Map<String, Object> created = new ConcurrentHashMap<>();
+                created.put("id", pid); created.put("clubId", cid); created.put("club", clubName);
+                created.put("authorId", 1L); created.put("author", "Alex Reader"); created.put("handle", "alex_reader");
+                created.put("flair", "Community Post"); created.put("title", title); created.put("text", msg);
+                created.put("likes", 1); created.put("score", 1); created.put("vote", 0); created.put("liked", false);
+                created.put("spoiler", "1".equals(form.get("spoiler"))); created.put("membersOnly", "members".equals(form.get("audience")));
+                created.put("url", "/content/perma?id=" + pid);
+                POSTS_BY_ID.put(pid, created);
+                POSTS.add(0, created);
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map("version", 1, "created", true, "id", pid, "csrf", CSRF), acceptsGzip(ex));
+                return;
+            }
+
+            // === HIGH-TRAFFIC VERSIONED READ ENDPOINTS (GZIP + ETag 304 + Memory Cache) ===
+            if (path.endsWith("/inkframe/feed")) {
+                String sort = q.getOrDefault("sort", "new");
+                Long before = q.containsKey("before") ? safeLong(q.get("before"), -1L) : null;
+                if (before != null && before < 0) before = null;
+                String cacheKey = "feed:" + sort + ":" + before;
+                final Long fBefore = before;
+                serveCachedJson(ex, cacheKey, () -> {
+                    List<Map<String, Object>> sorted = new ArrayList<>(POSTS);
+                    if ("hot".equals(sort) || "top".equals(sort)) {
+                        sorted.sort((a, b) -> Integer.compare(((Number) b.get("score")).intValue(), ((Number) a.get("score")).intValue()));
+                    }
+                    List<Map<String, Object>> page = new ArrayList<>();
+                    Long next = null;
+                    for (Map<String, Object> p : sorted) {
+                        long id = ((Number) p.get("id")).longValue();
+                        if (fBefore != null && id >= fBefore) continue;
+                        if (page.size() < 15) page.add(postCard(p));
+                        else { next = ((Number) page.get(page.size() - 1).get("id")).longValue(); break; }
+                    }
+                    return map("version", 1, "posts", page, "next", next, "csrf", CSRF, "moderationUrl", null, "mutedClubs", Collections.emptyList());
+                });
+                return;
+            }
+            if (path.endsWith("/inkframe/for-you")) {
+                serveCachedJson(ex, "for-you", () -> {
+                    List<Map<String, Object>> list = new ArrayList<>();
+                    for (int i = 0; i < Math.min(15, POSTS.size()); i++) {
+                        Map<String, Object> p = POSTS.get(i);
+                        Map<String, Object> c = postCard(p);
+                        c.put("recommendationClubId", p.get("clubId"));
+                        c.put("recommendationReason", "Popular in c/" + p.get("club"));
+                        list.add(c);
+                    }
+                    return map("version", 1, "posts", list, "csrf", CSRF, "moderationUrl", null, "mutedClubs", Collections.emptyList());
+                });
+                return;
+            }
+            if (path.endsWith("/inkframe/discover")) {
+                if ("POST".equalsIgnoreCase(method) && "interests".equals(form.get("operation"))) {
+                    SELECTED_TOPICS.clear();
+                    String t = form.getOrDefault("topics", "");
+                    if (!t.isEmpty()) SELECTED_TOPICS.addAll(Arrays.asList(t.split(",")));
+                    invalidateReadCache();
+                }
+                serveCachedJson(ex, "discover", () -> {
+                    Map<String, String> topics = new LinkedHashMap<>();
+                    topics.put("manga", "Manga"); topics.put("comics", "Comics"); topics.put("scifi", "Sci-Fi");
+                    topics.put("fantasy", "Fantasy"); topics.put("audiobooks", "Audiobooks"); topics.put("music", "Music");
+                    List<Map<String, Object>> ppl = new ArrayList<>();
+                    for (Map<String, Object> p : PEOPLE.values()) {
+                        if (!Boolean.TRUE.equals(p.get("following"))) {
+                            ppl.add(map("id", p.get("id"), "name", p.get("name"), "description", p.get("bio"),
+                                "reason", "Shares your interests & " + p.get("mutualClubsCount") + " mutual clubs", "url", p.get("url")));
+                        }
+                    }
+                    List<Map<String, Object>> clb = new ArrayList<>();
+                    for (Map<String, Object> c : CLUBS.values()) {
+                        if (!Boolean.TRUE.equals(c.get("member"))) {
+                            clb.add(map("id", c.get("id"), "name", c.get("name"), "description", c.get("description"),
+                                "reason", "Active community in " + c.get("tag"), "action", "Join", "url", c.get("url")));
+                        }
+                    }
+                    List<Map<String, Object>> trending = new ArrayList<>();
+                    for (int i = 0; i < Math.min(4, POSTS.size()); i++) trending.add(postCard(POSTS.get(i)));
+                    return map("version", 1, "algorithm", "discovery-v4", "hiddenCount", 0,
+                        "interestsReviewed", true, "topics", topics, "selected", new ArrayList<>(SELECTED_TOPICS),
+                        "mutedTopics", Collections.emptyList(), "shareInterests", true,
+                        "people", ppl, "clubs", clb, "trending", trending, "page", 1, "next", null, "csrf", CSRF);
+                });
+                return;
+            }
+            if (path.endsWith("/inkframe/clubs/posts")) {
+                int cid = safeInt(q.get("id"), 1);
+                serveCachedJson(ex, "club-posts:" + cid, () -> {
+                    Map<String, Object> club = CLUBS.getOrDefault(cid, CLUBS.get(1));
+                    List<Map<String, Object>> list = new ArrayList<>();
+                    for (Map<String, Object> p : POSTS) if (Objects.equals(p.get("clubId"), cid) && list.size() < 18) list.add(postCard(p));
+                    return map("version", 1, "posts", list, "next", null, "csrf", CSRF,
+                        "moderationUrl", null, "mutedClubs", Collections.emptyList(),
+                        "membership", map("member", club.get("member"), "canJoin", !Boolean.TRUE.equals(club.get("member")),
+                            "canLeave", Boolean.TRUE.equals(club.get("member")), "canApply", false, "applicationPending", false, "canReview", false),
+                        "canViewMembers", true,
+                        "composer", map("public", true, "publicLabel", "Public", "titleRequired", false, "spoilers", true, "topicRequired", false, "topics", Collections.emptyList()));
+                });
+                return;
+            }
+            if (path.endsWith("/inkframe/clubs/members")) {
+                serveCachedJson(ex, "club-members", () -> {
+                    List<Map<String, Object>> list = new ArrayList<>();
+                    for (Map<String, Object> p : PEOPLE.values()) list.add(personRow(p));
+                    return map("version", 1, "people", list, "next", null, "csrf", CSRF);
+                });
+                return;
+            }
+            if (path.endsWith("/inkframe/clubs")) {
+                String kw = q.getOrDefault("keyword", "").toLowerCase(Locale.ROOT);
+                serveCachedJson(ex, "clubs:" + kw, () -> {
+                    List<Map<String, Object>> list = new ArrayList<>();
+                    List<Integer> ids = new ArrayList<>(CLUBS.keySet());
+                    Collections.sort(ids);
+                    for (Integer id : ids) {
+                        Map<String, Object> c = CLUBS.get(id);
+                        if (kw.isEmpty() || c.get("name").toString().toLowerCase(Locale.ROOT).contains(kw)) list.add(c);
+                    }
+                    return map("version", 1, "clubs", list, "next", null);
+                });
+                return;
+            }
+            if (path.endsWith("/inkframe/people/profile")) {
+                long pid = safeLong(q.get("id"), 10L);
+                serveCachedJson(ex, "person:" + pid, () -> {
+                    Map<String, Object> p = PEOPLE.getOrDefault(pid, PEOPLE.get(10L));
+                    List<Map<String, Object>> posts = new ArrayList<>();
+                    for (Map<String, Object> post : POSTS) if (Objects.equals(post.get("authorId"), pid) && posts.size() < 10) posts.add(postCard(post));
+                    return map("version", 1, "name", p.get("name"), "bio", p.get("bio"),
+                        "followersCount", p.get("followersCount"), "followingCount", p.get("followingCount"),
+                        "clubsCount", p.get("clubsCount"), "mutualClubsCount", p.get("mutualClubsCount"),
+                        "interests", p.get("interests"), "following", p.get("following"),
+                        "canFollow", true, "canBlock", true, "csrf", CSRF, "posts", posts,
+                        "canBrowseReplies", true, "replies", Collections.emptyList());
+                });
+                return;
+            }
+            if (path.endsWith("/inkframe/people")) {
+                if ("POST".equalsIgnoreCase(method)) {
+                    long pid = safeLong(form.get("id"), 10L);
+                    boolean follow = "1".equals(form.get("follow"));
+                    if (PEOPLE.containsKey(pid)) PEOPLE.get(pid).put("following", follow);
+                    invalidateReadCache();
+                    sendJsonRaw(ex, 200, map("version", 1, "following", follow), acceptsGzip(ex));
+                    return;
+                }
+                String kw = q.getOrDefault("keyword", "").toLowerCase(Locale.ROOT);
+                serveCachedJson(ex, "people:" + kw, () -> {
+                    List<Map<String, Object>> list = new ArrayList<>();
+                    List<Long> ids = new ArrayList<>(PEOPLE.keySet());
+                    Collections.sort(ids);
+                    for (Long id : ids) {
+                        Map<String, Object> p = PEOPLE.get(id);
+                        if (!BLOCKED.contains(id) && (kw.isEmpty() || p.get("name").toString().toLowerCase(Locale.ROOT).contains(kw))) {
+                            list.add(personRow(p));
+                        }
+                    }
+                    return map("version", 1, "people", list, "next", null, "csrf", CSRF, "blocksEnabled", true);
+                });
+                return;
+            }
+            if (path.endsWith("/inkframe/inbox")) {
+                if ("POST".equalsIgnoreCase(method)) {
+                    if ("mark-all-read".equals(form.get("operation"))) {
+                        for (Map<String, Object> n : INBOX) n.put("seen", true);
+                        invalidateReadCache();
+                        sendJsonRaw(ex, 200, map("version", 1, "unreadCount", 0, "csrf", CSRF), acceptsGzip(ex));
+                        return;
+                    }
+                    long nid = safeLong(form.get("id"), 901L);
+                    for (Map<String, Object> n : INBOX) {
+                        if (Objects.equals(n.get("id"), nid)) {
+                            n.put("seen", true);
+                            invalidateReadCache();
+                            Map<String, Object> disc = n.get("postId") != null ? POSTS_BY_ID.get(n.get("postId")) : null;
+                            sendJsonRaw(ex, 200, map("version", 1, "url", "/u/maya_lin",
+                                "discussion", disc != null ? postCard(disc) : null, "parent", n.get("parentId"), "csrf", CSRF), acceptsGzip(ex));
+                            return;
+                        }
+                    }
+                }
+                serveCachedJson(ex, "inbox", () -> {
+                    int unread = 0;
+                    for (Map<String, Object> n : INBOX) if (!Boolean.TRUE.equals(n.get("seen"))) unread++;
+                    return map("version", 1, "items", new ArrayList<>(INBOX), "unreadCount", unread, "next", null, "csrf", CSRF);
+                });
+                return;
+            }
+            if (path.endsWith("/inkframe/discussion")) {
+                long pid = safeLong(q.getOrDefault("id", form.get("id")), 35L);
+                if ("POST".equalsIgnoreCase(method)) {
+                    String msg = form.getOrDefault("message", "").trim();
+                    if (!msg.isEmpty()) {
+                        long rid = NEXT_REPLY_ID.incrementAndGet();
+                        REPLIES.computeIfAbsent(pid, k -> new CopyOnWriteArrayList<>()).add(reply(rid, 1, "Alex Reader", "alex_reader", msg, 1));
+                        Matcher m = Pattern.compile("@([a-zA-Z0-9_]+)").matcher(msg);
+                        while (m.find()) {
+                            String mentioned = m.group(1);
+                            INBOX.add(0, inbox(NEXT_INBOX_ID.incrementAndGet(), "Mentioned @" + mentioned,
+                                "You called @" + mentioned + " in a discussion", false, "2026-12-15 23:30:00", pid, rid));
+                        }
+                        invalidateReadCache();
+                    }
+                    sendJsonRaw(ex, 200, map("version", 1, "created", true, "csrf", CSRF), acceptsGzip(ex));
+                    return;
+                }
+                Long parentParam = q.containsKey("parent") ? safeLong(q.get("parent"), -1L) : null;
+                final Long fParent = (parentParam != null && parentParam > 0) ? parentParam : null;
+                serveCachedJson(ex, "disc:" + pid + ":" + fParent, () -> {
+                    Map<String, Object> post = POSTS_BY_ID.getOrDefault(pid, POSTS.get(0));
+                    List<Map<String, Object>> reps = REPLIES.getOrDefault(pid, Collections.emptyList());
+                    Map<String, Object> parentReply = null;
+                    if (fParent != null) {
+                        for (Map<String, Object> r : reps) if (Objects.equals(r.get("id"), fParent)) { parentReply = r; break; }
+                    }
+                    Map<String, Object> postBody = map("title", post.get("title"), "text", post.get("text"),
+                        "truncated", false, "membersOnly", post.get("membersOnly"), "attachments", Collections.emptyList());
+                    return map("version", 1, "post", postBody, "parent", parentReply,
+                        "comments", parentReply != null ? Collections.emptyList() : reps, "next", null,
+                        "csrf", CSRF, "reportCsrf", CSRF, "watchCsrf", CSRF, "replyVoteCsrf", CSRF, "watching", false);
+                });
+                return;
+            }
+            if (path.endsWith("/inkframe/saved")) {
+                if ("POST".equalsIgnoreCase(method)) {
+                    long pid = safeLong(form.get("id"), 35L);
+                    boolean save = "1".equals(form.get("saved"));
+                    if (save) SAVED.add(pid); else SAVED.remove(pid);
+                    invalidateReadCache();
+                    sendJsonRaw(ex, 200, map("version", 1, "saved", save), acceptsGzip(ex));
+                    return;
+                }
+                serveCachedJson(ex, "saved", () -> {
+                    List<Map<String, Object>> list = new ArrayList<>();
+                    for (Map<String, Object> p : POSTS) if (SAVED.contains(p.get("id")) && list.size() < 20) list.add(postCard(p));
+                    return map("version", 1, "posts", list, "next", null, "csrf", CSRF, "moderationUrl", null, "mutedClubs", Collections.emptyList());
+                });
+                return;
+            }
+            if (path.endsWith("/inkframe/search")) {
+                String kw = q.getOrDefault("q", "").toLowerCase(Locale.ROOT);
+                serveCachedJson(ex, "search:" + kw, () -> {
+                    List<Map<String, Object>> list = new ArrayList<>();
+                    for (Map<String, Object> p : POSTS) {
+                        if ((p.get("title").toString().toLowerCase(Locale.ROOT).contains(kw) ||
+                             p.get("text").toString().toLowerCase(Locale.ROOT).contains(kw)) && list.size() < 20) {
+                            list.add(postCard(p));
+                        }
+                    }
+                    return map("version", 1, "posts", list, "next", null, "csrf", CSRF, "moderationUrl", null, "mutedClubs", Collections.emptyList());
+                });
+                return;
+            }
+            if (path.endsWith("/inkframe/blocks")) {
+                if ("POST".equalsIgnoreCase(method)) {
+                    long pid = safeLong(form.get("id"), 10L);
+                    boolean block = "1".equals(form.get("blocked"));
+                    if (block) BLOCKED.add(pid); else BLOCKED.remove(pid);
+                    invalidateReadCache();
+                    sendJsonRaw(ex, 200, map("version", 1, "blocked", block), acceptsGzip(ex));
+                    return;
+                }
+                serveCachedJson(ex, "blocks", () -> {
+                    List<Map<String, Object>> list = new ArrayList<>();
+                    for (Long id : BLOCKED) if (PEOPLE.containsKey(id)) list.add(map("id", id, "name", PEOPLE.get(id).get("name")));
+                    return map("version", 1, "people", list, "next", null, "csrf", CSRF);
+                });
+                return;
+            }
+            if (webRootDir != null && ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method)) && !path.startsWith("/inkframe/") && !path.startsWith("/kosync/")) {
+                if (tryServeStaticWeb(ex, path, "HEAD".equalsIgnoreCase(method))) return;
+            }
+            sendJsonRaw(ex, 404, map("error", "not-found"), false);
+        } catch (Exception e) {
+            REQ_5XX.incrementAndGet();
+            e.printStackTrace();
+            sendJsonRaw(ex, 500, map("error", e.getMessage() != null ? e.getMessage() : "internal-error"), false);
+        } finally {
+            TOTAL_LATENCY_US.addAndGet((System.nanoTime() - startNs) / 1000L);
+        }
+    }
+
+    interface JsonSupplier { Object get(); }
+
+    static void serveCachedJson(HttpExchange ex, String key, JsonSupplier supplier) throws IOException {
+        long ver = DATA_VERSION.get();
+        if (ver != cachedDataVersion) {
+            READ_CACHE.clear();
+            cachedDataVersion = ver;
+        }
+        String fullKey = ver + ":" + key;
+        CachedPayload payload = READ_CACHE.get(fullKey);
+        if (payload != null) {
+            CACHE_HITS.incrementAndGet();
+        } else {
+            CACHE_MISSES.incrementAndGet();
+            byte[] bytes = toJson(supplier.get()).getBytes(StandardCharsets.UTF_8);
+            payload = new CachedPayload(bytes, "application/json; charset=utf-8");
+            if (READ_CACHE.size() < 512) READ_CACHE.put(fullKey, payload);
+        }
+        ex.getResponseHeaders().set("Cache-Control", "private, max-age=15");
+        sendCachedPayload(ex, payload, acceptsGzip(ex));
+    }
+
+    static void sendCachedPayload(HttpExchange ex, CachedPayload payload, boolean useGzip) throws IOException {
+        ex.getResponseHeaders().set("ETag", payload.etag);
+        ex.getResponseHeaders().set("Vary", "Accept-Encoding");
+        String inm = ex.getRequestHeaders().getFirst("If-None-Match");
+        if (inm != null && etagMatches(inm, payload.etag)) {
+            REQ_304.incrementAndGet();
+            ex.sendResponseHeaders(304, -1);
+            ex.close();
+            return;
+        }
+        ex.getResponseHeaders().set("Content-Type", payload.contentType);
+        byte[] body;
+        if (useGzip && payload.gzipped != null) {
+            ex.getResponseHeaders().set("Content-Encoding", "gzip");
+            body = payload.gzipped;
+        } else {
+            body = payload.raw;
+        }
+        ex.sendResponseHeaders(200, body.length);
+        try (OutputStream os = ex.getResponseBody()) { os.write(body); }
+    }
+
+    static boolean etagMatches(String ifNoneMatch, String currentEtag) {
+        String normCurrent = currentEtag.replace("W/", "").replace("\"", "").trim();
+        for (String part : ifNoneMatch.split(",")) {
+            String p = part.trim();
+            if ("*".equals(p)) return true;
+            if (p.replace("W/", "").replace("\"", "").trim().equals(normCurrent)) return true;
+        }
+        return false;
+    }
+
+    static CachedPayload getOrRenderArtwork(int rawId) throws IOException {
+        int slot = (Math.abs(rawId - 1) % 12) + 1;
+        CachedPayload cached = ARTWORK_CACHE.get(slot);
+        if (cached != null) return cached;
+
+        BufferedImage img = new BufferedImage(800, 420, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        Color[][] palettes = {
+            {new Color(20, 28, 52), new Color(217, 58, 0)},
+            {new Color(52, 18, 36), new Color(255, 107, 53)},
+            {new Color(14, 34, 44), new Color(45, 212, 191)},
+            {new Color(24, 20, 18), new Color(212, 175, 55)},
+            {new Color(19, 14, 26), new Color(232, 122, 144)},
+            {new Color(32, 46, 36), new Color(217, 155, 38)}
+        };
+        String[] headings = {
+            "DECEMBER BUDDY READ", "AKIRA PANEL STUDY", "LO-FI VINYL SESSIONS",
+            "KYOTO KINTSUGI ZINE", "PLANETES VOL. 1", "COWBOY BEBOP VINYL",
+            "MOEBIUS ARCHIVE", "VAGABOND SPREADS", "INDIE ZINE CBZ",
+            "HYPERION CANTOS", "RISOGRAPH FEST HAUL", "GHIBLI ORCHESTRAL"
+        };
+        Color[] pal = palettes[(slot - 1) % palettes.length];
+        String heading = headings[(slot - 1) % headings.length];
+        g.setPaint(new GradientPaint(0, 0, pal[0], 800, 420, pal[1]));
+        g.fillRect(0, 0, 800, 420);
+        g.setColor(new Color(255, 255, 255, 36));
+        g.fillOval(520, -60, 340, 340);
+        g.fillOval(-60, 260, 220, 220);
+        g.setColor(Color.WHITE);
+        g.setFont(new Font("SansSerif", Font.BOLD, 38));
+        g.drawString(heading, 48, 195);
+        g.setFont(new Font("SansSerif", Font.PLAIN, 22));
+        g.setColor(new Color(241, 245, 249));
+        g.drawString("InkFrame Community Gallery · Tap to Zoom #" + slot, 48, 248);
+        g.dispose();
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(16384);
+        ImageIO.write(img, "png", baos);
+        CachedPayload created = new CachedPayload(baos.toByteArray(), "image/png");
+        ARTWORK_CACHE.putIfAbsent(slot, created);
+        return created;
+    }
+
+    static byte[] gzipBytes(byte[] raw) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(raw.length / 2);
+        try (GZIPOutputStream gz = new GZIPOutputStream(baos)) { gz.write(raw); }
+        return baos.toByteArray();
+    }
+
+    static String sha256Hex(byte[] data) {
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(data);
+            StringBuilder sb = new StringBuilder(d.length * 2);
+            for (byte b : d) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            return Long.toHexString(Arrays.hashCode(data));
+        }
+    }
+
+    static int safeInt(String s, int def) {
+        try { return s != null ? Integer.parseInt(s.trim()) : def; } catch (Exception e) { return def; }
+    }
+
+    static long safeLong(String s, long def) {
+        try { return s != null ? Long.parseLong(s.trim()) : def; } catch (Exception e) { return def; }
+    }
+
+    static double safeDouble(String s, double def) {
+        try { return s != null ? Double.parseDouble(s.trim()) : def; } catch (Exception e) { return def; }
+    }
+
+    static Map<String, Object> personRow(Map<String, Object> p) {
+        return map("id", p.get("id"), "name", p.get("name"), "handle", p.get("handle"), "url", p.get("url"),
+            "following", p.get("following"), "mutualClubs", p.get("mutualClubsCount"),
+            "canBlock", true, "canFollow", true);
+    }
+
+    static Map<String, Object> postCard(Map<String, Object> p) {
+        long id = ((Number) p.get("id")).longValue();
+        Map<String, Object> c = new LinkedHashMap<>(p);
+        c.put("saved", SAVED.contains(id));
+        c.put("repliesCount", REPLIES.getOrDefault(id, Collections.emptyList()).size());
+        c.put("emojis", EMOJIS.getOrDefault(id, Collections.emptyMap()));
+        c.put("myEmojis", new ArrayList<>(MY_EMOJIS.getOrDefault(id, Collections.emptySet())));
+        if (POLLS.containsKey(id)) c.put("poll", POLLS.get(id));
+        if (BUDDY_READS.containsKey(id)) c.put("buddyRead", BUDDY_READS.get(id));
+        c.put("authorProfile", map("id", p.get("authorId"), "url", "/u/" + p.get("handle")));
+        c.put("labels", p.get("flair") != null ? Collections.singletonList(p.get("flair")) : Collections.emptyList());
+        c.put("reportReasons", Collections.emptyList());
+        c.put("reported", false);
+        c.put("canLike", true);
+        c.put("canReact", true);
+        return c;
+    }
+
+    static Map<String, Object> map(Object... kv) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        for (int i = 0; i < kv.length; i += 2) m.put(String.valueOf(kv[i]), kv[i + 1]);
+        return m;
+    }
+
+    static String jsonStr(String json, String key) {
+        if (json == null) return null;
+        Matcher m = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
+        return m.find() ? m.group(1) : null;
+    }
+
+    static double jsonDouble(String json, String key, double fallback) {
+        if (json == null) return fallback;
+        Matcher m = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*(-?[0-9]+(?:\\.[0-9]+)?)").matcher(json);
+        return m.find() ? Double.parseDouble(m.group(1)) : fallback;
+    }
+
+    static Map<String, String> parseQuery(String raw) {
+        Map<String, String> m = new LinkedHashMap<>();
+        if (raw == null || raw.isEmpty()) return m;
+        for (String pair : raw.split("&")) {
+            int idx = pair.indexOf('=');
+            if (idx > 0) m.put(URLDecoder.decode(pair.substring(0, idx), StandardCharsets.UTF_8),
+                URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8));
+        }
+        return m;
+    }
+
+    static void sendHtml(HttpExchange ex, int status, String html) throws IOException {
+        byte[] b = html.getBytes(StandardCharsets.UTF_8);
+        ex.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+        ex.sendResponseHeaders(status, b.length);
+        try (OutputStream os = ex.getResponseBody()) { os.write(b); }
+    }
+
+    static void sendJsonRaw(HttpExchange ex, int status, Object obj, boolean useGzip) throws IOException {
+        byte[] raw = toJson(obj).getBytes(StandardCharsets.UTF_8);
+        ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        ex.getResponseHeaders().set("Cache-Control", "private, no-store");
+        byte[] out = raw;
+        if (useGzip && raw.length >= GZIP_MIN_BYTES) {
+            out = gzipBytes(raw);
+            ex.getResponseHeaders().set("Content-Encoding", "gzip");
+            ex.getResponseHeaders().set("Vary", "Accept-Encoding");
+        }
+        ex.sendResponseHeaders(status, out.length);
+        try (OutputStream os = ex.getResponseBody()) { os.write(out); }
+    }
+
+    static String envOrEmpty(String name) {
+        String v = System.getenv(name);
+        return v == null ? "" : v.trim();
+    }
+
+    static boolean isSafePublicHost(String host) {
+        if (host == null || host.isBlank()) return false;
+        String lower = host.toLowerCase(Locale.ROOT);
+        if (lower.equals("localhost") || lower.endsWith(".local") || lower.endsWith(".internal")) return false;
+        try {
+            InetAddress[] addrs = InetAddress.getAllByName(host);
+            if (addrs.length == 0) return false;
+            for (InetAddress a : addrs) {
+                if (a.isAnyLocalAddress() || a.isLoopbackAddress() || a.isLinkLocalAddress()
+                    || a.isSiteLocalAddress() || a.isMulticastAddress()) return false;
+                byte[] b = a.getAddress();
+                if (b.length == 4) {
+                    int b0 = b[0] & 0xFF, b1 = b[1] & 0xFF;
+                    if (b0 == 100 && (b1 >= 64 && b1 <= 127)) return false; // CGNAT 100.64.0.0/10
+                    if (b0 == 0 || b0 == 127 || b0 == 10) return false;
+                    if (b0 == 169 && b1 == 254) return false; // Cloud metadata
+                } else if (b.length == 16) {
+                    int b0 = b[0] & 0xFF;
+                    if ((b0 & 0xFE) == 0xFC) return false; // IPv6 ULA fc00::/7
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    static void handleRssProxy(HttpExchange ex, String rawUrl) throws IOException {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            sendJsonRaw(ex, 400, map("error", "missing-url"), false);
+            return;
+        }
+        String cleanUrl = rawUrl.trim();
+        URI parsed;
+        try {
+            parsed = new URI(cleanUrl);
+        } catch (Exception e) {
+            sendJsonRaw(ex, 400, map("error", "invalid-url"), false);
+            return;
+        }
+        String scheme = parsed.getScheme();
+        if (scheme == null || (!scheme.equalsIgnoreCase("https") && !scheme.equalsIgnoreCase("http"))) {
+            sendJsonRaw(ex, 400, map("error", "invalid-scheme"), false);
+            return;
+        }
+        if (!isSafePublicHost(parsed.getHost())) {
+            sendJsonRaw(ex, 403, map("error", "blocked-host"), false);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        CachedRss hit = RSS_PROXY_CACHE.get(cleanUrl);
+        if (hit != null && hit.expiresAtMs > now) {
+            RSS_PROXY_HITS.incrementAndGet();
+            sendRssBytes(ex, hit);
+            return;
+        }
+
+        // Follow up to 4 safe redirects with GZIP + streaming early-stop for >6 MB podcast feeds
+        String current = cleanUrl;
+        HttpURLConnection conn = null;
+        try {
+            for (int hop = 0; hop < 5; hop++) {
+                URI u = new URI(current);
+                if (!isSafePublicHost(u.getHost())) {
+                    sendJsonRaw(ex, 403, map("error", "blocked-redirect-host"), false);
+                    return;
+                }
+                conn = (HttpURLConnection) u.toURL().openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(12000);
+                conn.setRequestProperty("User-Agent", "InkframeWebProxy/1.0 (+https://inkframe.dev)");
+                conn.setRequestProperty("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5");
+                conn.setRequestProperty("Accept-Encoding", "gzip");
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (loc == null || loc.isBlank()) { sendJsonRaw(ex, 502, map("error", "bad-redirect"), false); return; }
+                    current = u.resolve(loc.trim()).toString();
+                    continue;
+                }
+                if (code < 200 || code >= 300) {
+                    sendJsonRaw(ex, 502, map("error", "upstream-http-" + code), false);
+                    return;
+                }
+                InputStream rawIn = conn.getInputStream();
+                boolean isGz = "gzip".equalsIgnoreCase(conn.getContentEncoding());
+                InputStream in = isGz ? new GZIPInputStream(rawIn) : rawIn;
+                String xml = readRssStreamPrefix(in, 96, 3 * 1024 * 1024, 16 * 1024 * 1024);
+                in.close();
+                CachedRss cached = new CachedRss(xml.getBytes(StandardCharsets.UTF_8), "application/xml; charset=utf-8", RSS_CACHE_TTL_MS);
+                if (RSS_PROXY_CACHE.size() >= RSS_CACHE_MAX_ENTRIES) {
+                    RSS_PROXY_CACHE.entrySet().removeIf(e -> e.getValue().expiresAtMs <= now);
+                    if (RSS_PROXY_CACHE.size() >= RSS_CACHE_MAX_ENTRIES) RSS_PROXY_CACHE.clear();
+                }
+                RSS_PROXY_CACHE.put(cleanUrl, cached);
+                sendRssBytes(ex, cached);
+                return;
+            }
+            sendJsonRaw(ex, 502, map("error", "too-many-redirects"), false);
+        } catch (Exception e) {
+            sendJsonRaw(ex, 502, map("error", "proxy-fetch-failed"), false);
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    static String readRssStreamPrefix(InputStream in, int maxItems, int softBytes, int hardBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(65536);
+        byte[] buf = new byte[16384];
+        int total = 0;
+        int items = 0;
+        int lastCloseEnd = -1;
+        boolean atom = false;
+        String tail = "";
+        int n;
+        while ((n = in.read(buf)) >= 0) {
+            int allowed = Math.min(n, hardBytes - total);
+            if (allowed > 0) {
+                out.write(buf, 0, allowed);
+                String chunk = new String(buf, 0, allowed, StandardCharsets.UTF_8);
+                String combined = tail + chunk;
+                int baseOffset = total - tail.length();
+                int pos = 0;
+                while (true) {
+                    int ri = combined.indexOf("</item>", pos);
+                    int ai = combined.indexOf("</entry>", pos);
+                    int hit = (ri >= 0 && (ai < 0 || ri < ai)) ? ri : ai;
+                    if (hit < 0) break;
+                    boolean isAtomHit = (hit == ai);
+                    if (isAtomHit) atom = true;
+                    int tagLen = isAtomHit ? 8 : 7;
+                    items++;
+                    lastCloseEnd = baseOffset + hit + tagLen;
+                    pos = hit + tagLen;
+                }
+                tail = combined.length() > 16 ? combined.substring(combined.length() - 16) : combined;
+                total += allowed;
+            }
+            if (items >= maxItems || (total >= softBytes && items >= 12) || total >= hardBytes) break;
+        }
+        String xml = out.toString(StandardCharsets.UTF_8);
+        if (lastCloseEnd > 0 && lastCloseEnd < xml.length() && !xml.contains("</rss>") && !xml.contains("</feed>")) {
+            return xml.substring(0, lastCloseEnd) + (atom ? "\n</feed>" : "\n</channel></rss>");
+        }
+        return xml;
+    }
+
+    static void sendRssBytes(HttpExchange ex, CachedRss rss) throws IOException {
+        ex.getResponseHeaders().set("Content-Type", rss.contentType);
+        ex.getResponseHeaders().set("Cache-Control", "public, max-age=300");
+        boolean useGz = acceptsGzip(ex) && rss.gzipped != null;
+        byte[] body = useGz ? rss.gzipped : rss.raw;
+        if (useGz) ex.getResponseHeaders().set("Content-Encoding", "gzip");
+        ex.sendResponseHeaders(200, body.length);
+        try (OutputStream os = ex.getResponseBody()) { os.write(body); }
+    }
+
+    static boolean tryServeStaticWeb(HttpExchange ex, String rawPath, boolean headOnly) throws IOException {
+        File root = webRootDir;
+        if (root == null) return false;
+        String clean = (rawPath == null || rawPath.isEmpty() || rawPath.equals("/")) ? "/index.html" : rawPath;
+        File target = new File(root, clean.substring(1)).getCanonicalFile();
+        if (!target.getPath().startsWith(root.getPath())) return false;
+        if (target.isDirectory()) target = new File(target, "index.html").getCanonicalFile();
+        if (!target.isFile()) {
+            // SPA fallback for clean browser URLs without extensions
+            if (!clean.contains(".")) {
+                target = new File(root, "index.html").getCanonicalFile();
+                if (!target.isFile()) return false;
+            } else {
+                return false;
+            }
+        }
+        String name = target.getName().toLowerCase(Locale.ROOT);
+        String mime = "application/octet-stream";
+        if (name.endsWith(".html")) mime = "text/html; charset=utf-8";
+        else if (name.endsWith(".js") || name.endsWith(".mjs")) mime = "application/javascript; charset=utf-8";
+        else if (name.endsWith(".css")) mime = "text/css; charset=utf-8";
+        else if (name.endsWith(".json") || name.endsWith(".webmanifest")) mime = "application/manifest+json; charset=utf-8";
+        else if (name.endsWith(".svg")) mime = "image/svg+xml";
+        else if (name.endsWith(".png")) mime = "image/png";
+        else if (name.endsWith(".jpg") || name.endsWith(".jpeg")) mime = "image/jpeg";
+        else if (name.endsWith(".ico")) mime = "image/x-icon";
+
+        byte[] data = java.nio.file.Files.readAllBytes(target.toPath());
+        ex.getResponseHeaders().set("Content-Type", mime);
+        ex.getResponseHeaders().set("Cache-Control", name.endsWith(".html") || name.equals("sw.js") ? "no-cache" : "public, max-age=3600");
+        if (headOnly) {
+            ex.sendResponseHeaders(200, -1);
+            ex.close();
+        } else {
+            ex.sendResponseHeaders(200, data.length);
+            try (OutputStream os = ex.getResponseBody()) { os.write(data); }
+        }
+        return true;
+    }
+
+    static String toJson(Object o) {
+        if (o == null) return "null";
+        if (o instanceof Boolean || o instanceof Number) return o.toString();
+        if (o instanceof String) {
+            String s = (String) o;
+            return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "") + "\"";
+        }
+        if (o instanceof Collection<?>) {
+            StringBuilder sb = new StringBuilder("[");
+            boolean first = true;
+            for (Object item : (Collection<?>) o) {
+                if (!first) sb.append(',');
+                sb.append(toJson(item));
+                first = false;
+            }
+            return sb.append(']').toString();
+        }
+        if (o instanceof Map<?, ?>) {
+            StringBuilder sb = new StringBuilder("{");
+            boolean first = true;
+            for (Map.Entry<?, ?> e : ((Map<?, ?>) o).entrySet()) {
+                if (!first) sb.append(',');
+                sb.append(toJson(String.valueOf(e.getKey()))).append(':').append(toJson(e.getValue()));
+                first = false;
+            }
+            return sb.append('}').toString();
+        }
+        return toJson(o.toString());
+    }
+}
