@@ -98,7 +98,7 @@ export function openMusicNowPlaying({ queue = false } = {}) {
         clearLookup();
         results.hidden = false;
         if (!track.subtitle || track.subtitle === 'Unknown artist') {
-          results.textContent = 'An artist name is needed to look up lyrics.';
+          results.textContent = 'Add the artist in Edit track details to look up lyrics.';
           return;
         }
         const request = new AbortController();
@@ -207,7 +207,7 @@ export function openMusicNowPlaying({ queue = false } = {}) {
         repeat.textContent = 'Repeat ' + track.repeat;
         slot.querySelector('#music-next').disabled = track.repeat !== 'all' && track.queueIndex >= track.queue.length - 1;
         paintLyrics(snapshot);
-        const nextSignature = track.queueIndex + ':' + track.queue.map((item) => item.localId).join(',');
+        const nextSignature = JSON.stringify([track.queueIndex, track.queue.map(({ localId, title }) => [localId, title])]);
         if (signature === nextSignature) return;
         signature = nextSignature;
         list.innerHTML = track.queue.map((item,index) => `<div class="music-queue-row">

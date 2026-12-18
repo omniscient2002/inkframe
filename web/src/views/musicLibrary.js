@@ -1,7 +1,8 @@
 import { esc, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=3';
-import { getState, localShelfFiles, registerLocalFile, updateState } from '../state.js?v=3';
+import { getState, localShelfFiles, registerLocalFile, saveMusicStream, updateState } from '../state.js?v=3';
 import { fallback, loadMusicDetails, startMusic } from '../services/musicTracks.js';
+import { updateMusicQueueDetails } from '../services/audioPlayer.js?v=3';
 import { openMusicNowPlaying } from '../components/musicNowPlaying.js';
 
 const TABS = ['Home','Search','Tracks','Albums','Artists','Folders','Top','Favorites','Recent','Playlists'];
@@ -125,8 +126,9 @@ export function renderMusicLibrary(root) {
     const folder = screen.querySelector('#music-folder');
     screen.querySelector('#music-add').onclick = () => openModal({
       title: 'Add music',
-      bodyHtml: '<div class="music-shortcuts"><button type="button" class="btn btn-secondary" data-music-picker="files">Choose tracks</button><button type="button" class="btn btn-secondary" data-music-picker="folder">Choose folder</button></div>',
+      bodyHtml: '<div class="music-shortcuts"><button type="button" class="btn btn-secondary" data-music-picker="files">Choose tracks</button><button type="button" class="btn btn-secondary" data-music-picker="folder">Choose folder</button><button type="button" class="btn btn-secondary" id="music-add-stream">Add stream link</button></div>',
       onMount(slot,close) {
+        slot.querySelector('#music-add-stream').onclick = () => streamEditor();
         slot.querySelectorAll('[data-music-picker]').forEach((button) => {
           button.onclick = () => { close(); (button.dataset.musicPicker === 'files' ? files : folder).click(); };
         });
@@ -171,13 +173,96 @@ export function renderMusicLibrary(root) {
     });
   }
 
+  function streamEditor(entry) {
+    openModal({
+      title: entry ? 'Edit stream link' : 'Add stream link',
+      bodyHtml: '<form class="music-playlist-form" id="music-stream-form"><p>Use a direct HTTPS link to an audio file.</p>' +
+        '<label>HTTPS audio link<input class="input" type="url" name="url" required value="' + esc(entry?.streamUrl || '') + '"></label>' +
+        (entry ? '' : '<label>Track title<input class="input" name="title" required maxlength="250"></label>') +
+        '<p role="status"></p><button class="btn btn-primary">Save</button></form>',
+      onMount(slot, close) {
+        const form = slot.querySelector('form');
+        form.onsubmit = async (event) => {
+          event.preventDefault();
+          const status = form.querySelector('[role=status]');
+          const title = entry?.name || form.elements.title.value.trim();
+          if (!title) { status.textContent = 'Enter a track title.'; return; }
+          const save = form.querySelector('button');
+          save.disabled = true;
+          try {
+            const updated = await saveMusicStream(form.elements.url.value, title, entry?.id);
+            await readDetails(updated);
+            updateMusicQueueDetails(updated.id, { ...info(updated), streamUrl: updated.streamUrl });
+            if (!form.isConnected) return;
+            close();
+            if (location.hash.split('?')[0] === '#/music') paint();
+            toast('Stream link saved.');
+          } catch (error) {
+            status.textContent = error.message || 'Couldn’t save the stream link.';
+          } finally {
+            save.disabled = false;
+          }
+        };
+      },
+    });
+  }
+
+  function editTrackDetails(entry) {
+    const current = info(entry);
+    const fields = { title: 'Track title', artist: 'Artist', album: 'Album', albumArtist: 'Album artist' };
+    const edited = Boolean(getState().musicTrackDetails?.[entry.id]);
+    openModal({
+      title: 'Edit track details',
+      bodyHtml: '<form class="music-playlist-form">' + Object.entries(fields).map(([key, label]) =>
+        '<label>' + label + '<input class="input" name="' + key + '" value="' + esc(
+          ['Unknown artist', 'Unknown album'].includes(current[key]) && key !== 'title' ? '' : current[key] || ''
+        ) + '" maxlength="250"' + (key === 'title' ? ' required' : '') + '></label>').join('') +
+        '<button class="btn btn-primary">Save</button>' +
+        (edited ? '<button type="button" class="btn btn-secondary" id="music-details-reset">Reset</button>' : '') + '</form>',
+      onMount(slot, close) {
+        const form = slot.querySelector('form');
+        async function refresh() {
+          close();
+          await readDetails(entry);
+          updateMusicQueueDetails(entry.id, info(entry));
+          if (activeTab === 'Artists' || activeTab === 'Albums') selection = '';
+          if (location.hash.split('?')[0] === '#/music') paint();
+        }
+        form.elements.title.oninput = () => form.elements.title.setCustomValidity('');
+        form.onsubmit = (event) => {
+          event.preventDefault();
+          const [title, artist, album, albumArtist] = Object.keys(fields).map((key) => form.elements[key].value.trim());
+          if (!title) {
+            form.elements.title.setCustomValidity('Enter a track title.');
+            form.elements.title.reportValidity();
+            return;
+          }
+          updateState((state) => {
+            (state.musicTrackDetails ??= {})[entry.id] = {
+              title, artist: artist || 'Unknown artist', album: album || 'Unknown album', albumArtist,
+            };
+          });
+          refresh();
+        };
+        slot.querySelector('#music-details-reset')?.addEventListener('click', () => {
+          updateState((state) => { delete state.musicTrackDetails[entry.id]; });
+          refresh();
+        });
+      },
+    });
+  }
+
   function trackOptions(entry, favorite, playlists) {
     openModal({
       title:info(entry).title,
       bodyHtml:`<button class="settings-row" type="button" id="music-favorite">${favorite ? 'Remove from favorites' : 'Add to favorites'}</button>
+        <button type="button" class="settings-row" id="music-edit-details">Edit track details</button>
+        ${entry.streamUrl ? '<button type="button" class="settings-row" id="music-edit-stream">Edit stream link</button>' : ''}
         ${playlists.map((playlist) => `<button type="button" class="settings-row" data-add-playlist="${esc(playlist.id)}">Add to ${esc(playlist.name)}</button>`).join('')}
         <button type="button" class="settings-row" id="music-new-for-track">New playlist</button>`,
       onMount(slot,close) {
+        slot.querySelector('#music-edit-stream')?.addEventListener('click', () => streamEditor(entry));
+        slot.querySelector('#music-edit-details').onclick = () => editTrackDetails(entry);
         slot.querySelector('#music-favorite').onclick = () => {
           updateState((state) => {
             const ids = new Set(state.musicFavorites || []);

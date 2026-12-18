@@ -13,18 +13,19 @@ export function renderHomeView(root) {
   const s = getState();
   const { streak } = activitySummary();
   const palette = applyCurrentAppearance();
+  const neutralTiles = palette.preset.id === 'MONOCHROME';
 
   // Exact Android 3-3-2 rows matching kinds.chunked(3) in LibraryHomeView.kt!
   const rows = [
     [
       { label: 'Comics', icon: 'pages', catIdx: 0, count: localShelfFiles.comics.length, route: '#/comics', artUrl: '' },
-      { label: 'Books', icon: 'book', catIdx: 1, count: localShelfFiles.books.length, route: '#/books', artUrl: 'https://www.gutenberg.org/cache/epub/1342/pg1342.cover.medium.jpg' },
+      { label: 'Books', icon: 'book', catIdx: 1, count: localShelfFiles.books.length, route: '#/books', artUrl: '' },
       { label: 'Audiobooks', icon: 'headphones', catIdx: 2, count: localShelfFiles.audiobooks.length, route: '#/audiobooks', waveform: true },
     ],
     [
       { label: 'Music', icon: 'note', catIdx: 3, count: localShelfFiles.music.length, route: '#/music', artUrl: '' },
       { label: 'Videos', icon: 'video', catIdx: 4, count: localShelfFiles.videos.length, route: '#/videos', artUrl: '' },
-      { label: 'Podcasts', icon: 'podcast', catIdx: 2, count: CATALOGS.podcasts.length, route: '#/podcasts', artUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/79/d0/35/79d035ea-9043-b43e-7380-33cd47bd968b/mza_2606971010425550919.jpg/300x300bb.jpg' },
+      { label: 'Podcasts', icon: 'podcast', catIdx: 2, count: CATALOGS.podcasts.length, route: '#/podcasts', artUrl: CATALOGS.podcasts.find((show) => show.imageUrl)?.imageUrl || '' },
     ],
     [
       { label: 'Radio', icon: 'radio', catIdx: 3, count: 0, route: '#/radio', artUrl: '' },
@@ -32,9 +33,9 @@ export function renderHomeView(root) {
     ],
   ];
 
-  const flFill = blendHex(palette.surface, palette.preset.cats[1], palette.light ? 0.16 : 0.22);
+  const flFill = neutralTiles ? blendHex(palette.bg, palette.ink, 0.17) : blendHex(palette.surface, palette.preset.cats[1], palette.light ? 0.16 : 0.22);
   const flFg = readableOn(flFill);
-  const bsFill = blendHex(palette.surface, palette.preset.cats[0], palette.light ? 0.16 : 0.22);
+  const bsFill = neutralTiles ? blendHex(palette.bg, palette.ink, 0.19) : blendHex(palette.surface, palette.preset.cats[0], palette.light ? 0.16 : 0.22);
   const bsFg = readableOn(bsFill);
 
   const findFile = (item) => Object.values(localShelfFiles).flat().find((file) => file.id === item?.localId);
@@ -93,7 +94,8 @@ export function renderHomeView(root) {
       ${rows.map((row) => `
         <div class="cat-row" style="grid-template-columns:repeat(${row.length}, 1fr)">
           ${row.map((c) => {
-            const { fill, fg } = tileStyleForCategory(palette, c.catIdx);
+            const fill = neutralTiles ? blendHex(palette.bg, palette.ink, 0.21) : tileStyleForCategory(palette, c.catIdx).fill;
+            const fg = readableOn(fill);
             return `
               <a class="cat-tile" href="${c.route}" style="background:${fill};color:${fg};text-decoration:none">
                 ${c.artUrl ? `

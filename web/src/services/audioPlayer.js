@@ -275,7 +275,21 @@ function shuffled(queue) {
 function playMusicIndex(queue, index, settings) {
   const item = queue[index];
   if (!item) return;
-  playTrack({ ...item, ...settings, queue, queueIndex: index, src: URL.createObjectURL(item.sourceFile) });
+  playTrack({ ...item, ...settings, queue, queueIndex: index, src: item.streamUrl || URL.createObjectURL(item.sourceFile) });
+}
+
+export function updateMusicQueueDetails(id, { title, artist, album, streamUrl }) {
+  if (currentTrack?.kind !== 'music') return;
+  const changes = { title, subtitle: artist, album, ...(streamUrl ? { streamUrl } : {}) };
+  for (const track of new Set([...currentTrack.queue, ...currentTrack.originalQueue, currentTrack])) {
+    if (track.localId === id) Object.assign(track, changes);
+  }
+  if (currentTrack.localId === id && navigator.mediaSession?.metadata) {
+    navigator.mediaSession.metadata.title = title;
+    navigator.mediaSession.metadata.artist = artist;
+    navigator.mediaSession.metadata.album = album;
+  }
+  notify();
 }
 
 export function playMusicQueue(queue, index = 0) {
@@ -338,7 +352,7 @@ export function removeMusicQueueTrack(index) {
 }
 
 export function playTrack(track, { autoplay = true } = {}) {
-  if (track.localId && currentTrack?.localId === track.localId) {
+  if (track.localId && currentTrack?.localId === track.localId && (!track.streamUrl || currentTrack.src === track.src)) {
     if (track.src !== currentTrack.src && track.src.startsWith('blob:')) URL.revokeObjectURL(track.src);
     if (track.kind === 'music' && currentTrack.kind === 'music') {
       Object.assign(currentTrack, { queue: track.queue, queueIndex: track.queueIndex, originalQueue: track.originalQueue, shuffle: track.shuffle, repeat: track.repeat });

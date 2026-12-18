@@ -71,6 +71,7 @@ a { color: var(--accent); text-decoration: none; }
   gap: 8px;
 }
 
+.ink-topbar.library-topbar { padding-inline: 20px; }
 .ink-topbar:empty { padding: 0; }
 
 .ink-icon-btn {
@@ -102,7 +103,7 @@ a { color: var(--accent); text-decoration: none; }
 
 .ink-viewport {
   flex: 1;
-  padding: 4px 18px 150px;
+  padding: 4px 20px 150px;
 }
 
 /* Exact Android Bottom Destination Bar */
@@ -118,7 +119,7 @@ a { color: var(--accent); text-decoration: none; }
   border-top: 1px solid var(--rule);
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  padding: 5px 8px;
+  padding: 5px 0;
   z-index: 30;
 }
 
@@ -130,8 +131,8 @@ a { color: var(--accent); text-decoration: none; }
   gap: 3px;
   border-radius: 14px;
   color: var(--ink);
-  opacity: 0.72;
-  font-size: 11.5px;
+  opacity: 1;
+  font-size: 12px;
   font-weight: 600;
   position: relative;
   transition: opacity 120ms ease, background 120ms ease;
@@ -190,10 +191,10 @@ a { color: var(--accent); text-decoration: none; }
   background: var(--accent);
   color: var(--on-accent);
   border-radius: 14px;
-  padding: 11px;
+  padding: 10px;
   display: flex;
   align-items: center;
-  gap: 13px;
+  gap: 12px;
   margin-bottom: 4px;
   cursor: pointer;
 }
@@ -215,7 +216,7 @@ a { color: var(--accent); text-decoration: none; }
 .continue-prog-track { flex: 1; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.28); overflow: hidden; }
 .continue-prog-fill { height: 100%; border-radius: 3px; background: currentColor; }
 .continue-prog-pct { font-size: 13px; font-weight: 600; }
-.continue-sub { font-size: 14px; opacity: 0.92; font-family: var(--font-serif); }
+.continue-sub { font-size: 14px; margin-top: 5px; }
 .continue-list-btn {
   width: 100%;
   height: 40px;
@@ -250,9 +251,9 @@ a { color: var(--accent); text-decoration: none; }
 
 .cat-tile {
   position: relative;
-  height: 92px;
-  border-radius: 14px;
-  padding: 8px 11px;
+  height: 86px;
+  border-radius: 13px;
+  padding: 8px 10px;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -266,7 +267,7 @@ a { color: var(--accent); text-decoration: none; }
 .cat-tile-art-wrap {
   position: absolute;
   top: 0; right: 0; bottom: 0;
-  width: 74%;
+  width: 88px;
   pointer-events: none;
 }
 .cat-tile-art-wrap img {
@@ -292,10 +293,10 @@ a { color: var(--accent); text-decoration: none; }
   right: 9px;
   z-index: 2;
   font-size: 11px;
-  font-weight: 700;
-  opacity: 0.80;
+  font-weight: 500;
+  opacity: 0.78;
 }
-.cat-tile-icon { position: relative; z-index: 2; margin-bottom: 4px; display: flex; }
+.cat-tile-icon { position: relative; z-index: 2; display: grid; place-items: center; width: 32px; height: 28px; }
 .cat-tile-label {
   position: relative;
   z-index: 2;
@@ -590,8 +591,8 @@ a { color: var(--accent); text-decoration: none; }
   gap: 6px;
   padding: 10px 15px;
   border-radius: 999px;
-  background: var(--accent);
-  color: var(--on-accent);
+  background: #242424;
+  color: #fff;
   font-weight: 700;
   font-size: 13px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
@@ -690,7 +691,7 @@ a { color: var(--accent); text-decoration: none; }
 
 @media (max-width: 480px) {
   .cat-tile { height: 86px; }
-  .cat-tile-label { font-size: 14.5px; }
+
 }
 
 .profile-screen { margin-inline: 2px; }

@@ -108,12 +108,13 @@ function renderChrome() {
   const presetId = getState().colorPreset;
 
   if (topbar) {
+    topbar.classList.toggle('library-topbar', activeId === 'home');
     if (activeId === 'home') {
       // Exact Android Library Home header: left "Inkframe" wordmark + right Search & Import icons
       topbar.innerHTML = `
         <div class="topbar-title-wrap"><span class="inkframe-wordmark">Inkframe</span></div>
         <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library" title="Search">${iconSvg('search', 22)}</button>
-        <button type="button" class="ink-icon-btn surface" id="tb-import" aria-label="Import" title="Import">${iconSvg('import', 22)}</button>
+        <button type="button" class="ink-icon-btn" id="tb-import" aria-label="Import" title="Import">${iconSvg('import', 22)}</button>
       `;
     } else if (['comics', 'books', 'audiobooks'].includes(activeId)) {
       topbar.innerHTML = `
@@ -148,7 +149,7 @@ function renderChrome() {
   if (bottombar) {
     bottombar.classList.toggle('hidden', !route.topLevel);
     playerBar?.classList.toggle('no-bottom-bar', !route.topLevel);
-    const pillClass = presetId === 'COLLECTORS' ? 'pill-style' : (presetId === 'MONOCHROME' ? 'underline-style' : '');
+    const pillClass = presetId === 'COLLECTORS' ? 'pill-style' : '';
     bottombar.innerHTML = DESTINATIONS.map((d) => `
       <a class="dest-btn ${d.id === activeId ? `active ${pillClass}` : ''}" href="${d.hash}" style="text-decoration:none">
         ${iconSvg(d.icon, 21)}

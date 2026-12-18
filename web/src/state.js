@@ -183,3 +183,39 @@ export async function registerLocalFile(file, preferredBucket) {
   localShelfFiles[bucket].unshift(entry);
   return entry;
 }
+
+
+export async function saveMusicStream(sourceUrl, title, existingId) {
+  const address = new URL(sourceUrl);
+  if (address.protocol !== 'https:' || address.username || address.password) throw new Error('Enter a valid HTTPS audio link.');
+  address.hash = '';
+  const streamUrl = address.href;
+  const entry = await shelfRequest('readwrite', (store) => {
+    const read = store.getAll();
+    const result = { result: null };
+    read.onsuccess = () => {
+      const entries = read.result;
+      if (entries.some((item) => item.id !== existingId && item.streamUrl === streamUrl)) {
+        result.result = { error: 'This link already belongs to a track.' };
+        return;
+      }
+      const previous = existingId && entries.find((item) => item.id === existingId && item.streamUrl);
+      if (existingId && !previous) {
+        result.result = { error: 'This track is no longer in the library.' };
+        return;
+      }
+      const updated = previous ? { ...previous, streamUrl } : {
+        id: crypto.randomUUID(), bucket: 'music', name: title, streamUrl,
+        ext: 'stream', size: 0, importedAt: Date.now(),
+      };
+      store.put(updated);
+      result.result = updated;
+    };
+    return result;
+  });
+  if (entry.error) throw new Error(entry.error);
+  const index = localShelfFiles.music.findIndex((item) => item.id === entry.id);
+  if (index < 0) localShelfFiles.music.unshift(entry);
+  else localShelfFiles.music[index] = entry;
+  return entry;
+}
