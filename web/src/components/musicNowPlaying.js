@@ -1,6 +1,8 @@
-import { esc, formatClock, openModal } from '../config.js';
+import { getState, updateState } from '../state.js?v=3';
+import { maxLyricsBytes, parseMusicLyrics } from '../services/musicLyrics.js';
+import { esc, formatClock, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=3';
-import { getPlaybackSnapshot, subscribePlayer, togglePlayPause, seekTo, stepMusicQueue, goToMusicTrack, setMusicQueueMode, moveMusicQueueTrack, removeMusicQueueTrack } from '../services/audioPlayer.js?v=3';
+import { getMusicEqualizer, musicEqualizerPresets, setMusicEqualizer, getPlaybackSnapshot, subscribePlayer, togglePlayPause, seekTo, stepMusicQueue, goToMusicTrack, setMusicQueueMode, moveMusicQueueTrack, removeMusicQueueTrack } from '../services/audioPlayer.js?v=3';
 
 export function openMusicNowPlaying({ queue = false } = {}) {
   if (getPlaybackSnapshot().track?.kind !== 'music') return;
@@ -18,14 +20,99 @@ export function openMusicNowPlaying({ queue = false } = {}) {
         <button class="btn btn-secondary" type="button" id="music-next" aria-label="Next track">›</button>
         <button class="btn btn-secondary" type="button" id="music-repeat">Repeat off</button>
       </div>
+      <label class="music-equalizer">Equalizer <select id="music-equalizer" class="input"></select></label>
+      <details id="music-lyrics"><summary>Lyrics</summary>
+        <div class="music-lyrics-lines" aria-label="Lyrics"></div>
+        <div class="music-lyrics-actions">
+          <input type="file" id="music-lyrics-file" accept=".lrc,.txt,text/plain" hidden />
+          <button type="button" id="music-lyrics-choose" class="btn btn-secondary">Choose file</button>
+          <button type="button" id="music-lyrics-remove" class="btn btn-secondary" hidden>Remove</button>
+        </div>
+      </details>
       <details id="music-queue" ${queue ? 'open' : ''}><summary>Queue</summary><div id="music-queue-items"></div></details>
     </div>`,
     onMount(slot) {
+      const equalizer = slot.querySelector('#music-equalizer');
+      Object.entries(musicEqualizerPresets).forEach(([value, label]) => equalizer.add(new Option(label, value)));
+      equalizer.value = getMusicEqualizer();
+      equalizer.onchange = () => {
+        if (setMusicEqualizer(equalizer.value)) return;
+        equalizer.value = getMusicEqualizer();
+        toast('Equalizer unavailable on this output.');
+      };
       const seek = slot.querySelector('#music-seek');
       const play = slot.querySelector('#music-play');
       const shuffle = slot.querySelector('#music-shuffle');
       const repeat = slot.querySelector('#music-repeat');
       const list = slot.querySelector('#music-queue-items');
+      const lyrics = slot.querySelector('#music-lyrics');
+      const lyricsLines = lyrics.querySelector('.music-lyrics-lines');
+      const file = lyrics.querySelector('#music-lyrics-file');
+      const choose = lyrics.querySelector('#music-lyrics-choose');
+      const remove = lyrics.querySelector('#music-lyrics-remove');
+      let lyricsTrackId;
+      let lyricsSource;
+      let timedLines = [];
+      let activeLine = -1;
+      choose.onclick = () => file.click();
+      file.onchange = async () => {
+        const [selected] = file.files;
+        const trackId = lyricsTrackId;
+        file.value = '';
+        if (!selected || !trackId) return;
+        if (selected.size > maxLyricsBytes) { toast('Choose a lyrics file under 32 KB.'); return; }
+        try {
+          const text = new TextDecoder('utf-8', { fatal: true }).decode(await selected.arrayBuffer());
+          if (!text.trim()) { toast('The lyrics file is empty.'); return; }
+          updateState((state) => { (state.musicLyrics ??= {})[trackId] = text; });
+          paintLyrics(getPlaybackSnapshot());
+        } catch {
+          toast('Choose a UTF-8 lyrics file.');
+        }
+      };
+      remove.onclick = () => {
+        if (!lyricsTrackId || !getState().musicLyrics) return;
+        updateState((state) => { delete state.musicLyrics[lyricsTrackId]; });
+        paintLyrics(getPlaybackSnapshot());
+      };
+      lyrics.ontoggle = () => paintLyrics(getPlaybackSnapshot());
+      function paintLyrics(snapshot) {
+        const trackId = snapshot.track?.kind === 'music' ? snapshot.track.localId : null;
+        const text = getState().musicLyrics?.[trackId] || '';
+        if (lyricsTrackId !== trackId || lyricsSource !== text) {
+          lyricsTrackId = trackId;
+          lyricsSource = text;
+          activeLine = -1;
+          const parsed = parseMusicLyrics(text);
+          timedLines = parsed.lines;
+          lyricsLines.textContent = timedLines.length ? '' : parsed.plainText || 'Choose a UTF-8 .lrc or .txt file.';
+          timedLines.forEach(({ startMs, text: lyric }) => {
+            const line = document.createElement('button');
+            line.type = 'button';
+            line.textContent = lyric || '♪';
+            line.onclick = () => seekTo(Math.max(0, startMs / 1000));
+            lyricsLines.append(line);
+          });
+          choose.textContent = text ? 'Replace' : 'Choose file';
+          choose.disabled = !trackId;
+          remove.hidden = !text;
+        }
+        if (!lyrics.open || !timedLines.length) return;
+        let low = 0;
+        let high = timedLines.length;
+        while (low < high) {
+          const middle = Math.floor((low + high) / 2);
+          if (timedLines[middle].startMs <= snapshot.currentTime * 1000) low = middle + 1;
+          else high = middle;
+        }
+        const next = low - 1;
+        if (next === activeLine) return;
+        lyricsLines.children[activeLine]?.removeAttribute('aria-current');
+        activeLine = next;
+        const line = lyricsLines.children[activeLine];
+        line?.setAttribute('aria-current', 'true');
+        lyricsLines.scrollTo({ top: line ? line.offsetTop - lyricsLines.clientHeight / 4 : 0 });
+      }
       let scrubbing = false;
       let signature = '';
       seek.onpointerdown = () => { scrubbing = true; };
@@ -53,6 +140,7 @@ export function openMusicNowPlaying({ queue = false } = {}) {
         shuffle.setAttribute('aria-pressed', Boolean(track.shuffle));
         repeat.textContent = 'Repeat ' + track.repeat;
         slot.querySelector('#music-next').disabled = track.repeat !== 'all' && track.queueIndex >= track.queue.length - 1;
+        paintLyrics(snapshot);
         const nextSignature = track.queueIndex + ':' + track.queue.map((item) => item.localId).join(',');
         if (signature === nextSignature) return;
         signature = nextSignature;

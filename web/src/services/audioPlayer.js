@@ -6,9 +6,70 @@ import { observePlayback } from './activityClock.js';
 
 const streamAudio = new Audio();
 const audiobookAudio = new Audio();
+const musicAudio = new Audio();
 let audio = streamAudio;
 let narratorGraph;
 const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
+export const musicEqualizerPresets = Object.freeze({
+  off: 'Off',
+  bass: 'Bass emphasis',
+  vocals: 'Vocal clarity',
+  treble: 'Treble emphasis',
+});
+const equalizerFrequencies = [60, 230, 910, 3600, 14000];
+let musicGraph;
+
+export function getMusicEqualizer() {
+  return getState().musicEqualizer || 'off';
+}
+
+function equalizerGain(preset, frequency) {
+  switch (preset) {
+    case 'bass': return frequency <= 160 ? 0 : frequency <= 480 ? -2 : -4;
+    case 'vocals': return frequency >= 400 && frequency <= 4000 ? 0 : frequency >= 200 && frequency <= 8000 ? -2 : -4;
+    case 'treble': return frequency >= 4000 ? 0 : frequency >= 1600 ? -2 : -4;
+    default: return 0;
+  }
+}
+
+function applyMusicEqualizer(preset = getMusicEqualizer()) {
+  if (audio !== musicAudio || !Context) return false;
+  if (!musicGraph && preset !== 'off') {
+    let context;
+    try {
+      context = new Context();
+      const filters = equalizerFrequencies.map((frequency, index) => {
+        const filter = context.createBiquadFilter();
+        filter.type = index === 0 ? 'lowshelf' : index === equalizerFrequencies.length - 1 ? 'highshelf' : 'peaking';
+        filter.frequency.value = Math.min(frequency, context.sampleRate * 0.49);
+        filter.Q.value = 0.75;
+        return filter;
+      });
+      for (let index = 1; index < filters.length; index++) filters[index - 1].connect(filters[index]);
+      filters[filters.length - 1].connect(context.destination);
+      context.createMediaElementSource(musicAudio).connect(filters[0]);
+      musicGraph = { context, filters };
+    } catch {
+      context?.close().catch(() => {});
+      return false;
+    }
+  }
+  if (musicGraph) {
+    const { context, filters } = musicGraph;
+    filters.forEach((filter, index) => {
+      filter.gain.setTargetAtTime(equalizerGain(preset, equalizerFrequencies[index]), context.currentTime, 0.02);
+    });
+    if (context.state === 'suspended' || context.state === 'interrupted') context.resume().catch(() => {});
+  }
+  return true;
+}
+
+export function setMusicEqualizer(preset) {
+  if (!Object.hasOwn(musicEqualizerPresets, preset) || !applyMusicEqualizer(preset)) return false;
+  updateState((state) => { state.musicEqualizer = preset; });
+  return true;
+}
+
 const BOOST_LEVELS = [0, 4, 8, 12];
 
 function boostLevel() {
@@ -75,6 +136,7 @@ function resumePlayback() {
   }
   pausedAt = null;
   applyBoost();
+  applyMusicEqualizer();
   audio.play().catch(() => {});
 }
 
@@ -175,6 +237,7 @@ function attachAudioEvents(element) {
 }
 attachAudioEvents(streamAudio);
 attachAudioEvents(audiobookAudio);
+attachAudioEvents(musicAudio);
 
 export function getPlaybackSnapshot() {
   const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
@@ -286,7 +349,11 @@ export function playTrack(track, { autoplay = true } = {}) {
   }
   savePosition(true);
   const previous = currentTrack;
-  const nextAudio = track.resume && track.localId && track.src.startsWith('blob:') ? audiobookAudio : streamAudio;
+  let nextAudio = streamAudio;
+  if (track.localId && track.src.startsWith('blob:')) {
+    if (track.kind === 'music') nextAudio = musicAudio;
+    else if (track.resume) nextAudio = audiobookAudio;
+  }
   const rate = audio.playbackRate;
   if (audio !== nextAudio) {
     const previousAudio = audio;

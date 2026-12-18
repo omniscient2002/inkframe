@@ -1066,3 +1066,8 @@ a { color: var(--accent); text-decoration: none; }
 .music-check { display: flex; gap: 8px; align-items: center; }
 #player-bar:has(#pb-queue) .player-controls { flex-wrap: wrap; }
 .radio-search { display: flex; gap: 8px; margin-bottom: 8px; }
+.music-lyrics-lines { position: relative; max-height: 230px; overflow-y: auto; white-space: pre-wrap; text-align: left; padding: 8px 0; }
+.music-lyrics-lines button { display: block; width: 100%; padding: 8px; color: var(--muted); background: transparent; border: 0; text-align: left; font: inherit; white-space: pre-wrap; cursor: pointer; }
+.music-lyrics-lines button[aria-current="true"] { color: var(--accent); font-weight: 700; }
+.music-lyrics-actions { display: flex; gap: 8px; }
+.music-equalizer { display: flex; align-items: center; gap: 8px; }
