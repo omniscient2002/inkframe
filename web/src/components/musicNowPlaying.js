@@ -1,5 +1,5 @@
 import { getState, updateState } from '../state.js?v=3';
-import { maxLyricsBytes, parseMusicLyrics } from '../services/musicLyrics.js';
+import { findMusicLyrics, maxLyricsBytes, parseMusicLyrics } from '../services/musicLyrics.js';
 import { esc, formatClock, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=3';
 import { getMusicEqualizer, musicEqualizerPresets, setMusicEqualizer, getPlaybackSnapshot, subscribePlayer, togglePlayPause, seekTo, stepMusicQueue, goToMusicTrack, setMusicQueueMode, moveMusicQueueTrack, removeMusicQueueTrack } from '../services/audioPlayer.js?v=3';
@@ -7,6 +7,7 @@ import { getMusicEqualizer, musicEqualizerPresets, setMusicEqualizer, getPlaybac
 export function openMusicNowPlaying({ queue = false } = {}) {
   if (getPlaybackSnapshot().track?.kind !== 'music') return;
   let unsubscribe;
+  let lookup;
   openModal({
     title: 'Now playing',
     wide: true,
@@ -26,8 +27,10 @@ export function openMusicNowPlaying({ queue = false } = {}) {
         <div class="music-lyrics-actions">
           <input type="file" id="music-lyrics-file" accept=".lrc,.txt,text/plain" hidden />
           <button type="button" id="music-lyrics-choose" class="btn btn-secondary">Choose file</button>
+          <button type="button" id="music-lyrics-find" class="btn btn-secondary">Find lyrics</button>
           <button type="button" id="music-lyrics-remove" class="btn btn-secondary" hidden>Remove</button>
         </div>
+        <div class="music-lyrics-results" hidden></div>
       </details>
       <details id="music-queue" ${queue ? 'open' : ''}><summary>Queue</summary><div id="music-queue-items"></div></details>
     </div>`,
@@ -50,6 +53,67 @@ export function openMusicNowPlaying({ queue = false } = {}) {
       const file = lyrics.querySelector('#music-lyrics-file');
       const choose = lyrics.querySelector('#music-lyrics-choose');
       const remove = lyrics.querySelector('#music-lyrics-remove');
+      const find = lyrics.querySelector('#music-lyrics-find');
+      const results = lyrics.querySelector('.music-lyrics-results');
+      const action = (label, run) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-secondary';
+        button.textContent = label;
+        button.onclick = run;
+        return button;
+      };
+      function clearLookup() {
+        lookup?.abort();
+        lookup = null;
+        results.hidden = true;
+        results.replaceChildren();
+      }
+      function showMatches(matches, trackId) {
+        results.replaceChildren();
+        if (!matches.length) {
+          results.textContent = 'No lyrics match this track.';
+          return;
+        }
+        for (const match of matches) {
+          const label = [match.album, match.seconds > 0 ? formatClock(match.seconds) : '',
+            match.synced ? 'Synced' : 'Plain text'].filter(Boolean).join(' · ');
+          results.append(action(label, () => {
+            const preview = document.createElement('p');
+            preview.className = 'music-lyrics-lines';
+            preview.textContent = match.excerpt;
+            const save = action('Save lyrics', () => {
+              if (trackId !== lyricsTrackId) return;
+              updateState((state) => { (state.musicLyrics ??= {})[trackId] = match.text; });
+              clearLookup();
+              paintLyrics(getPlaybackSnapshot());
+            });
+            results.replaceChildren(preview, save, action('Back to matches', () => showMatches(matches, trackId)));
+          }));
+        }
+      }
+      find.onclick = async () => {
+        const { track, duration } = getPlaybackSnapshot();
+        if (!track?.localId || track.kind !== 'music') return;
+        clearLookup();
+        results.hidden = false;
+        if (!track.subtitle || track.subtitle === 'Unknown artist') {
+          results.textContent = 'An artist name is needed to look up lyrics.';
+          return;
+        }
+        const request = new AbortController();
+        lookup = request;
+        const timeout = setTimeout(() => request.abort(), 8000);
+        results.textContent = 'Finding lyrics on LRCLIB…';
+        try {
+          const matches = await findMusicLyrics(track, duration, request.signal);
+          if (lookup === request) showMatches(matches, track.localId);
+        } catch {
+          if (lookup === request) results.textContent = 'Couldn’t look up lyrics. Try again or choose a file.';
+        } finally {
+          clearTimeout(timeout);
+        }
+      };
       let lyricsTrackId;
       let lyricsSource;
       let timedLines = [];
@@ -64,6 +128,7 @@ export function openMusicNowPlaying({ queue = false } = {}) {
         try {
           const text = new TextDecoder('utf-8', { fatal: true }).decode(await selected.arrayBuffer());
           if (!text.trim()) { toast('The lyrics file is empty.'); return; }
+          if (trackId === lyricsTrackId) clearLookup();
           updateState((state) => { (state.musicLyrics ??= {})[trackId] = text; });
           paintLyrics(getPlaybackSnapshot());
         } catch {
@@ -80,6 +145,7 @@ export function openMusicNowPlaying({ queue = false } = {}) {
         const trackId = snapshot.track?.kind === 'music' ? snapshot.track.localId : null;
         const text = getState().musicLyrics?.[trackId] || '';
         if (lyricsTrackId !== trackId || lyricsSource !== text) {
+          if (lyricsTrackId !== trackId) clearLookup();
           lyricsTrackId = trackId;
           lyricsSource = text;
           activeLine = -1;
@@ -158,6 +224,6 @@ export function openMusicNowPlaying({ queue = false } = {}) {
       paint(getPlaybackSnapshot());
       unsubscribe = subscribePlayer(paint);
     },
-    onClose() { unsubscribe?.(); },
+    onClose() { lookup?.abort(); lookup = null; unsubscribe?.(); },
   });
 }

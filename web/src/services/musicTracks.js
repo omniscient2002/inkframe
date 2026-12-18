@@ -23,7 +23,7 @@ export function fallback(entry) {
 export function startMusic(entries, selected, details = new Map()) {
   const tracks = entries.map((entry) => {
     const info = details.get(entry.id) || fallback(entry);
-    return { localId: entry.id, title: info.title, subtitle: info.artist, route:'#/music', sourceFile:entry.file, kind:'music', isLive:false };
+    return { localId: entry.id, title: info.title, subtitle: info.artist, album: info.album, route:'#/music', sourceFile:entry.file, kind:'music', isLive:false };
   });
   playMusicQueue(tracks, Math.max(0, entries.findIndex((entry) => entry.id === selected)));
 }

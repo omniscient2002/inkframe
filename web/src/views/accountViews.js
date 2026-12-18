@@ -273,7 +273,7 @@ export function renderSettingsView(root, onThemeChanged) {
       };
     });
     root.querySelector('#set-server-btn')?.addEventListener('click', async () => {
-      const next = prompt('Inkframe Backend URL (e.g. https://inkframe-api.onrender.com):', getApiBaseUrl());
+      const next = prompt('Inkframe Backend URL (e.g. https://inkframe-staging.onrender.com):', getApiBaseUrl());
       if (next === null) return;
       setApiBaseUrl(next);
       const h = await checkBackendHealth();

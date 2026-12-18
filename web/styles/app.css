@@ -1071,3 +1071,4 @@ a { color: var(--accent); text-decoration: none; }
 .music-lyrics-lines button[aria-current="true"] { color: var(--accent); font-weight: 700; }
 .music-lyrics-actions { display: flex; gap: 8px; }
 .music-equalizer { display: flex; align-items: center; gap: 8px; }
+.music-lyrics-results:not([hidden]) { display: grid; gap: 6px; margin-top: 8px; }

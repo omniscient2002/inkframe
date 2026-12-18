@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.2.20"
 }
 
-val communityOrigin = providers.gradleProperty("inkframeCommunityUrl").orElse("").get().trim()
+val communityOrigin = providers.gradleProperty("inkframeCommunityUrl").orElse("https://inkframe-staging.onrender.com").get().trim()
 val podcastIndexKey = providers.gradleProperty("inkframePodcastIndexKey").orElse("").get().trim()
 val podcastIndexSecret = providers.gradleProperty("inkframePodcastIndexSecret").orElse("").get().trim()
 if (communityOrigin.isNotEmpty()) {
