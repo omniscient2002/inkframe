@@ -1024,7 +1024,13 @@ class ReaderActivity : Activity() {
         for (preset in ColorPreset.entries) {
             settingsRow(preset.label, preset.description, ReaderStyle.preset == preset) {
                 if (ReaderStyle.preset != preset) {
-                    prefs.edit().putString(ColorPreset.preference, preset.name).putString("theme", "system").apply()
+                    prefs.edit().putString(ColorPreset.preference, preset.name).putString("theme", "system").apply {
+                        if (preset.hasDesignedTiles) {
+                            remove(ThemeStudio.PREF_CUSTOM_ACCENT)
+                            remove(ThemeStudio.PREF_HEADING_FACE)
+                            if (preset.darkShell) putBoolean(ThemeStudio.PREF_OLED_BLACK, false)
+                        }
+                    }.apply()
                     recreate()
                 }
             }.addView(presetSwatches(preset), 1)

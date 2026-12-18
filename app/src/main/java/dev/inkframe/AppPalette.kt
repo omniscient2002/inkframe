@@ -18,6 +18,8 @@ internal enum class ColorPreset(
     val playerAccent: Int,
     /** 7 category signature colors: Comics, Books, Audio/Podcasts, Music, Video, Feeds, Notes */
     val categoryColors: List<Int>,
+    val tileRadius: Int = 13,
+    val solidHomeTiles: Boolean = false,
 ) {
     MONOCHROME("Monochrome", "Porcelain, black and artwork", "sans-serif-black",
         0xf8f6f1, 0xf0ede6, 0x111111, 0x121212, 0x242424, 0xf8f5ec,
@@ -72,11 +74,28 @@ internal enum class ColorPreset(
         listOf(0xea7a4d, 0x7dd3fc, 0xf2c572, 0x6ee7b7, 0xd8b4fe, 0x86efac, 0xfda4af)),
     E_INK("E-Ink High Contrast", "Pure white paper and crisp black ink for e-readers", "serif",
         0xffffff, 0xffffff, 0x000000, 0xffffff, 0xf2f2f2, 0x000000,
-        listOf(0x000000, 0x111111, 0x222222, 0x111111, 0x000000, 0x1a1a1a, 0x262626));
+        listOf(0x000000, 0x111111, 0x222222, 0x111111, 0x000000, 0x1a1a1a, 0x262626)),
+    PAPER_ORCHARD("Paper Orchard", "Blush paper, mulberry ink and soft editorial curves", "serif",
+        0xfff6f2, 0xf2ded7, 0x772d47, 0x2b1822, 0x3d2530, 0xf7b2ab,
+        listOf(0xa14361, 0x846153, 0xa16640, 0x85624a, 0x7e566e, 0x55705d, 0xaa5963), tileRadius = 18, solidHomeTiles = false),
+    SIGNAL_GRID("Signal Grid", "Clean paper, electric chartreuse and square color blocks", "sans-serif-condensed-medium",
+        0xf7f8f2, 0xe4e8da, 0x384900, 0x222b11, 0x303c1c, 0xd8f64b,
+        listOf(0xe6fa63, 0xc7e8fe, 0xffcf96, 0xe1bdf0, 0xbdd7ff, 0xbee4aa, 0xf8bfce), tileRadius = 6, solidHomeTiles = true),
+    CONCERT_INK("Concert Ink", "Blue-black, pale lilac and formal serif headings", "serif",
+        0x151423, 0x242236, 0xe5d9ff, 0x10101b, 0x211f32, 0xd8c0ff,
+        listOf(0xdd9abc, 0xb6a3f4, 0xe5cb91, 0xc5b8ef, 0x9eb7f1, 0xa2c2b6, 0xe1a997), tileRadius = 9, solidHomeTiles = false),
+    SUNROOM("Sunroom", "Butter paper, dark plum and generous rounded blocks", "sans-serif-black",
+        0xfff9e8, 0xf5e9bf, 0x592a43, 0x2a1c2b, 0x3d2940, 0xffd782,
+        listOf(0xf4b9b1, 0xedd99c, 0xf9c87c, 0xd8bbe7, 0xbadbd6, 0xc4d49b, 0xf3d583), tileRadius = 23, solidHomeTiles = true),
+    HARBOR_ATLAS("Harbor Atlas", "Salt-blue paper, deep petrol and compact field-guide type", "sans-serif-medium",
+        0xeff5f5, 0xdde9eb, 0x145765, 0x142b32, 0x1a3d45, 0xa8dce0,
+        listOf(0x9e5b52, 0x2c6d78, 0x92714b, 0x438383, 0x4d6486, 0x4b775f, 0x8b646e), tileRadius = 10, solidHomeTiles = false);
+
+    val hasDesignedTiles get() = tileRadius != 13
 
     val darkShell get() = this == MIDNIGHT || this == AURORA_INK || this == SOLARIZED_DUSK ||
         this == KYOTO_KINTSUGI || this == DEEP_REEF || this == VELVET_NOCTURNE ||
-        this == OLED_OBSIDIAN || this == TERRACOTTA_DUSK
+        this == OLED_OBSIDIAN || this == TERRACOTTA_DUSK || this == CONCERT_INK
 
     companion object {
         const val preference = "color-preset"

@@ -267,7 +267,11 @@ export function renderSettingsView(root, onThemeChanged) {
     });
     root.querySelectorAll('[data-preset]').forEach((b) => {
       b.onclick = () => {
-        setAppearance({ colorPreset: b.getAttribute('data-preset'), themeMode: 'system' });
+        const preset = COLOR_PRESETS.find(({ id }) => id === b.dataset.preset);
+        if (!preset) return;
+        setAppearance({ colorPreset: preset.id, themeMode: 'system', ...(preset.tileRadius ? {
+          customAccent: '', customHeading: '', ...(preset.darkShell ? { oledBlack: false } : {}),
+        } : {}) });
         onThemeChanged?.();
         paint();
       };

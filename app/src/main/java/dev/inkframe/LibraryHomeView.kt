@@ -298,15 +298,15 @@ internal class LibraryHomeView(
             LibrarySearchKind.NOTES -> PaletteArea.NOTES
             LibrarySearchKind.ALL -> error("Only media sections have a category tile")
         }
-        val fill = if (preset == ColorPreset.COLOR_BLOCK || preset == ColorPreset.COLLECTORS) {
+        val fill = if (preset.solidHomeTiles || preset == ColorPreset.COLOR_BLOCK || preset == ColorPreset.COLLECTORS) {
             palette.marker
         } else {
             blendARGB(HomeStyle.surface, palette.marker, if (ReaderStyle.light) .20f else .24f)
         }
         val color = readableOn(fill)
         return FrameLayout(context).apply {
-            background = context.surface(fill, 13)
-            foreground = context.rippleForeground(13)
+            background = context.surface(fill, preset.tileRadius)
+            foreground = context.rippleForeground(preset.tileRadius)
             clipToOutline = true
             isFocusable = true
             setOnClickListener { openSection(kind) }

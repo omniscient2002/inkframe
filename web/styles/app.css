@@ -252,7 +252,7 @@ a { color: var(--accent); text-decoration: none; }
 .cat-tile {
   position: relative;
   height: 86px;
-  border-radius: 13px;
+  border-radius: var(--home-tile-radius, 13px);
   padding: 8px 10px;
   display: flex;
   flex-direction: column;

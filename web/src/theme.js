@@ -55,6 +55,21 @@ export const COLOR_PRESETS = [
   { id: 'E_INK', label: 'E-Ink High Contrast', desc: 'Pure white paper and crisp black ink for e-readers', heading: 'serif', darkShell: false,
     shell: '#ffffff', shellSurface: '#ffffff', shellAccent: '#000000', player: '#ffffff', playerSurface: '#f2f2f2', playerAccent: '#000000',
     cats: ['#000000', '#111111', '#222222', '#111111', '#000000', '#1a1a1a', '#262626'] },
+  { id: 'PAPER_ORCHARD', label: 'Paper Orchard', desc: 'Blush paper, mulberry ink and soft editorial curves', heading: 'serif', darkShell: false,
+    shell: '#fff6f2', shellSurface: '#f2ded7', shellAccent: '#772d47', player: '#2b1822', playerSurface: '#3d2530', playerAccent: '#f7b2ab',
+    tileRadius: 18, solidTiles: false, cats: ['#a14361', '#846153', '#a16640', '#85624a', '#7e566e', '#55705d', '#aa5963'] },
+  { id: 'SIGNAL_GRID', label: 'Signal Grid', desc: 'Clean paper, electric chartreuse and square color blocks', heading: 'sans-serif-condensed-medium', darkShell: false,
+    shell: '#f7f8f2', shellSurface: '#e4e8da', shellAccent: '#384900', player: '#222b11', playerSurface: '#303c1c', playerAccent: '#d8f64b',
+    tileRadius: 6, solidTiles: true, cats: ['#e6fa63', '#c7e8fe', '#ffcf96', '#e1bdf0', '#bdd7ff', '#bee4aa', '#f8bfce'] },
+  { id: 'CONCERT_INK', label: 'Concert Ink', desc: 'Blue-black, pale lilac and formal serif headings', heading: 'serif', darkShell: true,
+    shell: '#151423', shellSurface: '#242236', shellAccent: '#e5d9ff', player: '#10101b', playerSurface: '#211f32', playerAccent: '#d8c0ff',
+    tileRadius: 9, solidTiles: false, cats: ['#dd9abc', '#b6a3f4', '#e5cb91', '#c5b8ef', '#9eb7f1', '#a2c2b6', '#e1a997'] },
+  { id: 'SUNROOM', label: 'Sunroom', desc: 'Butter paper, dark plum and generous rounded blocks', heading: 'sans-serif-black', darkShell: false,
+    shell: '#fff9e8', shellSurface: '#f5e9bf', shellAccent: '#592a43', player: '#2a1c2b', playerSurface: '#3d2940', playerAccent: '#ffd782',
+    tileRadius: 23, solidTiles: true, cats: ['#f4b9b1', '#edd99c', '#f9c87c', '#d8bbe7', '#badbd6', '#c4d49b', '#f3d583'] },
+  { id: 'HARBOR_ATLAS', label: 'Harbor Atlas', desc: 'Salt-blue paper, deep petrol and compact field-guide type', heading: 'sans-serif-medium', darkShell: false,
+    shell: '#eff5f5', shellSurface: '#dde9eb', shellAccent: '#145765', player: '#142b32', playerSurface: '#1a3d45', playerAccent: '#a8dce0',
+    tileRadius: 10, solidTiles: false, cats: ['#9e5b52', '#2c6d78', '#92714b', '#438383', '#4d6486', '#4b775f', '#8b646e'] },
 ];
 
 export const CUSTOM_ACCENT_SWATCHES = [
@@ -155,6 +170,7 @@ export function applyInkframePalette(presetId, mode = 'system', oledBlack = fals
   const p = resolvePalette(presetId, mode, oledBlack, customAccent, customHeading);
   const root = document.documentElement.style;
   root.setProperty('--bg', p.bg);
+  root.setProperty('--home-tile-radius', (p.preset.tileRadius || 13) + 'px');
   root.setProperty('--surface', p.surface);
   root.setProperty('--surface-elevated', p.dark ? blendHex(p.surface, '#ffffff', 0.04) : blendHex(p.surface, '#ffffff', 0.42));
   root.setProperty('--ink', p.ink);
@@ -175,8 +191,10 @@ export function applyInkframePalette(presetId, mode = 'system', oledBlack = fals
   const effectiveHead = customHeading || p.preset.heading;
   const headingFont = effectiveHead === 'serif'
     ? "Georgia, 'Iowan Old Style', 'Palatino Linotype', serif"
-    : "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
-  const headingWeight = (effectiveHead === 'sans-black' || effectiveHead === 'sans-serif-black') ? '900' : '700';
+    : effectiveHead === 'sans-serif-condensed-medium'
+      ? "'Roboto Condensed', 'Arial Narrow', 'Liberation Sans Narrow', sans-serif"
+      : "Roboto, system-ui, -apple-system, 'Segoe UI', sans-serif";
+  const headingWeight = (effectiveHead === 'sans-black' || effectiveHead === 'sans-serif-black') ? '900' : effectiveHead.endsWith('-medium') ? '600' : '700';
   root.setProperty('--font-heading', headingFont);
   root.setProperty('--weight-heading', headingWeight);
 
