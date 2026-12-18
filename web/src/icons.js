@@ -1,9 +1,14 @@
 // Crisp minimalist vector stroke icons matching Android Inkframe's MusicIcons / InkIconDrawable.
 
 const PATHS = {
+  inbox: `<path d="M3 13l3-9h12l3 9v7H3zM3 13h5l2 3h4l2-3h5"/>`,
+  folder: `<path d="M3 5h7l2 2h9v12H3z"/>`,
+  more: `<path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="4"/>`,
+  plusCircle: `<circle cx="12" cy="12" r="9"/><path d="M12 8v8m-4-4h8"/>`,
+  refresh: `<path d="M20 9a8 8 0 1 0 .3 6M20 4v5h-5"/>`,
   back: `<path d="M15 18l-6-6 6-6"/>`,
   search: `<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>`,
-  import: `<path d="M12 5v14M5 12h14"/>`,
+  import: `<path d="M12 3v13m-5-5 5 5 5-5M3 15v6h18v-6"/>`,
   book: `<path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H12v17H4.5A2.5 2.5 0 0 0 2 22V5.5z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H12v17h7.5a2.5 2.5 0 0 1 2.5 2V5.5z"/>`,
   pages: `<rect x="4" y="4" width="12" height="14" rx="2"/><path d="M8 8h4M8 12h4"/><path d="M18 8v10a2 2 0 0 1-2 2H8"/>`,
   headphones: `<path d="M4 13a8 8 0 0 1 16 0"/><rect x="3" y="13" width="4" height="7" rx="1.5"/><rect x="17" y="13" width="4" height="7" rx="1.5"/>`,

@@ -257,50 +257,29 @@ export function buildDigitalOffers(item) {
   ];
 }
 
-// === Community API (Shared with Android App via Render / Local Backend) ===
-export async function fetchCommunityFeed(sort = 'hot') {
-  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/feed?sort=${encodeURIComponent(sort)}`, {}, 8000);
-  if (!res.ok) throw new Error(`Server returned ${res.status}`);
-  return await res.json();
-}
-
-export async function fetchCommunityClubs() {
-  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/clubs`, {}, 8000);
-  if (!res.ok) throw new Error(`Server returned ${res.status}`);
-  return await res.json();
-}
-
-export async function fetchDiscussion(postId) {
-  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/discussion?id=${encodeURIComponent(postId)}`, {}, 8000);
-  if (!res.ok) throw new Error(`Server returned ${res.status}`);
-  return await res.json();
-}
-
-export async function postCommunityReply(postId, message) {
-  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/discussion`, {
+// Community routes shared with Android.
+export async function communityRequest(route, { query = {}, form, csrf } = {}) {
+  const url = new URL(getApiBaseUrl());
+  const basePath = url.pathname.replace(/\/+$/, '');
+  if (basePath.endsWith('/index.php')) url.searchParams.set('r', `inkframe/${route}`);
+  else url.pathname = `${basePath}/inkframe/${route}`;
+  Object.entries(query).forEach(([key, value]) => {
+    if (value != null) url.searchParams.set(key, value);
+  });
+  const headers = csrf ? { 'X-CSRF-Token': csrf } : {};
+  const options = form ? {
     method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: `id=${encodeURIComponent(postId)}&message=${encodeURIComponent(message)}`,
-  }, 8000);
-  if (!res.ok) throw new Error(`Reply failed (${res.status})`);
-  return await res.json();
-}
-
-export async function voteCommunityPost(postId, emoji) {
-  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/react`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: `id=${encodeURIComponent(postId)}&emoji=${encodeURIComponent(emoji)}`,
-  }, 8000);
-  return res.ok ? await res.json() : null;
-}
-
-export async function createCommunityPost(clubId, title, message, flair = 'Discussion') {
-  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/post`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: `club=${encodeURIComponent(clubId)}&title=${encodeURIComponent(title)}&message=${encodeURIComponent(message)}&flair=${encodeURIComponent(flair)}`,
-  }, 8000);
-  if (!res.ok) throw new Error(`Post failed (${res.status})`);
-  return await res.json();
+    headers,
+    body: new URLSearchParams(form),
+  } : {};
+  let response;
+  try {
+    response = await fetchWithTimeout(url.toString(), options, 8000);
+  } catch {
+    throw new Error(`Can’t reach Community server (${url.host}).`);
+  }
+  if (!response.ok) throw new Error(`Community server returned ${response.status}.`);
+  const data = await response.json();
+  if (data.error) throw new Error(typeof data.error === 'string' ? data.error : 'Community request failed.');
+  return data;
 }

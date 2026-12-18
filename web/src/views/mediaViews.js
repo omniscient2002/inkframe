@@ -1,8 +1,10 @@
+import { subscribe, updateState } from '../state.js?v=3';
 // Podcasts (105), Spotify-style Live Radio (81 incl. 24 India), and Essential Daily Reading (68).
 import { CATALOGS } from '../../data/catalogs.js';
-import { esc, initialsOf, openModal, toast } from '../config.js';
+import { closeModal, esc, initialsOf, openModal, toast } from '../config.js';
 import { fetchRssXml, parseRssArticles, parseRssEpisodes } from '../services/api.js?v=3';
-import { playTrack } from '../services/audioPlayer.js?v=3';
+import { isStationSaved, savedStations, searchStationDirectory, toggleSavedStation } from '../services/radioStations.js';
+import { getPlaybackSnapshot, playTrack, togglePlayPause } from '../services/audioPlayer.js?v=3';
 
 let podCat = 'All';
 let podQuery = '';
@@ -103,68 +105,177 @@ export function renderPodcastsView(root) {
 
 // === SPOTIFY-STYLE LIVE RADIO (matches RadioLibraryActivity) ===
 let radioGenre = 'All';
+let radioTab = 'Discover';
 let radioQuery = '';
-
-const RADIO_GRADIENTS = {
-  India: 'linear-gradient(135deg,#c2410c,#7c2d12)',
-  'Focus & Ambient': 'linear-gradient(135deg,#0f766e,#1e293b)',
-  'Indie & Rock': 'linear-gradient(135deg,#b91c1c,#3b0764)',
-  'Jazz & Soul': 'linear-gradient(135deg,#b45309,#1e1b4b)',
-  Classical: 'linear-gradient(135deg,#4338ca,#111827)',
-  Electronic: 'linear-gradient(135deg,#7e22ce,#0f172a)',
-  'News & World': 'linear-gradient(135deg,#1d4ed8,#0f172a)',
-};
+let directorySearch;
+let directoryResults = [];
+let directoryStatus = '';
+const radioQuickSearches = ['India', 'Bollywood', 'Classical', 'Lo-Fi', 'Jazz', 'News'];
+let unsubscribeRadio;
 
 export function renderRadioView(root) {
-  const genres = ['All', ...new Set(CATALOGS.radios.map((r) => r.genre).filter(Boolean))];
+  unsubscribeRadio?.();
+  const curated = CATALOGS.radios;
+  const genres = ['All', ...new Set(curated.map((station) => station.genre).filter(Boolean))];
 
-  function paint() {
-    const q = radioQuery.trim().toLowerCase();
-    const list = CATALOGS.radios.filter((r) => {
-      if (radioGenre !== 'All' && r.genre !== radioGenre) return false;
-      if (q && !`${r.name} ${r.genre} ${r.country} ${r.tagline}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
 
-    root.innerHTML = `
-      <div class="search-row">
-        <input class="input" id="rad-q" value="${esc(radioQuery)}" placeholder="Search ${CATALOGS.radios.length} Indian &amp; global stations…" />
-      </div>
-      <div class="chips-row">
-        ${genres.map((g) => `<button type="button" class="chip ${radioGenre === g ? 'active' : ''}" data-rad-g="${esc(g)}">${esc(g)}</button>`).join('')}
-      </div>
-      <div class="radio-grid">
-        ${list.map((st, idx) => `
-          <button type="button" class="radio-card" data-play-rad="${idx}">
-            <div class="radio-art" style="background:${RADIO_GRADIENTS[st.genre] || 'linear-gradient(135deg,var(--radio),#111827)'}">
-              ${st.imageUrl ? `<img src="${esc(st.imageUrl)}" alt="" loading="lazy" onerror="this.remove()" />` : ''}
-              <div class="radio-art-scrim"></div>
-              <span class="radio-art-badge">LIVE · ${esc(st.country)}</span>
-            </div>
-            <div>
-              <div class="card-title" style="font-size:15px">${esc(st.name)}</div>
-              <div class="card-meta" style="margin:2px 0 0">${esc(st.tagline || st.genre)}</div>
-            </div>
-          </button>
-        `).join('')}
-      </div>
-    `;
+  function play(station) {
+    if (getPlaybackSnapshot().track?.radioStation?.streamUrl === station.streamUrl) {
+      togglePlayPause();
+      return;
+    }
+    playTrack({ radioStation: station, title: station.name, subtitle: [station.genre, station.country].filter(Boolean).join(' · '),
+      src: station.streamUrl, coverUrl: station.imageUrl, isLive: true, route: '#/radio' });
+    toast('Tuning into ' + station.name + '…');
+  }
 
-    root.querySelector('#rad-q')?.addEventListener('input', (e) => {
-      radioQuery = e.target.value; paint();
-      const el = root.querySelector('#rad-q');
-      if (el) { el.focus(); el.selectionStart = el.selectionEnd = el.value.length; }
-    });
-    root.querySelectorAll('[data-rad-g]').forEach((b) => { b.onclick = () => { radioGenre = b.getAttribute('data-rad-g'); paint(); }; });
-    root.querySelectorAll('[data-play-rad]').forEach((b) => {
-      b.onclick = () => {
-        const st = list[Number(b.getAttribute('data-play-rad'))];
-        playTrack({ title: st.name, subtitle: `${st.genre} · ${st.country}`, src: st.streamUrl, coverUrl: st.imageUrl, isLive: true, route: '#/radio' });
-        toast(`Tuning into ${st.name}…`);
-      };
+  function savedLabel() {
+    const count = savedStations().length;
+    return count ? 'Saved (' + count + ')' : 'Saved';
+  }
+
+  function addStation() {
+    openModal({
+      title: 'Add station',
+      bodyHtml: '<form id="radio-add-form"><label>Station name<input class="input" name="name" required></label><label>Stream URL<input class="input" name="url" type="url" placeholder="https://" required></label><button class="btn btn-primary">Save station</button></form>',
+      onMount(slot) {
+        const form = slot.querySelector('form');
+        form.elements.url.oninput = () => form.elements.url.setCustomValidity('');
+        form.onsubmit = (event) => {
+          event.preventDefault();
+          const name = form.elements.name.value.trim();
+          const streamUrl = form.elements.url.value.trim();
+          if (!/^https?:\/\//i.test(streamUrl)) {
+            form.elements.url.setCustomValidity('Use an HTTP or HTTPS stream URL.');
+            form.elements.url.reportValidity();
+            return;
+          }
+          if (!name) return;
+          if (!isStationSaved({ streamUrl })) {
+            updateState((state) => { state.savedRadioStations = [...savedStations(), { name, streamUrl, genre: 'Custom' }]; });
+          }
+          closeModal();
+          radioTab = 'Saved';
+          paint();
+        };
+      },
     });
   }
+
+  const art = (station) => '<div class="radio-station-art"><span>' + esc(initialsOf(station.name)) + '</span>' +
+    (station.imageUrl ? '<img src="' + esc(station.imageUrl) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '</div>';
+
+  function paintStations() {
+    const target = root.querySelector('#radio-stations');
+    const saved = savedStations();
+    const visible = [];
+    const playButton = (station, classes, content) => {
+      const index = visible.push(station) - 1;
+      return '<button type="button" class="' + classes + '" data-radio-play="' + index + '">' + content + '</button>';
+    };
+    const carousel = (title, subtitle, stations) => '<section class="radio-carousel"><h2>' + title + '</h2><p>' + subtitle + '</p><div>' +
+      stations.map((station) => playButton(station, 'radio-spotlight', art(station) + '<strong>' + esc(station.name) + '</strong><span>' + esc(station.tagline || station.genre) + '</span>')).join('') + '</div></section>';
+    const q = radioQuery.trim().toLowerCase();
+    const localMatches = [...curated, ...saved.filter((station) => !curated.some((item) => item.streamUrl === station.streamUrl))]
+      .filter((station) => q && [station.name, station.genre, station.country, station.tagline].join(' ').toLowerCase().includes(q));
+    const searchMatches = [...localMatches, ...directoryResults.filter((station) => !localMatches.some((item) => item.streamUrl === station.streamUrl))];
+    const list = radioTab === 'Saved' ? saved : radioTab === 'Search'
+      ? searchMatches
+      : curated.filter((station) => radioGenre === 'All' || radioGenre === station.genre);
+    const title = radioTab === 'Discover' ? (radioGenre === 'All' ? 'All Stations' : radioGenre) : radioTab === 'Saved' ? 'Saved Stations' : 'Results';
+    const featured = ['cur-groove','in-malayali','cur-rp-main','cur-swiss-jazz','cur-nightride','cur-swiss-cls','cur-bbc-ws']
+      .map((id) => curated.find((station) => station.id === id)).filter(Boolean);
+
+    target.innerHTML = (radioTab === 'Discover' && radioGenre === 'All'
+      ? carousel('Stations for your vibe', 'Handpicked ad-free live mixes', featured) +
+        carousel('Live from India', 'Hindi classics, Tamil, Malayalam & Desi beats', curated.filter((station) => station.genre === 'India')) : '') +
+      (radioTab === 'Search' ? '<p role="status">' + esc(directoryStatus) + '</p>' : '') +
+      '<h2>' + esc(title) + ' (' + list.length + ')</h2>' +
+      (list.length ? list.map((station) => {
+        const row = playButton(station, 'radio-station-play', art(station) + '<span class="radio-station-copy"><strong>' + esc(station.name) +
+          '</strong><span>' + esc(station.tagline || station.genre || '') + '</span><small>' + esc([station.genre, station.country, station.signal].filter(Boolean).join(' · ')) + '</small></span>');
+        const isSaved = saved.some((item) => item.streamUrl === station.streamUrl);
+        return '<div class="radio-station-row">' + row + '<button type="button" class="radio-station-save" aria-label="' + (isSaved ? 'Remove ' : 'Save ') +
+          esc(station.name) + '" aria-pressed="' + isSaved + '" data-radio-save="' + (visible.length - 1) + '">' + (isSaved ? '★' : '☆') + '</button></div>';
+      }).join('') : '<p>' + (radioTab === 'Saved' ? 'No saved stations yet.' : 'No matching stations.') + '</p>');
+    target.querySelectorAll('[data-radio-play]').forEach((button) => { button.onclick = () => play(visible[button.dataset.radioPlay]); });
+    target.querySelectorAll('[data-radio-save]').forEach((button) => { button.onclick = () => toggleSavedStation(visible[button.dataset.radioSave]); });
+  }
+
+  async function runDirectorySearch(value) {
+    const query = value.trim();
+    if (!query) return;
+    directorySearch?.abort();
+    const controller = new AbortController();
+    directorySearch = controller;
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    radioQuery = query;
+    directoryResults = [];
+    directoryStatus = 'Searching worldwide…';
+    const refresh = () => {
+      if (radioTab === 'Search' && root.querySelector('#rad-q')) {
+        root.querySelector('#rad-q').value = radioQuery;
+        paintStations();
+      }
+    };
+    refresh();
+    try {
+      const results = await searchStationDirectory(query, controller.signal);
+      if (directorySearch !== controller) return;
+      directoryResults = results;
+      directoryStatus = results.length ? '' : 'No worldwide stations found.';
+    } catch {
+      if (directorySearch !== controller) return;
+      directoryStatus = 'The worldwide station directory could not be reached.';
+    } finally {
+      clearTimeout(timeout);
+    }
+    refresh();
+  }
+
+  function paint() {
+    root.innerHTML = '<section class="radio-library"><div class="radio-tabs">' +
+      ['Discover', 'Saved', 'Search'].map((tab) => '<button class="btn ' + (tab === radioTab ? 'btn-primary' : 'btn-secondary') +
+        '" type="button" data-radio-tab="' + tab + '" aria-pressed="' + (tab === radioTab) + '">' + (tab === 'Saved' ? savedLabel() : tab) + '</button>').join('') +
+      '<button class="btn btn-primary" type="button" id="radio-add">+ Add</button></div>' +
+      (radioTab === 'Discover' ? '<div class="chips-row">' + genres.map((genre) => '<button class="chip ' + (genre === radioGenre ? 'active' : '') +
+        '" type="button" data-radio-genre="' + esc(genre) + '">' + esc(genre) + '</button>').join('') + '</div>' : '') +
+      (radioTab === 'Search' ? '<form class="radio-search" id="radio-search"><input class="input" id="rad-q" type="search" aria-label="Search stations worldwide" placeholder="Search stations worldwide" value="' + esc(radioQuery) + '"><button class="btn btn-primary">Search</button></form>' +
+        '<div class="chips-row">' + radioQuickSearches.map((term) => '<button class="chip" type="button" data-radio-quick="' + term + '">' + term + '</button>').join('') + '</div>' : '') +
+      '<div id="radio-stations"></div></section>';
+    root.querySelector('#radio-add').onclick = addStation;
+    root.querySelectorAll('[data-radio-tab]').forEach((button) => { button.onclick = () => { radioTab = button.dataset.radioTab; paint(); }; });
+    root.querySelectorAll('[data-radio-genre]').forEach((button) => { button.onclick = () => { radioGenre = button.dataset.radioGenre; paint(); }; });
+    root.querySelector('#rad-q')?.addEventListener('input', (event) => {
+      directorySearch?.abort();
+      directorySearch = null;
+      directoryResults = [];
+      directoryStatus = '';
+      radioQuery = event.target.value;
+      paintStations();
+    });
+    root.querySelector('#radio-search')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      runDirectorySearch(root.querySelector('#rad-q').value);
+    });
+    root.querySelectorAll('[data-radio-quick]').forEach((button) => {
+      button.onclick = () => runDirectorySearch(button.dataset.radioQuick);
+    });
+    paintStations();
+  }
   paint();
+  let saved = savedStations();
+  unsubscribeRadio = subscribe((state) => {
+    if (!root.querySelector('.radio-library')) {
+      unsubscribeRadio();
+      unsubscribeRadio = null;
+      return;
+    }
+    if (saved === state.savedRadioStations) return;
+    saved = state.savedRadioStations;
+    root.querySelector('[data-radio-tab="Saved"]').textContent = savedLabel();
+    paintStations();
+  });
 }
 
 // === ESSENTIAL DAILY READING FEEDS ===

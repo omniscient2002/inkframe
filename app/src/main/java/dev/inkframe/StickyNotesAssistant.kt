@@ -71,24 +71,28 @@ internal object StickyNotesAssistant {
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = activity.dp(6) })
             setOnClickListener {
-                openQuickSheet(activity, contextProvider().ifBlank { "Personal Note" })
+                openQuickSheet(activity, contextProvider().ifBlank { "Personal Note" }) {
+                    visibility = View.GONE
+                }
             }
         }
+
+        val frame = FrameLayout(activity).apply { addView(fab, FrameLayout.LayoutParams(-2, -1)) }
 
         // Restore persisted fractional screen coordinates once parent lays out
         fun applySavedPosition() {
             val pw = host.width
             val ph = host.height
-            val fw = fab.width
-            val fh = fab.height
+            val fw = frame.width
+            val fh = frame.height
             if (pw <= 0 || ph <= 0 || fw <= 0 || fh <= 0) return
             if (!prefs.contains(KEY_X_FRAC) || !prefs.contains(KEY_Y_FRAC)) return
             val xFrac = prefs.getFloat(KEY_X_FRAC, 0.04f).coerceIn(0f, 1f)
             val yFrac = prefs.getFloat(KEY_Y_FRAC, 0.85f).coerceIn(0f, 1f)
             val maxX = (pw - fw - marginPx).coerceAtLeast(marginPx)
             val maxY = (ph - fh - marginPx).coerceAtLeast(marginPx)
-            fab.x = (marginPx + xFrac * (maxX - marginPx)).coerceIn(marginPx, maxX)
-            fab.y = (marginPx + yFrac * (maxY - marginPx)).coerceIn(marginPx, maxY)
+            frame.x = (marginPx + xFrac * (maxX - marginPx)).coerceIn(marginPx, maxX)
+            frame.y = (marginPx + yFrac * (maxY - marginPx)).coerceIn(marginPx, maxY)
         }
 
         var downRawX = 0f
@@ -97,7 +101,8 @@ internal object StickyNotesAssistant {
         var startY = 0f
         var dragging = false
 
-        fab.setOnTouchListener { v, event ->
+        fab.setOnTouchListener { _, event ->
+            val v = frame
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = event.rawX
@@ -138,7 +143,7 @@ internal object StickyNotesAssistant {
                             .apply()
                         dragging = false
                     } else if (event.actionMasked == MotionEvent.ACTION_UP) {
-                        v.performClick()
+                        fab.performClick()
                     }
                     true
                 }
@@ -147,7 +152,7 @@ internal object StickyNotesAssistant {
         }
 
         host.addView(
-            fab,
+            frame,
             FrameLayout.LayoutParams(-2, activity.dp(42), Gravity.BOTTOM or Gravity.START).apply {
                 marginStart = activity.dp(14)
                 bottomMargin = activity.dp(bottomOffsetDp)
@@ -156,14 +161,15 @@ internal object StickyNotesAssistant {
         host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (!dragging) applySavedPosition()
         }
-        fab.post { applySavedPosition() }
-        return fab
+        frame.post { applySavedPosition() }
+        return frame
     }
 
-    fun openQuickSheet(activity: Activity, contextLabel: String = "Personal Note") {
+    fun openQuickSheet(activity: Activity, contextLabel: String = "Personal Note", hideButton: (() -> Unit)? = null) {
         val store = QuickNotesStore(activity)
         var selectedTone = HighlightTone.AMBER
         var editingId: String? = null
+        var originalTitle: String? = null
         var dialogRef: AlertDialog? = null
 
         val container = LinearLayout(activity).apply {
@@ -171,32 +177,12 @@ internal object StickyNotesAssistant {
             setPadding(activity.dp(18), activity.dp(10), activity.dp(18), activity.dp(10))
         }
 
-        // Context caption
-        if (contextLabel.isNotBlank() && contextLabel != "Personal Note") {
-            container.addView(
-                activity.text("Linked to: $contextLabel", 11f, NotesStyle.accent, "sans-serif-medium").apply {
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                },
-                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = activity.dp(8) },
-            )
-        }
-
-        val titleInput = EditText(activity).apply {
-            hint = "Title (optional)"
-            isSingleLine = true
-            textSize = 14f
-            setTextColor(NotesStyle.ink)
-            setHintTextColor(NotesStyle.muted)
-            setPadding(activity.dp(12), activity.dp(8), activity.dp(12), activity.dp(8))
-            background = activity.surface(NotesStyle.surface, 10)
-        }
-        container.addView(titleInput, LinearLayout.LayoutParams(-1, activity.dp(42)).apply { bottomMargin = activity.dp(8) })
-
         val bodyInput = EditText(activity).apply {
             hint = "Jot a quick sticky note…"
-            minLines = 3
-            maxLines = 6
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 7
+            maxLines = 9
+            minimumHeight = activity.dp(156)
             gravity = Gravity.TOP or Gravity.START
             textSize = 15f
             setTextColor(NotesStyle.ink)
@@ -258,11 +244,7 @@ internal object StickyNotesAssistant {
         container.addView(recentHeader, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = activity.dp(6) })
 
         val stickyList = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        val listScroll = ScrollView(activity).apply {
-            isVerticalScrollBarEnabled = false
-            addView(stickyList)
-        }
-        container.addView(listScroll, LinearLayout.LayoutParams(-1, activity.dp(210)))
+        container.addView(stickyList, LinearLayout.LayoutParams(-1, -2))
 
         fun renderStickies() {
             stickyList.removeAllViews()
@@ -270,7 +252,7 @@ internal object StickyNotesAssistant {
             countLabel.text = if (notes.isEmpty()) "Saved Sticky Notes" else "Saved Sticky Notes (${notes.size})"
             if (notes.isEmpty()) {
                 stickyList.addView(
-                    activity.text("Your saved sticky notes appear here. Each note saves separately so you can find it anytime.", 12f, NotesStyle.muted),
+                    activity.text("No saved notes.", 12f, NotesStyle.muted),
                     LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(4) },
                 )
                 return
@@ -284,7 +266,7 @@ internal object StickyNotesAssistant {
                     background = activity.pressable(fill, 12)
                     setOnClickListener {
                         editingId = item.id
-                        titleInput.setText(if (item.sourceTitle == "Quick Note") "" else item.sourceTitle)
+                        originalTitle = item.sourceTitle
                         bodyInput.setText(item.quote)
                         bodyInput.setSelection(bodyInput.text.length)
                         selectedTone = tone
@@ -311,6 +293,8 @@ internal object StickyNotesAssistant {
                         store.deleteNote(item.id)
                         if (editingId == item.id) {
                             editingId = null
+                            originalTitle = null
+                            bodyInput.setText("")
                             saveBtn.text = "Save Note"
                         }
                         renderStickies()
@@ -339,14 +323,12 @@ internal object StickyNotesAssistant {
                 activity.inkNotice("Write something first", DialogPalette.Notes)
                 return@setOnClickListener
             }
-            val rawTitle = titleInput.text.toString().trim()
-            val derivedTitle = rawTitle.ifBlank {
-                body.lineSequence().firstOrNull { it.isNotBlank() }?.take(36)?.trim() ?: "Quick Note"
-            }
+            val derivedTitle = originalTitle ?: body.lineSequence().first().take(36).trim()
             val editTarget = editingId
             if (editTarget != null) {
                 store.updateNote(editTarget, derivedTitle, body)
                 editingId = null
+                originalTitle = null
                 saveBtn.text = "Save Note"
                 activity.inkNotice("Updated note", DialogPalette.Notes)
             } else {
@@ -358,18 +340,18 @@ internal object StickyNotesAssistant {
                 )
                 activity.inkNotice("Saved sticky note", DialogPalette.Notes)
             }
-            titleInput.setText("")
             bodyInput.setText("")
             renderStickies()
         }
 
         renderStickies()
 
-        dialogRef = AlertDialog.Builder(activity)
+        val dialog = AlertDialog.Builder(activity)
             .setTitle("Sticky Notes")
-            .setView(container)
+            .setView(ScrollView(activity).apply { addView(container) })
             .setNegativeButton("Done", null)
-            .inkShow(DialogPalette.Notes)
+        if (hideButton != null) dialog.setNeutralButton("Hide note button") { _, _ -> hideButton() }
+        dialogRef = dialog.inkShow(DialogPalette.Notes)
     }
 
     private fun tintCard(tone: HighlightTone): Int =

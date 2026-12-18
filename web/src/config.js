@@ -72,10 +72,15 @@ export function toast(message, durationMs = 2600) {
   setTimeout(() => el.remove(), durationMs);
 }
 
-export function openModal({ title, bodyHtml, wide = false, onMount = null }) {
+let cleanupModal;
+
+export function openModal({ title, bodyHtml, wide = false, sheet = false, onMount = null, onClose = null }) {
   const root = document.getElementById('modal-root');
   if (!root) return;
+  cleanupModal?.();
+  cleanupModal = onClose;
   root.classList.remove('hidden');
+  root.classList.toggle('modal-sheet', sheet);
   root.innerHTML = `
     <div class="modal-card ${wide ? 'reader-wide' : ''}">
       <div class="modal-head">
@@ -94,6 +99,9 @@ export function openModal({ title, bodyHtml, wide = false, onMount = null }) {
 export function closeModal() {
   const root = document.getElementById('modal-root');
   if (!root) return;
+  const cleanup = cleanupModal;
+  cleanupModal = null;
+  cleanup?.();
   root.classList.add('hidden');
   root.innerHTML = '';
 }

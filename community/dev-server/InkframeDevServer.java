@@ -1491,6 +1491,7 @@ public class InkframeDevServer {
         String mime = "application/octet-stream";
         if (name.endsWith(".html")) mime = "text/html; charset=utf-8";
         else if (name.endsWith(".js") || name.endsWith(".mjs")) mime = "application/javascript; charset=utf-8";
+        else if (name.endsWith(".wasm")) mime = "application/wasm";
         else if (name.endsWith(".css")) mime = "text/css; charset=utf-8";
         else if (name.endsWith(".json") || name.endsWith(".webmanifest")) mime = "application/manifest+json; charset=utf-8";
         else if (name.endsWith(".svg")) mime = "image/svg+xml";

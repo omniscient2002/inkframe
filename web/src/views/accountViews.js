@@ -1,105 +1,179 @@
 // Exact Android Destination Tabs: Activity (JournalView), Profile (ProfileView), and Settings (18 ColorPresets)!
-import { esc, getApiBaseUrl, setApiBaseUrl, toast } from '../config.js';
+import { esc, getApiBaseUrl, openModal, setApiBaseUrl, toast } from '../config.js';
+import { iconSvg } from '../icons.js?v=3';
+import { openShelfEntry } from '../services/localReader.js?v=3';
 import { checkBackendHealth } from '../services/api.js?v=3';
 import { getState, localShelfFiles, setAppearance, updateState } from '../state.js?v=3';
 import { COLOR_PRESETS, CUSTOM_ACCENT_SWATCHES } from '../theme.js?v=3';
 
-export function renderActivityView(root) {
-  const s = getState();
-  const act = s.activity;
-  const cells = Array.from({ length: 28 }, (_, i) => {
-    const level = i === 27 ? 3 : (i % 5 === 0 ? 2 : i % 3 === 0 ? 1 : 0);
-    const alpha = [0.08, 0.35, 0.65, 1.0][level];
-    return `<div class="heat-cell" style="background:var(--accent);opacity:${alpha}"></div>`;
-  }).join('');
+const buckets = [
+  ['comics', 'Favorite comics', 'pages'],
+  ['music', 'On repeat', 'note'],
+  ['books', 'Favorite books', 'book'],
+  ['audiobooks', 'Favorite audiobooks', 'headphones'],
+];
 
-  root.innerHTML = `
-    <h1 class="home-heading">Activity</h1>
-    <div class="stat-grid-3">
-      <div class="stat-box"><div class="stat-val">${act.streakDays}d</div><div class="stat-lbl">Streak</div></div>
-      <div class="stat-box"><div class="stat-val">${act.focusMinutesToday}m</div><div class="stat-lbl">Focused Today</div></div>
-      <div class="stat-box"><div class="stat-val">${act.dailyGoalMinutes}m</div><div class="stat-lbl">Daily Goal</div></div>
-    </div>
-
-    <div class="media-card" style="flex-direction:column;align-items:stretch;margin-bottom:12px">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <span style="font-weight:700;font-size:14px">Last 28 Days</span>
-        <button type="button" class="btn btn-secondary btn-sm" id="act-goal-btn">Edit Goal</button>
-      </div>
-      <div class="heatmap-grid">${cells}</div>
-    </div>
-
-    <div class="settings-sec">Recent Sessions</div>
-    <div class="cards-stack">
-      ${(act.sessions || []).map((ses) => `
-        <div class="settings-row">
-          <div>
-            <div class="settings-row-title">${esc(ses.title)}</div>
-            <div class="settings-row-sub">${esc(ses.kind)} · ${esc(ses.date)}</div>
-          </div>
-          <span style="color:var(--accent);font-weight:700">${ses.minutes}m</span>
-        </div>
-      `).join('')}
-    </div>
-  `;
-
-  root.querySelector('#act-goal-btn')?.addEventListener('click', () => {
-    const next = Number(prompt('Daily reading goal (minutes):', String(act.dailyGoalMinutes)));
-    if (next >= 5 && next <= 600) {
-      updateState((st) => { st.activity.dailyGoalMinutes = Math.round(next); });
-      renderActivityView(root);
-    }
-  });
-}
+const fileTitle = (entry) => entry.name.replace(/\.[^.]+$/, '');
 
 export function renderProfileView(root) {
+  function avatar(profile) {
+    const initials = profile.name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]?.toUpperCase()).join('') || 'I';
+    return `<span class="profile-avatar" aria-hidden="true">${profile.photo
+      ? `<img src="${esc(profile.photo)}" alt="" />` : esc(initials)}</span>`;
+  }
+
   function paint() {
-    const s = getState();
-    const p = s.profile;
-    const totalLocal = Object.values(localShelfFiles).reduce((a, b) => a + b.length, 0);
-    const initials = (p.name || 'AR').split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() || '').join('');
+    const profile = getState().profile;
     root.innerHTML = `
-      <h1 class="home-heading">Profile</h1>
-      <div class="media-card" style="margin-bottom:14px">
-        <div class="cover-box square" style="border-radius:50%;background:var(--accent);color:var(--on-accent);font-size:22px">${esc(initials)}</div>
-        <div class="card-body">
-          <h3 class="card-title">${esc(p.name)}</h3>
-          <div class="card-author">@${esc(p.handle)}</div>
-          <p class="card-desc" style="-webkit-line-clamp:3">${esc(p.bio)}</p>
-          <button type="button" class="btn btn-secondary btn-sm" id="prof-edit-btn">Edit Profile</button>
+      <div class="profile-screen">
+        <h1 class="home-heading">Profile</h1>
+        <div class="profile-identity">
+          ${avatar(profile)}
+          <div class="profile-name">
+            <h2>${esc(profile.name || 'Your profile')}</h2>
+            ${profile.handle ? `<span class="profile-handle">@${esc(profile.handle)}</span>` : ''}
+            ${profile.bio ? `<p>${esc(profile.bio)}</p>` : ''}
+          </div>
+          <button type="button" class="profile-action" id="prof-edit-btn">Edit</button>
         </div>
-      </div>
+        ${buckets.map(([bucket, title, icon]) => {
+          const choices = localShelfFiles[bucket];
+          const favorites = (profile.pins?.[bucket] || []).map((id) => choices.find((entry) => entry.id === id)).filter(Boolean);
+          return `<section class="profile-shelf" data-profile-shelf="${bucket}">
+            <div class="profile-shelf-head">
+              <h2>${title}</h2>
+              ${choices.length ? `<button class="profile-action" data-pin="${bucket}">${favorites.length ? 'Edit' : 'Add'}</button>` : ''}
+              ${favorites.length ? `<button class="profile-action" data-share="${bucket}" aria-label="Share ${title}">Share</button>` : ''}
+            </div>
+            ${favorites.length ? `<div class="profile-pins">${favorites.map((entry) => `
+              <button class="profile-pin" data-open-pin="${esc(entry.id)}">
+                <span class="profile-pin-cover ${['music','audiobooks'].includes(bucket) ? 'short' : ''}">${iconSvg(icon, 32)}</span>
+                <span>${esc(fileTitle(entry))}</span>
+              </button>`).join('')}</div>` : `<p>${choices.length ? 'Pin up to three titles.' : 'Your imported titles will be available here.'}</p>`}
+          </section>`;
+        }).join('')}
+      </div>`;
+    root.querySelector('#prof-edit-btn').onclick = () => editProfile({ ...profile });
+    for (const [bucket, title] of buckets) {
+      root.querySelector(`[data-pin="${bucket}"]`)?.addEventListener('click', () => choosePins(bucket, title));
+      root.querySelector(`[data-share="${bucket}"]`)?.addEventListener('click', () => shareShelf(bucket, title));
+      root.querySelectorAll(`[data-profile-shelf="${bucket}"] [data-open-pin]`).forEach((button) => {
+        button.onclick = () => openShelfEntry(localShelfFiles[bucket].find((entry) => entry.id === button.dataset.openPin));
+      });
+    }
+  }
 
-      <div class="stat-grid-3">
-        <div class="stat-box"><div class="stat-val">${totalLocal}</div><div class="stat-lbl">Local Files</div></div>
-        <div class="stat-box"><div class="stat-val">${s.wishlist.length}</div><div class="stat-lbl">Wishlist</div></div>
-        <div class="stat-box"><div class="stat-val">${s.notes.length}</div><div class="stat-lbl">Quick Notes</div></div>
-      </div>
-
-      <div class="settings-sec">Shortcuts</div>
-      <a class="settings-row" href="#/settings" style="text-decoration:none;color:inherit">
-        <div><div class="settings-row-title">Settings &amp; 18 Themes</div><div class="settings-row-sub">Appearance, OLED black, server &amp; store partners</div></div>
-        <span style="color:var(--accent);font-weight:700">›</span>
-      </a>
-      <a class="settings-row" href="#/bookstore" style="text-decoration:none;color:inherit">
-        <div><div class="settings-row-title">Digital Bookstore Wishlist</div><div class="settings-row-sub">${s.wishlist.length} saved digital titles</div></div>
-        <span style="color:var(--accent);font-weight:700">›</span>
-      </a>
-    `;
-
-    root.querySelector('#prof-edit-btn')?.addEventListener('click', () => {
-      const name = prompt('Display name:', p.name);
-      if (name === null) return;
-      const bio = prompt('Short bio:', p.bio);
-      updateState((st) => {
-        if (name.trim()) st.profile.name = name.trim();
-        if (bio !== null) st.profile.bio = bio.trim();
+  function editProfile(draft) {
+    root.innerHTML = `
+      <form class="profile-screen profile-editor">
+        <header><button type="button" class="ink-icon-btn surface" id="profile-back" aria-label="Back to Profile">${iconSvg('back')}</button><h1>Edit profile</h1></header>
+        <div class="profile-portrait">
+          ${avatar(draft)}
+          <div>
+            <button type="button" class="profile-action" id="profile-photo-choose">Change photo</button>
+            <button type="button" class="profile-action" id="profile-photo-remove" ${draft.photo ? '' : 'hidden'}>Remove photo</button>
+            <input type="file" id="profile-photo" accept="image/*" hidden />
+          </div>
+        </div>
+        <label>Name<input name="displayName" maxlength="60" value="${esc(draft.name)}" /></label>
+        <label>Handle<input name="handle" maxlength="32" autocapitalize="none" value="${esc(draft.handle)}" /></label>
+        <label>Bio<textarea name="bio" maxlength="160" rows="3">${esc(draft.bio)}</textarea></label>
+        <p>Private profile · On this device</p>
+        <button class="btn btn-primary" type="submit">Save profile</button>
+      </form>`;
+    const form = root.querySelector('form');
+    const handle = form.elements.handle;
+    handle.oninput = () => handle.setCustomValidity('');
+    const photo = form.querySelector('#profile-photo');
+    const remove = form.querySelector('#profile-photo-remove');
+    const refreshPhoto = () => {
+      form.querySelector('.profile-avatar').outerHTML = avatar(draft);
+      remove.hidden = !draft.photo;
+    };
+    form.querySelector('#profile-back').onclick = paint;
+    form.querySelector('#profile-photo-choose').onclick = () => photo.click();
+    remove.onclick = () => { delete draft.photo; refreshPhoto(); };
+    photo.onchange = async () => {
+      const file = photo.files[0];
+      if (!file) return;
+      try {
+        const bitmap = await createImageBitmap(file);
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 256;
+        const edge = Math.min(bitmap.width, bitmap.height);
+        canvas.getContext('2d').drawImage(bitmap, (bitmap.width - edge) / 2, (bitmap.height - edge) / 2, edge, edge, 0, 0, 256, 256);
+        bitmap.close();
+        draft.photo = canvas.toDataURL('image/jpeg', 0.85);
+        refreshPhoto();
+      } catch {
+        toast('Could not open this photo.');
+      }
+    };
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const username = handle.value.trim().replace(/^@/, '');
+      if (username && !/^[A-Za-z0-9._-]{1,32}$/.test(username)) {
+        handle.setCustomValidity('Use letters, numbers, periods, hyphens or underscores.');
+        handle.reportValidity();
+        return;
+      }
+      updateState((state) => {
+        state.profile = { ...draft, name: form.elements.displayName.value.trim(), handle: username, bio: form.elements.bio.value.trim() };
       });
       paint();
+    };
+  }
+
+  function choosePins(bucket, title) {
+    const choices = localShelfFiles[bucket];
+    const selected = new Set((getState().profile.pins?.[bucket] || []).filter((id) => choices.some((entry) => entry.id === id)));
+    openModal({
+      title,
+      bodyHtml: `<form class="profile-pin-picker">${choices.map((entry) => `
+        <label><input type="checkbox" value="${esc(entry.id)}" ${selected.has(entry.id) ? 'checked' : ''} />${esc(fileTitle(entry))}</label>`
+      ).join('')}<button class="btn btn-primary" type="submit">Save</button></form>`,
+      onMount(slot, close) {
+        const form = slot.querySelector('form');
+        form.onchange = ({ target }) => {
+          if (!target.checked) selected.delete(target.value);
+          else if (selected.size < 3) selected.add(target.value);
+          else target.checked = false;
+        };
+        form.onsubmit = (event) => {
+          event.preventDefault();
+          updateState((state) => { (state.profile.pins ??= {})[bucket] = [...selected]; });
+          close();
+          paint();
+        };
+      },
     });
   }
+
+  function shareShelf(bucket, title) {
+    const choices = localShelfFiles[bucket];
+    const titles = getState().profile.pins[bucket]
+      .map((id) => choices.find((entry) => entry.id === id)).filter(Boolean).map(fileTitle);
+    openModal({
+      title,
+      bodyHtml: `<ol class="profile-share-list">${titles.map((item) => `<li>${esc(item)}</li>`).join('')}</ol>
+        <button class="btn btn-primary" type="button" id="profile-share-confirm">${navigator.share ? 'Share' : 'Copy list'}</button>`,
+      onMount(slot) {
+        slot.querySelector('#profile-share-confirm').onclick = async () => {
+          const text = [title, ...titles].join('\n');
+          try {
+            if (navigator.share) await navigator.share({ title, text });
+            else { await navigator.clipboard.writeText(text); toast('Copied shelf.'); }
+          } catch (error) {
+            if (error.name !== 'AbortError') toast('Could not share this shelf.');
+          }
+        };
+      },
+    });
+  }
+
   paint();
 }
+
 
 export function renderSettingsView(root, onThemeChanged) {
   function paint() {

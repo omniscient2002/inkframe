@@ -78,6 +78,7 @@ internal class JournalView(
                 "sans-serif-medium").apply {
                 gravity = Gravity.CENTER
                 isSelected = selected
+                if (selected) paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
                 isFocusable = true
                 background = activity.pressable(if (selected) JournalColors.hero else Color.TRANSPARENT, 6)
                 setOnClickListener {

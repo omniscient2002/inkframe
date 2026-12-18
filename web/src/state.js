@@ -11,18 +11,15 @@ const defaultState = {
   customHeading: 'sans-serif-black',
   region: (navigator.language || '').toUpperCase().includes('IN') ? 'IN' : 'US',
   profile: {
-    name: 'Alex Reader',
-    handle: 'alex_reader',
-    bio: 'Collecting books, comics, audiobooks & daily reads in Inkframe.',
+    name: '',
+    handle: '',
+    bio: '',
   },
   activity: {
-    streakDays: 3,
+    streakDays: 0,
     dailyGoalMinutes: 30,
     focusMinutesToday: 0,
-    sessions: [
-      { title: 'Pride and Prejudice', kind: 'Books', minutes: 18, date: 'Today' },
-      { title: 'The Rest Is History', kind: 'Podcasts', minutes: 24, date: 'Yesterday' },
-    ],
+    sessions: [],
   },
   collections: [
     { id: 'col-weekend', name: 'Weekend Reads', items: [] },
@@ -30,14 +27,8 @@ const defaultState = {
   ],
   wishlist: [],
   notes: [],
-  recentItem: {
-    kind: 'books',
-    title: 'Pride and Prejudice',
-    subtitle: 'Chapter 2',
-    progress: 22,
-    coverUrl: 'https://www.gutenberg.org/cache/epub/1342/pg1342.cover.medium.jpg',
-    route: '#/free-library?tab=books',
-  },
+  recentItem: null,
+  recentItems: [],
   partners: {
     libroFmAffiliateId: '',
     playBooksPartnerToken: '',
@@ -128,7 +119,7 @@ export function deleteQuickNote(id) {
   updateState((s) => { s.notes = s.notes.filter((n) => n.id !== id); });
 }
 
-// Runtime in-memory imported local files per session (Comics, Books, Audiobooks, Music, Videos)
+// Imported files are kept in IndexedDB so they can be reopened after a reload.
 export const localShelfFiles = {
   comics: [],
   books: [],
@@ -137,18 +128,58 @@ export const localShelfFiles = {
   videos: [],
 };
 
-export function registerLocalFile(file) {
+export const SUPPORTED_LOCAL_EXTENSIONS = [
+  'cbz', 'zip', 'pdf', 'epub', 'txt', 'md', 'm4b', 'mp3', 'm4a', 'ogg',
+  'wav', 'flac', 'mp4', 'webm', 'mkv', 'mov', 'avi',
+];
+
+function shelfRequest(mode, operation) {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('inkframe-library', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('files', { keyPath: 'id' });
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const transaction = db.transaction('files', mode);
+      const result = operation(transaction.objectStore('files'));
+      transaction.oncomplete = () => { db.close(); resolve(result.result); };
+      transaction.onabort = () => { db.close(); reject(transaction.error); };
+    };
+  });
+}
+
+export async function restoreLocalShelf() {
+  const entries = await shelfRequest('readonly', (store) => store.getAll());
+  entries.sort((a, b) => b.importedAt - a.importedAt);
+  for (const entry of entries) localShelfFiles[entry.bucket]?.push(entry);
+}
+
+export function recordRecentItem(item) {
+  updateState((s) => {
+    if (item.localId) {
+      item = { ...item, openedAt: Date.now() };
+      (s.shelfProgress ??= {})[item.localId] = { openedAt: item.openedAt, progress: item.progress, subtitle: item.subtitle };
+    }
+    s.recentItem = item;
+    s.recentItems = [item, ...s.recentItems.filter((previous) => item.localId
+      ? previous.localId !== item.localId
+      : previous.route !== item.route || previous.title !== item.title)].slice(0, 20);
+  });
+}
+
+export async function registerLocalFile(file, preferredBucket) {
   const ext = (file.name || '').split('.').pop().toLowerCase();
+  if (!SUPPORTED_LOCAL_EXTENSIONS.includes(ext)) throw new Error('Unsupported file type');
   let bucket = 'books';
   if (['cbz', 'zip', 'pdf'].includes(ext)) bucket = 'comics';
   else if (['epub', 'txt', 'md'].includes(ext)) bucket = 'books';
   else if (['m4b'].includes(ext)) bucket = 'audiobooks';
   else if (['mp3', 'm4a', 'ogg', 'wav', 'flac'].includes(ext)) bucket = 'music';
-  else if (['mp4', 'webm', 'mkv', 'mov'].includes(ext)) bucket = 'videos';
-  const entry = { id: `loc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, file, name: file.name, size: file.size, ext, bucket };
+  else if (['mp4', 'webm', 'mkv', 'mov', 'avi'].includes(ext)) bucket = 'videos';
+  if (preferredBucket === 'audiobooks' && bucket === 'music') bucket = 'audiobooks';
+  if (preferredBucket && preferredBucket !== bucket) throw new Error('This type belongs on a different shelf');
+  const entry = { id: crypto.randomUUID(), file, name: file.name, relativePath: file.webkitRelativePath || '', size: file.size, ext, bucket, importedAt: Date.now() };
+  await shelfRequest('readwrite', (store) => store.add(entry));
   localShelfFiles[bucket].unshift(entry);
-  updateState((s) => {
-    s.recentItem = { kind: bucket, title: file.name.replace(/\.[^.]+$/, ''), subtitle: `Local ${bucket}`, route: `#/${bucket}` };
-  });
   return entry;
 }

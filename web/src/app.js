@@ -1,13 +1,16 @@
 // Inkframe Web App Bootstrapper — 1:1 Android Shell (Top Bar + 4 Bottom Destinations + Draggable Note FAB).
 import { initPlayerBar } from './components/playerBar.js?v=3';
 import { initStickyNotes } from './components/stickyNotes.js?v=3';
-import { esc, toast } from './config.js';
+import { esc, openModal, toast } from './config.js';
 import { iconSvg } from './icons.js?v=3';
 import { checkBackendHealth, syncRemotePartners } from './services/api.js?v=3';
-import { openLocalFile } from './services/localReader.js?v=3';
-import { applyCurrentAppearance, getState, registerLocalFile } from './state.js?v=3';
-import { renderActivityView, renderProfileView, renderSettingsView } from './views/accountViews.js?v=3';
+import { openShelfEntry } from './services/localReader.js?v=3';
+import { applyCurrentAppearance, getState, localShelfFiles, registerLocalFile, restoreLocalShelf, SUPPORTED_LOCAL_EXTENSIONS } from './state.js?v=3';
+import { renderActivityView } from './views/activityView.js?v=3';
+import { renderProfileView, renderSettingsView } from './views/accountViews.js?v=3';
 import { renderBookstoreView } from './views/bookstoreView.js?v=3';
+import { renderMusicLibrary } from './views/musicLibrary.js';
+import { renderCinemaView } from './views/cinemaView.js';
 import { renderCommunityView } from './views/communityView.js?v=3';
 import { renderFocusView } from './views/focusAndShelfView.js?v=3';
 import { renderFreeLibraryView } from './views/freeLibraryView.js?v=3';
@@ -19,9 +22,7 @@ import {
   renderCollectionsView,
   renderComicsShelf,
   renderGlobalSearchModal,
-  renderMusicShelf,
   renderSharedView,
-  renderVideosShelf,
 } from './views/shelvesView.js?v=3';
 
 const DESTINATIONS = [
@@ -39,8 +40,8 @@ const ROUTES = {
   comics: { title: 'Comics', topLevel: false, render: renderComicsShelf },
   books: { title: 'Books', topLevel: false, render: renderBooksShelf },
   audiobooks: { title: 'Audiobooks', topLevel: false, render: renderAudiobooksShelf },
-  music: { title: 'Music', topLevel: false, render: renderMusicShelf },
-  videos: { title: 'Videos', topLevel: false, render: renderVideosShelf },
+  music: { title: 'Music', topLevel: false, render: renderMusicLibrary },
+  videos: { title: 'Videos', topLevel: false, render: renderCinemaView },
   podcasts: { title: 'Podcasts', topLevel: false, render: renderPodcastsView },
   radio: { title: 'Live Radio', topLevel: false, render: renderRadioView },
   feeds: { title: 'Daily Reading', topLevel: false, render: renderFeedsView },
@@ -61,6 +62,44 @@ function parseHash() {
   return { id, params: new URLSearchParams(qs || '') };
 }
 
+function showImportSheet() {
+  const recent = Object.values(localShelfFiles).flat()
+    .sort((a, b) => b.importedAt - a.importedAt)
+    .slice(0, 6);
+  const row = (attributes, icon, title, detail) => `
+    <button type="button" class="import-row" ${attributes}>
+      <span class="import-row-icon">${iconSvg(icon, 24)}</span>
+      <span><strong>${esc(title)}</strong><small>${esc(detail)}</small></span>
+      <span class="import-chevron" aria-hidden="true">›</span>
+    </button>`;
+  openModal({
+    title: 'Import',
+    sheet: true,
+    bodyHtml: `
+      ${row('data-picker="global-import-input"', 'pages', 'Choose files', 'Add books, comics, audio, or video')}
+      ${'webkitdirectory' in document.createElement('input')
+        ? row('data-picker="global-folder-input"', 'book', 'Choose folder', 'Import a whole folder') : ''}
+      ${recent.length ? '<h4 class="import-recent">Recent imports</h4>' : ''}
+      ${recent.map((entry, index) => row(`data-import-index="${index}"`, 'book',
+        entry.name.replace(/\.[^.]+$/, ''), entry.ext.toUpperCase())).join('')}
+    `,
+    onMount(slot, close) {
+      slot.querySelectorAll('[data-picker]').forEach((button) => {
+        button.addEventListener('click', () => {
+          close();
+          document.getElementById(button.dataset.picker).click();
+        });
+      });
+      slot.querySelectorAll('[data-import-index]').forEach((button) => {
+        button.addEventListener('click', () => {
+          close();
+          openShelfEntry(recent[Number(button.dataset.importIndex)]);
+        });
+      });
+    },
+  });
+}
+
 function renderChrome() {
   const route = ROUTES[activeId];
   const topbar = document.getElementById('ink-topbar');
@@ -74,8 +113,17 @@ function renderChrome() {
       topbar.innerHTML = `
         <div class="topbar-title-wrap"><span class="inkframe-wordmark">Inkframe</span></div>
         <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library" title="Search">${iconSvg('search', 22)}</button>
-        <button type="button" class="ink-icon-btn" id="tb-import" aria-label="Import files" title="Import files">${iconSvg('import', 22)}</button>
+        <button type="button" class="ink-icon-btn surface" id="tb-import" aria-label="Import" title="Import">${iconSvg('import', 22)}</button>
       `;
+    } else if (['comics', 'books', 'audiobooks'].includes(activeId)) {
+      topbar.innerHTML = `
+        <button type="button" class="ink-icon-btn surface" id="tb-back" aria-label="Back to Library">${iconSvg('back', 22)}</button>
+        <div class="topbar-title-wrap"><span class="inkframe-wordmark">Inkframe</span></div>
+        <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library">${iconSvg('search', 22)}</button>
+        <button type="button" class="ink-icon-btn surface" id="tb-import" aria-label="Import">${iconSvg('import', 22)}</button>
+      `;
+    } else if (activeId === 'profile' || activeId === 'activity' || activeId === 'community' || activeId === 'videos' || activeId === 'music') {
+      topbar.innerHTML = '';
     } else if (route.topLevel) {
       topbar.innerHTML = `
         <div class="topbar-title-wrap"></div>
@@ -94,9 +142,7 @@ function renderChrome() {
     }
     topbar.querySelector('#tb-back')?.addEventListener('click', () => { window.location.hash = '#/home'; });
     topbar.querySelector('#tb-search')?.addEventListener('click', renderGlobalSearchModal);
-    topbar.querySelector('#tb-import')?.addEventListener('click', () => {
-      document.getElementById('global-import-input')?.click();
-    });
+    topbar.querySelector('#tb-import')?.addEventListener('click', showImportSheet);
   }
 
   if (bottombar) {
@@ -123,26 +169,42 @@ function navigate() {
   }
 }
 
-function boot() {
+async function boot() {
+  try {
+    await restoreLocalShelf();
+  } catch {
+    toast('Could not load your saved library.');
+  }
+
   applyCurrentAppearance();
 
   const fabIcon = document.getElementById('sticky-fab-icon');
   if (fabIcon) fabIcon.innerHTML = iconSvg('notes', 16);
 
-  document.getElementById('global-import-input')?.addEventListener('change', (e) => {
+  async function importSelection(e) {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
-    let lastEntry = null;
-    files.forEach((f) => { lastEntry = registerLocalFile(f); });
-    toast(`Imported ${files.length} file${files.length > 1 ? 's' : ''}.`);
-    if (lastEntry) {
-      window.location.hash = `#/${lastEntry.bucket}`;
-      if (files.length === 1 && !['mp4', 'webm', 'mkv'].includes(lastEntry.ext)) {
-        openLocalFile(lastEntry.file);
-      }
-    }
     e.target.value = '';
-  });
+    const supported = files.filter((file) => SUPPORTED_LOCAL_EXTENSIONS.includes(file.name.split('.').pop().toLowerCase()));
+    if (!supported.length) {
+      toast('No supported files found.');
+      return;
+    }
+    const results = await Promise.allSettled(supported.map((file) => registerLocalFile(file, activeId === 'audiobooks' && /\.(mp3|m4a|ogg|wav|flac)$/i.test(file.name) ? 'audiobooks' : undefined)));
+    const imported = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
+    const lastEntry = imported.at(-1);
+    toast(imported.length === files.length
+      ? `Imported ${imported.length} file${imported.length === 1 ? '' : 's'}.`
+      : `Imported ${imported.length} of ${files.length} files. Unsupported or unreadable files were skipped.`);
+    if (lastEntry) {
+      const hash = `#/${lastEntry.bucket}`;
+      if (window.location.hash === hash) navigate();
+      else window.location.hash = hash;
+      if (files.length === 1 && lastEntry.bucket !== 'videos') openShelfEntry(lastEntry);
+    }
+  }
+  document.getElementById('global-import-input').addEventListener('change', importSelection);
+  document.getElementById('global-folder-input').addEventListener('change', importSelection);
 
   initPlayerBar();
   initStickyNotes(() => ROUTES[activeId]?.title || 'Library');

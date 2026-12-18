@@ -1,6 +1,8 @@
 // Exact Pixel-for-Pixel port of Android Inkframe's LibraryHomeView.kt (3-3-2 grid, cover fades, Continue card)!
 import { CATALOGS } from '../../data/catalogs.js';
 import { esc, openModal } from '../config.js';
+import { activitySummary } from '../services/activityClock.js';
+import { openShelfEntry } from '../services/localReader.js?v=3';
 import { iconSvg } from '../icons.js?v=3';
 import { applyCurrentAppearance, getState, localShelfFiles } from '../state.js?v=3';
 import { blendHex, readableOn, tileStyleForCategory } from '../theme.js?v=3';
@@ -9,14 +11,15 @@ const WAVEFORM_SVG = `<svg viewBox="0 0 80 60" width="76" height="58" aria-hidde
 
 export function renderHomeView(root) {
   const s = getState();
+  const { streak } = activitySummary();
   const palette = applyCurrentAppearance();
 
   // Exact Android 3-3-2 rows matching kinds.chunked(3) in LibraryHomeView.kt!
   const rows = [
     [
-      { label: 'Comics', icon: 'pages', catIdx: 0, count: Math.max(localShelfFiles.comics.length, 0), route: '#/comics', artUrl: '' },
-      { label: 'Books', icon: 'book', catIdx: 1, count: Math.max(localShelfFiles.books.length, 3), route: '#/books', artUrl: 'https://www.gutenberg.org/cache/epub/1342/pg1342.cover.medium.jpg' },
-      { label: 'Audiobooks', icon: 'headphones', catIdx: 2, count: Math.max(localShelfFiles.audiobooks.length, 1), route: '#/audiobooks', waveform: true },
+      { label: 'Comics', icon: 'pages', catIdx: 0, count: localShelfFiles.comics.length, route: '#/comics', artUrl: '' },
+      { label: 'Books', icon: 'book', catIdx: 1, count: localShelfFiles.books.length, route: '#/books', artUrl: 'https://www.gutenberg.org/cache/epub/1342/pg1342.cover.medium.jpg' },
+      { label: 'Audiobooks', icon: 'headphones', catIdx: 2, count: localShelfFiles.audiobooks.length, route: '#/audiobooks', waveform: true },
     ],
     [
       { label: 'Music', icon: 'note', catIdx: 3, count: localShelfFiles.music.length, route: '#/music', artUrl: '' },
@@ -34,14 +37,27 @@ export function renderHomeView(root) {
   const bsFill = blendHex(palette.surface, palette.preset.cats[0], palette.light ? 0.16 : 0.22);
   const bsFg = readableOn(bsFill);
 
-  const recent = s.recentItem;
+  const findFile = (item) => Object.values(localShelfFiles).flat().find((file) => file.id === item?.localId);
+  const history = (s.recentItems.length ? s.recentItems : [s.recentItem])
+    .filter((item) => item && (!item.localId || findFile(item)));
+  const recent = history[0];
+  const bindRecent = (link, item, close) => {
+    const file = findFile(item);
+    link.addEventListener('click', (event) => {
+      close?.();
+      if (!file) return;
+      event.preventDefault();
+      openShelfEntry(file);
+    });
+  };
+
   const pct = typeof recent?.progress === 'number' ? recent.progress : null;
 
   root.innerHTML = `
     <h1 class="home-heading">Library</h1>
 
     <div class="ribbon-strip">
-      ${s.activity.streakDays > 0 ? `<a class="ribbon-pill highlight" href="#/activity">🔥 ${s.activity.streakDays}d streak</a>` : ''}
+      ${streak > 0 ? `<a class="ribbon-pill highlight" href="#/activity">🔥 ${streak}d streak</a>` : ''}
       ${s.activity.focusMinutesToday > 0 ? `<a class="ribbon-pill" href="#/focus">⏱ ${s.activity.focusMinutesToday}m focused</a>` : ''}
       <a class="ribbon-pill" href="#/feeds">📰 ${CATALOGS.feeds.length} feeds</a>
       ${s.notes.length > 0 ? `<button type="button" class="ribbon-pill" id="home-notes-pill">✎ ${s.notes.length} notes</button>` : ''}
@@ -125,30 +141,27 @@ export function renderHomeView(root) {
   `;
 
   root.querySelector('#home-import-btn')?.addEventListener('click', () => {
-    document.getElementById('global-import-input')?.click();
+    document.getElementById('tb-import')?.click();
   });
   root.querySelector('#home-notes-pill')?.addEventListener('click', () => {
     document.getElementById('sticky-fab')?.click();
   });
+  if (recent) bindRecent(root.querySelector('.continue-hero'), recent);
   root.querySelector('#home-continue-list')?.addEventListener('click', () => {
     openModal({
       title: 'Continue',
       bodyHtml: `
         <div class="cards-stack">
-          <a class="settings-row" href="#/free-library?tab=books" style="text-decoration:none;color:inherit">
-            <div><div class="settings-row-title">Pride and Prejudice</div><div class="settings-row-sub">Books · Chapter 2 · 22%</div></div>
-            <span style="color:var(--accent);font-weight:700">›</span>
-          </a>
-          <a class="settings-row" href="#/free-library?tab=books" style="text-decoration:none;color:inherit">
-            <div><div class="settings-row-title">Alice's Adventures in Wonderland</div><div class="settings-row-sub">Books · Free Library</div></div>
-            <span style="color:var(--accent);font-weight:700">›</span>
-          </a>
-          <a class="settings-row" href="#/podcasts" style="text-decoration:none;color:inherit">
-            <div><div class="settings-row-title">99% Invisible</div><div class="settings-row-sub">Podcasts</div></div>
-            <span style="color:var(--accent);font-weight:700">›</span>
-          </a>
+          ${history.map((item, index) => `
+            <a class="settings-row" data-recent-index="${index}" href="${esc(item.route || '#/books')}" style="text-decoration:none;color:inherit">
+              <div><div class="settings-row-title">${esc(item.title)}</div><div class="settings-row-sub">${esc(item.subtitle || '')}</div></div>
+              <span style="color:var(--accent);font-weight:700">›</span>
+            </a>`).join('')}
         </div>
       `,
+      onMount(slot, close) {
+        slot.querySelectorAll('[data-recent-index]').forEach((link) => bindRecent(link, history[Number(link.dataset.recentIndex)], close));
+      },
     });
   });
 }

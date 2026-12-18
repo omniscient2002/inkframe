@@ -1,6 +1,40 @@
 // Zero-dependency client-side ZIP / EPUB / CBZ / PDF / TXT reader using native browser DecompressionStream.
+import { startMusic } from './musicTracks.js';
+import { openCinemaPlayer } from './videoCinema.js';
+import { openPdf } from './pdfReader.js';
+import { openComicReader } from './comicReader.js';
+import { openEpub } from './epubReader.js';
+import { openAudioNowPlaying } from '../components/audioNowPlaying.js';
 import { esc, openModal, toast } from '../config.js';
-import { playTrack } from './audioPlayer.js';
+import { observeReading } from './activityClock.js';
+import { readAudioChapters } from './audioChapters.js';
+import { playTrack } from './audioPlayer.js?v=3';
+import { getState, recordRecentItem, updateState } from '../state.js?v=3';
+
+export function openShelfEntry(entry, { play = false } = {}) {
+  const { id: localId, file, bucket } = entry;
+  const title = entry.name.replace(/\.[^.]+$/, '');
+  const subtitle = bucket[0].toUpperCase() + bucket.slice(1);
+  const route = `#/${bucket}`;
+  if (bucket === 'music') { startMusic([entry], localId); return; }
+  if (bucket === 'audiobooks') {
+    const audiobook = bucket === 'audiobooks';
+    playTrack({ localId, title, subtitle, route, src: URL.createObjectURL(file), isLive: false, resume: audiobook, chapters: audiobook ? readAudioChapters(file) : null }, { autoplay: play || !audiobook });
+    if (audiobook && !play) openAudioNowPlaying();
+    return;
+  }
+  if (bucket !== 'videos' && !['cbz', 'zip', 'epub'].includes(entry.ext)) recordRecentItem({ localId, kind: bucket, title, subtitle, route });
+  if (bucket === 'videos') { openCinemaPlayer(entry); return; }
+  const item = { localId, kind: bucket, title, subtitle, route };
+  const savedPage = getState().readingPositions?.[localId] ?? 0;
+  return openLocalFile(file, savedPage, (page, total, label) => {
+    updateState((state) => {
+      state.readingPositions ??= {};
+      state.readingPositions[localId] = page;
+    });
+    recordRecentItem({ ...item, subtitle: label, progress: Math.round((page + 1) * 100 / total) });
+  }, localId);
+}
 
 async function parseZipEntries(buffer) {
   const view = new DataView(buffer);
@@ -45,7 +79,66 @@ async function parseZipEntries(buffer) {
   return { entries, readEntry };
 }
 
-export async function openLocalFile(file) {
+const covers = new WeakMap();
+
+async function coverBlob(entry) {
+  if (!['zip', 'cbz', 'epub'].includes(entry.ext)) return null;
+  const { entries, readEntry } = await parseZipEntries(await entry.file.arrayBuffer());
+  const images = entries.filter(({ name }) => !name.startsWith('__MACOSX') && /\.(jpe?g|png|gif|webp)$/i.test(name));
+  let cover;
+  if (entry.ext === 'epub') {
+    const opf = entries.find(({ name }) => /\.opf$/i.test(name));
+    if (opf) {
+      const xml = new DOMParser().parseFromString(new TextDecoder().decode(await readEntry(opf)), 'application/xml');
+      const manifest = Array.from(xml.getElementsByTagNameNS('*', 'item'));
+      const id = Array.from(xml.getElementsByTagNameNS('*', 'meta')).find((meta) => meta.getAttribute('name') === 'cover')?.getAttribute('content');
+      const item = manifest.find((node) => node.getAttribute('id') === id || node.getAttribute('properties')?.split(/\s+/).includes('cover-image'));
+      const href = item?.getAttribute('href');
+      if (href) {
+        const path = decodeURIComponent(new URL(href, new URL(opf.name, 'https://epub.invalid/')).pathname.slice(1));
+        cover = images.find(({ name }) => name === path);
+      }
+    }
+    cover ||= images.find(({ name }) => /(?:^|\/)cover[^/]*\./i.test(name));
+  } else {
+    cover = images.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))[0];
+  }
+  if (!cover) return null;
+  const ext = cover.name.split('.').pop().toLowerCase();
+  return new Blob([await readEntry(cover)], { type: ext === 'jpg' ? 'image/jpeg' : `image/${ext}` });
+}
+
+export async function loadShelfCover(entry, target) {
+  if (!covers.has(entry.file)) covers.set(entry.file, coverBlob(entry).catch(() => null));
+  const blob = await covers.get(entry.file);
+  if (!blob || !target.isConnected) return;
+  const img = new Image();
+  const url = URL.createObjectURL(blob);
+  img.alt = '';
+  img.onload = () => {
+    if (target.isConnected) target.append(img);
+    URL.revokeObjectURL(url);
+  };
+  img.onerror = () => URL.revokeObjectURL(url);
+  img.src = url;
+}
+
+function openReader(options) {
+  let stopReading;
+  openModal({
+    ...options,
+    onMount(slot, close) {
+      options.onMount?.(slot, close);
+      stopReading = observeReading();
+    },
+    onClose() {
+      stopReading?.();
+      options.onClose?.();
+    },
+  });
+}
+
+export async function openLocalFile(file, savedPage = 0, savePage = () => {}, localId) {
   const name = file.name || 'Document';
   const ext = name.split('.').pop().toLowerCase();
 
@@ -57,19 +150,18 @@ export async function openLocalFile(file) {
   }
 
   if (ext === 'pdf') {
-    const url = URL.createObjectURL(file);
-    openModal({
-      title: name,
-      wide: true,
-      bodyHtml: `<iframe src="${url}" style="width:100%;height:78vh;border:none;border-radius:10px;background:#fff"></iframe>`,
-    });
+    try {
+      await openPdf(file, openComicReader, openReader, savedPage, savePage, localId);
+    } catch (error) {
+      toast(error.message || 'Could not open this PDF.');
+    }
     return;
   }
 
   if (ext === 'txt' || ext === 'md') {
     const text = await file.text();
     const html = esc(text).replace(/\n\n+/g, '</p><p>').replace(/\n/g, '<br/>');
-    openModal({
+    openReader({
       title: name,
       wide: true,
       bodyHtml: `<article class="reader-prose"><p>${html}</p></article>`,
@@ -85,38 +177,7 @@ export async function openLocalFile(file) {
         .filter((e) => !e.name.startsWith('__MACOSX') && /\.(jpe?g|png|webp|gif)$/i.test(e.name))
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
       if (!imgs.length) throw new Error('No comic pages found in archive.');
-      let page = 0;
-      let activeUrl = null;
-      openModal({
-        title: name,
-        wide: true,
-        bodyHtml: `
-          <div class="comic-canvas-wrap">
-            <div style="display:flex;gap:8px;align-items:center">
-              <button class="btn btn-secondary btn-sm" id="cbz-prev">← Prev</button>
-              <span id="cbz-counter" style="font-size:13px;font-weight:700">1 / ${imgs.length}</span>
-              <button class="btn btn-secondary btn-sm" id="cbz-next">Next →</button>
-            </div>
-            <img id="cbz-img" class="comic-page-img" alt="Comic page" />
-          </div>
-        `,
-        onMount: (slot) => {
-          const imgEl = slot.querySelector('#cbz-img');
-          const counterEl = slot.querySelector('#cbz-counter');
-          async function show(i) {
-            page = Math.max(0, Math.min(imgs.length - 1, i));
-            const data = await readEntry(imgs[page]);
-            if (activeUrl) URL.revokeObjectURL(activeUrl);
-            activeUrl = URL.createObjectURL(new Blob([data]));
-            imgEl.src = activeUrl;
-            counterEl.textContent = `${page + 1} / ${imgs.length}`;
-          }
-          slot.querySelector('#cbz-prev').onclick = () => show(page - 1);
-          slot.querySelector('#cbz-next').onclick = () => show(page + 1);
-          imgEl.onclick = () => show(page + 1);
-          show(0);
-        },
-      });
+      openComicReader(file, imgs, readEntry, openReader, savedPage, savePage, localId);
     } catch (e) {
       toast(e.message || 'Could not open comic archive.');
     }
@@ -125,45 +186,10 @@ export async function openLocalFile(file) {
 
   if (ext === 'epub') {
     try {
-      const buf = await file.arrayBuffer();
-      const { entries, readEntry } = await parseZipEntries(buf);
-      const chapters = entries
-        .filter((e) => /\.(x?html|htm)$/i.test(e.name) && !/toc|nav/i.test(e.name))
-        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-      if (!chapters.length) throw new Error('No readable chapters found in EPUB.');
-      const dec = new TextDecoder('utf-8');
-      let ch = 0;
-      openModal({
-        title: name.replace(/\.epub$/i, ''),
-        wide: true,
-        bodyHtml: `
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px">
-            <button class="btn btn-secondary btn-sm" id="ep-prev">← Previous</button>
-            <span id="ep-pos" style="font-size:13px;font-weight:700">Chapter 1 / ${chapters.length}</span>
-            <button class="btn btn-secondary btn-sm" id="ep-next">Next →</button>
-          </div>
-          <article class="reader-prose" id="ep-body">Loading chapter…</article>
-        `,
-        onMount: (slot) => {
-          const bodyEl = slot.querySelector('#ep-body');
-          const posEl = slot.querySelector('#ep-pos');
-          async function renderChapter(i) {
-            ch = Math.max(0, Math.min(chapters.length - 1, i));
-            const raw = dec.decode(await readEntry(chapters[ch]));
-            const parsed = new DOMParser().parseFromString(raw, 'text/html');
-            // Strip scripts/styles for safe, clean editorial rendering
-            parsed.querySelectorAll('script,style,iframe,link').forEach((n) => n.remove());
-            bodyEl.innerHTML = parsed.body?.innerHTML || '<p>(Empty section)</p>';
-            posEl.textContent = `Section ${ch + 1} / ${chapters.length}`;
-            slot.scrollTop = 0;
-          }
-          slot.querySelector('#ep-prev').onclick = () => renderChapter(ch - 1);
-          slot.querySelector('#ep-next').onclick = () => renderChapter(ch + 1);
-          renderChapter(0);
-        },
-      });
-    } catch (e) {
-      toast(e.message || 'Could not open EPUB.');
+      const archive = await parseZipEntries(await file.arrayBuffer());
+      await openEpub(file, archive, openReader, savedPage, savePage, localId);
+    } catch (error) {
+      toast(error.message || 'Could not open EPUB.');
     }
     return;
   }

@@ -1,6 +1,6 @@
 // Draggable Floating Quick Notes Assistant — mirrors Android's StickyNotesAssistant.kt!
 import { esc, openModal, toast } from '../config.js';
-import { addQuickNote, deleteQuickNote, getState } from '../state.js?v=3';
+import { addQuickNote, deleteQuickNote, getState, updateState } from '../state.js?v=3';
 
 const POS_KEY = 'inkframe_sticky_fab_pos_v1';
 
@@ -59,6 +59,7 @@ export function initStickyNotes(getContextLabel) {
     }
   });
 
+  let suppressClick = false;
   fab.addEventListener('pointerup', (e) => {
     if (activePointer !== e.pointerId) return;
     activePointer = null;
@@ -72,29 +73,37 @@ export function initStickyNotes(getContextLabel) {
         yFrac: Math.max(0, Math.min(1, rect.top / maxY)),
       }));
       dragging = false;
-      return;
+      suppressClick = true;
+      setTimeout(() => { suppressClick = false; }, 0);
     }
-    openQuickNotesDrawer(getContextLabel());
+  });
+  fab.addEventListener('pointercancel', () => {
+    activePointer = null;
+    dragging = false;
+    fab.classList.remove('dragging');
+  });
+  fab.addEventListener('click', () => {
+    if (!suppressClick) openQuickNotesDrawer(getContextLabel());
   });
 }
 
 export function openQuickNotesDrawer(contextLabel = 'Library') {
+  let editingId = null;
   function renderHtml() {
     const notes = getState().notes || [];
     return `
-      <p style="margin:0 0 10px;font-size:13px;color:var(--muted)">Context: <b>${esc(contextLabel)}</b> · Drag the Note button anywhere on screen.</p>
-      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px">
-        <textarea id="qn-input" class="input" rows="3" placeholder="Jot a quick thought, quote, or highlight…"></textarea>
-        <div style="display:flex;justify-content:flex-end">
-          <button type="button" class="btn btn-primary btn-sm" id="qn-save">Save Note</button>
-        </div>
+      <label class="quick-note-label" for="qn-input">Note</label>
+      <textarea id="qn-input" class="quick-note-input" rows="7" placeholder="Write a sticky note…"></textarea>
+      <div class="quick-note-actions">
+        <button type="button" class="text-link-btn" id="qn-hide">Hide note button</button>
+        <button type="button" class="btn btn-primary btn-sm" id="qn-save">Save note</button>
       </div>
       <div id="qn-list" style="display:flex;flex-direction:column;gap:8px">
         ${notes.length === 0
           ? `<div style="color:var(--muted);font-size:13px">No notes saved yet.</div>`
           : notes.map((n) => `
             <div style="background:var(--surface);padding:11px 13px;border-radius:10px;border:1px solid var(--rule)">
-              <div style="font-size:14px;white-space:pre-wrap;margin-bottom:5px">${esc(n.text)}</div>
+              <button type="button" class="quick-note-card" data-edit-note="${esc(n.id)}">${esc(n.text)}</button>
               <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--muted)">
                 <span>${esc(n.context)} · ${esc(n.createdAt)}</span>
                 <button type="button" class="btn btn-ghost btn-sm" data-del-note="${esc(n.id)}">Delete</button>
@@ -106,21 +115,42 @@ export function openQuickNotesDrawer(contextLabel = 'Library') {
   }
 
   openModal({
-    title: 'Quick Notes',
+    title: 'Sticky Notes',
     bodyHtml: renderHtml(),
     onMount: (slot) => {
       function bind() {
+        const input = slot.querySelector('#qn-input');
+        const save = slot.querySelector('#qn-save');
+        slot.querySelector('#qn-hide').onclick = () => {
+          document.getElementById('sticky-fab').hidden = true;
+          document.getElementById('modal-close-btn').click();
+        };
+        slot.querySelectorAll('[data-edit-note]').forEach((button) => {
+          button.onclick = () => {
+            editingId = button.dataset.editNote;
+            input.value = getState().notes.find((note) => note.id === editingId).text;
+            save.textContent = 'Update note';
+            input.focus();
+          };
+        });
         slot.querySelector('#qn-save')?.addEventListener('click', () => {
           const val = slot.querySelector('#qn-input')?.value || '';
           if (!val.trim()) return;
-          addQuickNote(val, contextLabel);
+          if (editingId) {
+            updateState((state) => {
+              const note = state.notes.find((item) => item.id === editingId);
+              if (note) note.text = val.trim();
+            });
+            editingId = null;
+          } else addQuickNote(val, contextLabel);
           toast('Note saved.');
           slot.innerHTML = renderHtml();
           bind();
         });
         slot.querySelectorAll('[data-del-note]').forEach((btn) => {
           btn.addEventListener('click', () => {
-            deleteQuickNote(btn.getAttribute('data-del-note'));
+            if (editingId === btn.dataset.delNote) editingId = null;
+            deleteQuickNote(btn.dataset.delNote);
             slot.innerHTML = renderHtml();
             bind();
           });

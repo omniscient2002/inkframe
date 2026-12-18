@@ -1,13 +1,12 @@
 // Deep Focus Studio (Background-safe Pomodoro + 12 Ambient Soundscapes matching Android FocusStudioActivity).
+import { activeAmbienceId, playAmbience, stopAmbience } from '../services/ambience.js';
 import { esc, formatClock, toast } from '../config.js';
 import { getState, updateState } from '../state.js?v=3';
 
 let focusEndAt = 0;
 let focusRemainingSec = 25 * 60;
 let focusInterval = null;
-let audioCtx = null;
-let noiseNode = null;
-let activeAmbience = null;
+const focusAmbience = Symbol('Focus Studio');
 
 const AMBIENCES = [
   { id: 'rain', label: 'Soft Rain', type: 'pink', freq: 950 },
@@ -25,35 +24,8 @@ const AMBIENCES = [
 ];
 
 function toggleAmbience(preset) {
-  if (activeAmbience === preset.id) {
-    try { noiseNode?.stop(); audioCtx?.close(); } catch {}
-    noiseNode = null; audioCtx = null; activeAmbience = null;
-    return;
-  }
-  try { noiseNode?.stop(); audioCtx?.close(); } catch {}
-  const Ctx = window.AudioContext || window.webkitAudioContext;
-  audioCtx = new Ctx();
-  const len = audioCtx.sampleRate * 3;
-  const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
-  const ch = buf.getChannelData(0);
-  let last = 0;
-  for (let i = 0; i < len; i++) {
-    const white = Math.random() * 2 - 1;
-    if (preset.type === 'brown') { last = (last + 0.02 * white) / 1.02; ch[i] = last * 3.0; }
-    else { last = 0.85 * last + 0.15 * white; ch[i] = last * 1.6; }
-  }
-  const src = audioCtx.createBufferSource();
-  src.buffer = buf;
-  src.loop = true;
-  const filter = audioCtx.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.frequency.value = preset.freq;
-  const gain = audioCtx.createGain();
-  gain.gain.value = 0.22;
-  src.connect(filter).connect(gain).connect(audioCtx.destination);
-  src.start();
-  noiseNode = src;
-  activeAmbience = preset.id;
+  if (activeAmbienceId() === preset.id) stopAmbience();
+  else if (!playAmbience(preset, focusAmbience)) toast('Ambience is unavailable in this browser.');
 }
 
 export function renderFocusView(root) {
@@ -80,8 +52,8 @@ export function renderFocusView(root) {
       <div class="settings-sec">Ambient Focus Sounds (12)</div>
       <div class="ambience-grid">
         ${AMBIENCES.map((a) => `
-          <button type="button" class="ambience-card ${activeAmbience === a.id ? 'active' : ''}" data-amb="${a.id}">
-            ${activeAmbience === a.id ? '🔊 ' : '○ '}${esc(a.label)}
+          <button type="button" class="ambience-card ${activeAmbienceId() === a.id ? 'active' : ''}" data-amb="${a.id}">
+            ${activeAmbienceId() === a.id ? '🔊 ' : '○ '}${esc(a.label)}
           </button>
         `).join('')}
       </div>
