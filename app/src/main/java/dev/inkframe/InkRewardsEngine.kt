@@ -54,6 +54,20 @@ internal data class DailyQuest(
     val completed: Boolean get() = current >= target
 }
 
+internal data class DailySpark(
+    val kind: String,
+    val source: String,
+    val quote: String,
+)
+
+internal data class QuickRibbonRewards(
+    val rank: RankProgress,
+    val shields: Int,
+    val questsCompleted: Int,
+    val questsTotal: Int,
+    val chestReady: Boolean,
+)
+
 internal data class RewardsSnapshot(
     val rank: RankProgress,
     val achievements: List<TieredAchievement>,
@@ -229,6 +243,10 @@ internal object InkRewardsEngine {
                 ed.putInt("c_notes", prefs.getInt("c_notes", 0) + 1)
                 ed.putInt("d:$today:reflect", prefs.getInt("d:$today:reflect", 0) + 1)
             }
+            "spark_review" -> {
+                ed.putInt("c_sparks", prefs.getInt("c_sparks", 0) + 1)
+                ed.putInt("d:$today:reflect", prefs.getInt("d:$today:reflect", 0) + 1)
+            }
             "focus" -> {
                 ed.putInt("c_focus", prefs.getInt("c_focus", 0) + 1)
             }
@@ -356,5 +374,58 @@ internal object InkRewardsEngine {
         val xp = prefs.getInt("xp", 0)
         val shields = prefs.getInt("shields", 1)
         return rankForXp(xp) to shields
+    }
+
+    fun quickRibbonSummary(context: Context, todayMinutes: Int = 0): QuickRibbonRewards {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val today = LocalDate.now()
+        val key = today.toString()
+        val xp = prefs.getInt("xp", 0)
+        val shields = prefs.getInt("shields", 1)
+        val quests = buildDailyQuests(
+            today = today,
+            todayMinutes = todayMinutes,
+            todayFeedReads = prefs.getInt("d:$key:feed", 0),
+            todayReflections = prefs.getInt("d:$key:reflect", 0),
+            todayCommunityActions = prefs.getInt("d:$key:comm", 0),
+        )
+        val done = quests.count { it.completed }
+        val chestClaimed = prefs.getBoolean("chest:$key", false)
+        return QuickRibbonRewards(
+            rank = rankForXp(xp),
+            shields = shields,
+            questsCompleted = done,
+            questsTotal = quests.size,
+            chestReady = done == quests.size && !chestClaimed,
+        )
+    }
+
+    private val curatedSparks: List<DailySpark> = listOf(
+        DailySpark("Reading Spark", "Marcus Aurelius · Meditations", "The impediment to action advances action. What stands in the way becomes the way."),
+        DailySpark("Reading Spark", "Rabindranath Tagore · Gitanjali", "Let my thoughts come to you, when I am gone, like the afterglow of sunset at the margin of starry silence."),
+        DailySpark("Reading Spark", "Mary Shelley · Frankenstein", "Nothing is so painful to the human mind as a great and sudden change — yet curiosity draws us ever onward."),
+        DailySpark("Reading Spark", "Arthur Conan Doyle · Sherlock Holmes", "You see, but you do not observe. The distinction is clear."),
+        DailySpark("Reading Spark", "Hermann Hesse · Siddhartha", "Wisdom cannot be imparted. Wisdom that a wise man attempts to impart always sounds like foolishness to someone else."),
+        DailySpark("Reading Spark", "Jane Austen · Pride and Prejudice", "I declare after all there is no enjoyment like reading! How much sooner one tires of any thing than of a book!"),
+    )
+
+    fun dailySpark(context: Context, offset: Int = 0): DailySpark {
+        val pool = mutableListOf<DailySpark>()
+        runCatching { KnowledgeVault.loadAll(context) }.getOrDefault(emptyList())
+            .asSequence()
+            .filter { (it.quote.ifBlank { it.note }).trim().length >= 8 }
+            .take(10)
+            .forEach { item ->
+                val text = item.quote.ifBlank { item.note }.trim()
+                pool += DailySpark(
+                    kind = "Your Note",
+                    source = item.sourceTitle.ifBlank { item.locationLabel.ifBlank { "Personal Note" } },
+                    quote = text.take(260),
+                )
+            }
+        pool.addAll(curatedSparks)
+        val daySeed = LocalDate.now().toEpochDay().toInt()
+        val idx = kotlin.math.abs(daySeed + offset) % pool.size
+        return pool[idx]
     }
 }

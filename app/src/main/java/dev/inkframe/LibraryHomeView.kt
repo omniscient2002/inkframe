@@ -76,30 +76,39 @@ internal class LibraryHomeView(
         targets.forEach(covers::unbind)
         targets.clear()
         removeAllViews()
+        val quickRewards = InkRewardsEngine.quickRibbonSummary(context, ribbon.todayFocusMinutes)
         addView(context.text("Library", 37f, HomeStyle.ink, face = ReaderStyle.activeHeadingFace).apply {
             isAccessibilityHeading = true
-        }, LayoutParams(-1, -2).apply { bottomMargin = context.dp(if (ribbon.hasAny) 6 else 12) })
+        }, LayoutParams(-1, -2).apply { bottomMargin = context.dp(6) })
 
-        if (ribbon.hasAny) {
-            val strip = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-            fun pill(label: String, highlight: Boolean = false, click: () -> Unit) {
-                val fg = if (highlight) HomeStyle.accent else HomeStyle.ink
-                strip.addView(context.text(label, 12f, fg, "sans-serif-medium").apply {
-                    setPadding(context.dp(10), context.dp(5), context.dp(10), context.dp(5))
-                    background = context.pressable(HomeStyle.surface, 14)
-                    isFocusable = true
-                    setOnClickListener { click() }
-                }, LayoutParams(-2, -2).apply { marginEnd = context.dp(6) })
-            }
-            if (ribbon.streakDays > 0) pill("🔥 ${ribbon.streakDays}d streak", highlight = true, click = openJournal)
-            if (ribbon.todayFocusMinutes > 0) pill("⏱ ${ribbon.todayFocusMinutes}m focused", click = openFocusStudio)
-            if (ribbon.dueCards > 0) pill("🃏 ${ribbon.dueCards} cards due", highlight = true, click = openFlashcards)
-            if (ribbon.unreadFeeds > 0) pill("📰 ${ribbon.unreadFeeds} unread", click = { openSection(LibrarySearchKind.FEED) })
-            addView(android.widget.HorizontalScrollView(context).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(strip)
-            }, LayoutParams(-1, -2).apply { bottomMargin = context.dp(10) })
+        val strip = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        fun pill(label: String, highlight: Boolean = false, click: () -> Unit) {
+            val fg = if (highlight) HomeStyle.accent else HomeStyle.ink
+            strip.addView(context.text(label, 12f, fg, "sans-serif-medium").apply {
+                setPadding(context.dp(10), context.dp(5), context.dp(10), context.dp(5))
+                background = context.pressable(HomeStyle.surface, 14)
+                isFocusable = true
+                setOnClickListener { click() }
+            }, LayoutParams(-2, -2).apply { marginEnd = context.dp(6) })
         }
+        pill("⭐ Lv ${quickRewards.rank.current.level} · ${quickRewards.rank.xp} XP", highlight = true, click = openJournal)
+        if (ribbon.streakDays > 0) {
+            val shieldSuffix = if (quickRewards.shields > 0) " · 🛡️${quickRewards.shields}" else ""
+            pill("🔥 ${ribbon.streakDays}d$shieldSuffix", highlight = true, click = openJournal)
+        }
+        pill(
+            if (quickRewards.chestReady) "🎁 Chest ready!" else "🎯 ${quickRewards.questsCompleted}/${quickRewards.questsTotal} quests",
+            highlight = quickRewards.chestReady,
+            click = openJournal,
+        )
+        pill("✨ Daily Spark") { showDailySparkDialog(items, excludedReading, ribbon, 0) }
+        if (ribbon.todayFocusMinutes > 0) pill("⏱ ${ribbon.todayFocusMinutes}m focused", click = openFocusStudio)
+        if (ribbon.dueCards > 0) pill("🃏 ${ribbon.dueCards} cards due", highlight = true, click = openFlashcards)
+        if (ribbon.unreadFeeds > 0) pill("📰 ${ribbon.unreadFeeds} unread", click = { openSection(LibrarySearchKind.FEED) })
+        addView(android.widget.HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(strip)
+        }, LayoutParams(-1, -2).apply { bottomMargin = context.dp(10) })
 
         val resume = continueShelf(items, excludedReading)
         if (resume.isNotEmpty()) {
@@ -343,6 +352,27 @@ internal class LibraryHomeView(
                 })
             }, FrameLayout.LayoutParams(-1, -1))
         }
+    }
+
+    private fun showDailySparkDialog(
+        items: List<LibrarySearchHit>,
+        excludedReading: Set<String>,
+        ribbon: HomeStatusRibbon,
+        offset: Int,
+    ) {
+        val spark = InkRewardsEngine.dailySpark(context, offset)
+        android.app.AlertDialog.Builder(context)
+            .setTitle("✨ Daily Spark · ${spark.kind}")
+            .setMessage("“${spark.quote}”\n\n— ${spark.source}")
+            .setNeutralButton("Another") { _, _ ->
+                showDailySparkDialog(items, excludedReading, ribbon, offset + 1)
+            }
+            .setNegativeButton("Close", null)
+            .setPositiveButton("✓ Keep & Reflect (+25 XP)") { _, _ ->
+                InkRewardsEngine.recordEvent(context, "spark_review", 25)
+                render(items, excludedReading, ribbon)
+            }
+            .inkShow(DialogPalette.Home)
     }
 
     private fun showContinueList(resume: List<LibrarySearchHit>) {

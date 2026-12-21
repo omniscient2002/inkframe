@@ -470,6 +470,9 @@ internal class CommunityContentView(
                 result.fold(onSuccess = { data ->
                     discoverCursor = cursor
                     renderDiscover(data)
+                    if (cursor == null) {
+                        loadChallengesCardAsync(token, forDiscover = true)
+                    }
                     if (form?.startsWith("operation=dismiss&") == true) {
                         val restore = form.replaceFirst("operation=dismiss", "operation=restore")
                         rows.addView(action("Undo dismissal") { requestDiscover(restore, data.getString("csrf")) }, 0)
@@ -917,6 +920,15 @@ internal class CommunityContentView(
 
     private fun parseBuddyRead(obj: JSONObject?): BuddyRead? {
         if (obj == null) return null
+        val notesArr = obj.optJSONArray("chapterNotes")
+        val notes = List((notesArr?.length() ?: 0).coerceAtMost(20)) { idx ->
+            val n = requireNotNull(notesArr).getJSONObject(idx)
+            BuddyChapterNote(
+                chapter = n.optInt("chapter", 1),
+                author = n.optString("author", "Reader"),
+                text = n.optString("text"),
+            )
+        }
         return BuddyRead(
             bookTitle = obj.getString("bookTitle"),
             totalChapters = obj.optInt("totalChapters", 1).coerceAtLeast(1),
@@ -925,6 +937,7 @@ internal class CommunityContentView(
             joined = obj.optBoolean("joined"),
             myChapter = obj.optInt("myChapter"),
             milestoneNote = obj.optString("milestoneNote"),
+            chapterNotes = notes,
         )
     }
 
@@ -1657,6 +1670,9 @@ internal class CommunityContentView(
                             rows.addView(manage)
                         }
                     }
+                    if (before == null && isFeed && club == null) {
+                        loadChallengesCardAsync(token, forDiscover = false)
+                    }
                     posts.forEach { post ->
                         val reply = post.replyMatch
                         if (reply == null) addPost(post) else addReplyResult(post, reply)
@@ -2208,6 +2224,57 @@ internal class CommunityContentView(
                             setPadding(activity.dp(10), activity.dp(8), activity.dp(10), activity.dp(8))
                             background = activity.surface(CommunityStyle.background, 10, CommunityStyle.rule)
                         }, LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
+                    }
+                    if (br.chapterNotes.isNotEmpty() || br.joined) {
+                        val notesHead = LinearLayout(activity).apply {
+                            gravity = Gravity.CENTER_VERTICAL
+                            addView(activity.homeText("Spoiler-Locked Chapter Notes (${br.chapterNotes.size})", 12f, CommunityStyle.muted, "sans-serif-medium"),
+                                LayoutParams(0, -2, 1f))
+                            if (br.joined) {
+                                addView(action("+ Add Ch ${br.myChapter.coerceAtLeast(1)} note") {
+                                    val input = EditText(activity).apply {
+                                        hint = "Share a spoiler-safe note for Chapter ${br.myChapter.coerceAtLeast(1)}…"
+                                        setTextColor(CommunityStyle.ink)
+                                        setHintTextColor(CommunityStyle.muted)
+                                        minLines = 3
+                                    }
+                                    val wrap = LinearLayout(activity).apply {
+                                        setPadding(activity.dp(18), activity.dp(8), activity.dp(18), activity.dp(4))
+                                        addView(input, LayoutParams(-1, -2))
+                                    }
+                                    AlertDialog.Builder(activity)
+                                        .setTitle("Ch ${br.myChapter.coerceAtLeast(1)} Note · ${br.bookTitle}")
+                                        .setView(wrap)
+                                        .setNegativeButton("Cancel", null)
+                                        .setPositiveButton("Post (+20 XP)") { _, _ ->
+                                            val text = input.text?.toString()?.trim().orEmpty()
+                                            if (text.isNotEmpty()) {
+                                                val ch = br.myChapter.coerceAtLeast(1)
+                                                br = br.copy(chapterNotes = listOf(BuddyChapterNote(ch, "You", text)) + br.chapterNotes)
+                                                renderBuddy()
+                                                runCatching { InkRewardsEngine.recordEvent(activity, "community", 20) }
+                                                syncBuddy("id=${post.id}&chapter=$ch&note=${encode(text)}")
+                                            }
+                                        }
+                                        .inkShow(DialogPalette.Home)
+                                }.apply {
+                                    minHeight = activity.dp(30)
+                                    textSize = 12f
+                                    setPadding(activity.dp(8), 0, activity.dp(8), 0)
+                                    background = activity.pressable(CommunityStyle.surface, 12)
+                                })
+                            }
+                        }
+                        box.addView(notesHead, LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
+                        br.chapterNotes.take(4).forEach { cn ->
+                            val unlocked = br.joined && br.myChapter >= cn.chapter
+                            val line = if (unlocked) "🔓 Ch ${cn.chapter} · ${cn.author}: ${cn.text}"
+                            else "🔒 Ch ${cn.chapter} note by ${cn.author} — advance to Ch ${cn.chapter} to reveal"
+                            box.addView(activity.homeText(line, 12.5f, if (unlocked) CommunityStyle.ink else CommunityStyle.muted).apply {
+                                setPadding(activity.dp(9), activity.dp(6), activity.dp(9), activity.dp(6))
+                                background = activity.surface(CommunityStyle.background, 8, CommunityStyle.rule)
+                            }, LayoutParams(-1, -2).apply { topMargin = activity.dp(4) })
+                        }
                     }
                 }
                 renderBuddy()
@@ -3143,6 +3210,166 @@ internal class CommunityContentView(
     )
     private data class PollOption(val id: Int, val label: String, val votes: Int)
     private data class PostPoll(val question: String, val options: List<PollOption>, val myVote: Int)
+    private fun loadChallengesCardAsync(expectedGeneration: Int, forDiscover: Boolean) {
+        val ep = CommunityLinks.challenges(site).toASCIIString()
+        val cookies = cookiesFor(ep).orEmpty()
+        worker.submit {
+            // Sync local Android rank & XP quietly to the Weekly Reader Circle
+            runCatching {
+                val (rank, _) = InkRewardsEngine.quickSummaryForProfile(activity)
+                val syncEp = CommunityLinks.leaderboardSync(site).toASCIIString()
+                val form = "name=Alex+Reader&rankTitle=${encode(rank.current.title)}&level=${rank.current.level}&xp=${rank.xp}"
+                loadJson(syncEp, cookies, form, "")
+            }
+            val data = runCatching { loadJson(ep, cookies) }.getOrNull() ?: return@submit
+            activity.runOnUiThread {
+                if (expectedGeneration != generation || activity.isDestroyed || activity.isFinishing) return@runOnUiThread
+                val csrf = data.optString("csrf")
+                if (!forDiscover) {
+                    val prompt = data.optJSONObject("dailyPrompt") ?: return@runOnUiThread
+                    val question = prompt.optString("question").takeIf { it.isNotBlank() } ?: return@runOnUiThread
+                    val clubName = prompt.optString("clubName", "Book Club")
+                    val clubId = prompt.optInt("clubId", 2)
+                    val answers = prompt.optInt("answersCount", 0)
+                    val card = LinearLayout(activity).apply {
+                        orientation = VERTICAL
+                        setPadding(activity.dp(14), activity.dp(12), activity.dp(14), activity.dp(12))
+                        background = activity.surface(CommunityStyle.surfaceAlt, 14, CommunityStyle.rule)
+                        addView(activity.homeText("✨ TODAY’S QUESTION · c/$clubName", 11.5f, CommunityStyle.accent, "sans-serif-medium"))
+                        addView(activity.homeText(question, 16.5f, CommunityStyle.ink, ReaderStyle.preset.headingFace),
+                            LayoutParams(-1, -2).apply { topMargin = activity.dp(4) })
+                        addView(activity.homeText("$answers readers answered today · Spoiler-free", 12.5f, CommunityStyle.muted),
+                            LayoutParams(-1, -2).apply { topMargin = activity.dp(3); bottomMargin = activity.dp(8) })
+                        val btnRow = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+                        btnRow.addView(action("Answer (+40 XP)") {
+                            val input = EditText(activity).apply {
+                                hint = "Share your pick or thought…"
+                                setTextColor(CommunityStyle.ink)
+                                setHintTextColor(CommunityStyle.muted)
+                                minLines = 3
+                            }
+                            val wrap = LinearLayout(activity).apply {
+                                setPadding(activity.dp(18), activity.dp(8), activity.dp(18), activity.dp(4))
+                                addView(input, LayoutParams(-1, -2))
+                            }
+                            AlertDialog.Builder(activity)
+                                .setTitle("Today’s Question")
+                                .setView(wrap)
+                                .setNegativeButton("Cancel", null)
+                                .setPositiveButton("Post (+40 XP)") { _, _ ->
+                                    val text = input.text?.toString()?.trim().orEmpty()
+                                    if (text.isNotEmpty()) {
+                                        val ansEp = CommunityLinks.promptAnswer(site).toASCIIString()
+                                        worker.submit {
+                                            runCatching { loadJson(ansEp, cookies, "text=${encode(text)}&club=$clubId", csrf) }
+                                            activity.runOnUiThread {
+                                                runCatching { InkRewardsEngine.recordEvent(activity, "community", 40) }
+                                                refresh()
+                                            }
+                                        }
+                                    }
+                                }
+                                .inkShow(DialogPalette.Home)
+                        }.apply {
+                            minHeight = activity.dp(36)
+                            background = activity.pressable(CommunityStyle.accent, 18)
+                            setTextColor(CommunityStyle.onAccent)
+                        }, LayoutParams(-2, activity.dp(36)).apply { marginEnd = activity.dp(8) })
+                        btnRow.addView(action("🏆 Challenges ›") { showDiscover() }.apply {
+                            minHeight = activity.dp(36)
+                            background = activity.pressable(CommunityStyle.surface, 18)
+                            setTextColor(CommunityStyle.ink)
+                        }, LayoutParams(-2, activity.dp(36)))
+                        addView(btnRow)
+                    }
+                    rows.addView(card, 0, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(12) })
+                } else {
+                    val wrap = LinearLayout(activity).apply { orientation = VERTICAL }
+                    val challenges = data.optJSONArray("challenges")
+                    if (challenges != null && challenges.length() > 0) {
+                        wrap.addView(activity.homeText("🏆 Weekly Reading Challenges", 18f, CommunityStyle.ink, ReaderStyle.preset.headingFace),
+                            LayoutParams(-1, -2).apply { bottomMargin = activity.dp(6) })
+                        for (i in 0 until challenges.length().coerceAtMost(5)) {
+                            val ch = challenges.getJSONObject(i)
+                            val chId = ch.optString("id")
+                            val joined = ch.optBoolean("joined")
+                            val cur = ch.optInt("progress")
+                            val target = ch.optInt("target", 1).coerceAtLeast(1)
+                            val card = LinearLayout(activity).apply {
+                                orientation = VERTICAL
+                                setPadding(activity.dp(12), activity.dp(10), activity.dp(12), activity.dp(10))
+                                background = activity.surface(CommunityStyle.surface, 12, CommunityStyle.rule)
+                                addView(activity.homeText("${ch.optString("title")} · +${ch.optInt("xpReward", 150)} XP", 14.5f, CommunityStyle.ink, "sans-serif-medium"))
+                                addView(activity.homeText("${ch.optString("subtitle")} · $cur/$target", 12.5f, CommunityStyle.muted),
+                                    LayoutParams(-1, -2).apply { topMargin = activity.dp(2); bottomMargin = activity.dp(6) })
+                                val actRow = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+                                actRow.addView(action(if (joined) "✓ Joined" else "Join (+15 XP)") {
+                                    val jEp = CommunityLinks.challengeJoin(site).toASCIIString()
+                                    worker.submit {
+                                        runCatching { loadJson(jEp, cookies, "id=${encode(chId)}&join=${if (joined) 0 else 1}", csrf) }
+                                        activity.runOnUiThread {
+                                            if (!joined) runCatching { InkRewardsEngine.recordEvent(activity, "community", 15) }
+                                            requestDiscover()
+                                        }
+                                    }
+                                }.apply {
+                                    minHeight = activity.dp(34)
+                                    background = activity.pressable(if (joined) CommunityStyle.surfaceAlt else CommunityStyle.accent, 16)
+                                    setTextColor(if (joined) CommunityStyle.ink else CommunityStyle.onAccent)
+                                }, LayoutParams(-2, activity.dp(34)).apply { marginEnd = activity.dp(8) })
+                                if (joined && cur < target) {
+                                    actRow.addView(action("Check in +1 (+35 XP)") {
+                                        val cEp = CommunityLinks.challengeCheckIn(site).toASCIIString()
+                                        worker.submit {
+                                            runCatching { loadJson(cEp, cookies, "id=${encode(chId)}", csrf) }
+                                            activity.runOnUiThread {
+                                                runCatching { InkRewardsEngine.recordEvent(activity, "community", 35) }
+                                                requestDiscover()
+                                            }
+                                        }
+                                    }.apply {
+                                        minHeight = activity.dp(34)
+                                        background = activity.pressable(CommunityStyle.accent, 16)
+                                        setTextColor(CommunityStyle.onAccent)
+                                    }, LayoutParams(-2, activity.dp(34)))
+                                }
+                                addView(actRow)
+                            }
+                            wrap.addView(card, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(8) })
+                        }
+                    }
+                    val board = data.optJSONArray("leaderboard")
+                    if (board != null && board.length() > 0) {
+                        wrap.addView(activity.homeText("👥 Weekly Reader Circle", 18f, CommunityStyle.ink, ReaderStyle.preset.headingFace),
+                            LayoutParams(-1, -2).apply { topMargin = activity.dp(4); bottomMargin = activity.dp(6) })
+                        val card = LinearLayout(activity).apply {
+                            orientation = VERTICAL
+                            setPadding(activity.dp(12), activity.dp(10), activity.dp(12), activity.dp(10))
+                            background = activity.surface(CommunityStyle.surface, 12, CommunityStyle.rule)
+                        }
+                        for (i in 0 until board.length().coerceAtMost(6)) {
+                            val rowObj = board.getJSONObject(i)
+                            val line = LinearLayout(activity).apply {
+                                gravity = Gravity.CENTER_VERTICAL
+                                setPadding(0, activity.dp(4), 0, activity.dp(4))
+                                val isYou = rowObj.optBoolean("isCurrentUser")
+                                addView(activity.homeText("#${i + 1} ${rowObj.optString("name")}${if (isYou) " (You)" else ""} · ${rowObj.optString("rankTitle")}",
+                                    13.5f, if (isYou) CommunityStyle.accent else CommunityStyle.ink, "sans-serif-medium"),
+                                    LayoutParams(0, -2, 1f))
+                                addView(activity.homeText("${rowObj.optInt("xp")} XP", 13f, CommunityStyle.muted, "sans-serif-medium"))
+                            }
+                            card.addView(line)
+                        }
+                        wrap.addView(card, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(12) })
+                    }
+                    if (wrap.childCount > 0) rows.addView(wrap, 0)
+                }
+            }
+        }
+    }
+
+    private data class BuddyChapterNote(val chapter: Int, val author: String, val text: String)
+
     private data class BuddyRead(
         val bookTitle: String,
         val totalChapters: Int,
@@ -3151,6 +3378,7 @@ internal class CommunityContentView(
         val joined: Boolean,
         val myChapter: Int,
         val milestoneNote: String,
+        val chapterNotes: List<BuddyChapterNote> = emptyList(),
     )
     private data class Club(val id: Int, val name: String, val description: String, val member: Boolean, val inviteOnly: Boolean, val url: URI)
     private data class Page(val clubs: List<Club>, val next: Int?)
