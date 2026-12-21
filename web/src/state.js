@@ -27,9 +27,13 @@ const defaultState = {
   ],
   wishlist: [],
   notes: [],
+  followedPodcasts: [],
+  savedEpisodes: [],
+  podcastHistory: [],
   recentItem: null,
   recentItems: [],
   partners: {
+    bookshopAffiliateId: '',
     libroFmAffiliateId: '',
     playBooksPartnerToken: '',
     koboAffiliateCode: '',

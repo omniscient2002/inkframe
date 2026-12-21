@@ -54,6 +54,13 @@ internal object CommunityLinks {
 
     fun clubEndpoint(server: URI): URI = route(server, "inkframe/clubs")
 
+    fun clubInvite(server: URI): URI = route(server, "inkframe/clubs/invite")
+    fun clubJoinCode(server: URI): URI = route(server, "inkframe/clubs/join-code")
+    fun clubInvites(server: URI): URI = route(server, "inkframe/clubs/invites")
+    fun clubInviteRespond(server: URI): URI = route(server, "inkframe/clubs/invites/respond")
+    fun challengeCreate(server: URI): URI = route(server, "inkframe/challenges/create")
+    fun postDelete(server: URI): URI = route(server, "inkframe/posts/delete")
+
     fun clubMembers(server: URI): URI = route(server, "inkframe/clubs/members")
 
     fun clubPosts(server: URI): URI = route(server, "inkframe/clubs/posts")

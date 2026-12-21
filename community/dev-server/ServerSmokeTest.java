@@ -115,6 +115,79 @@ public class ServerSmokeTest {
         String brBody = readBody(brNote);
         check(brNote.getResponseCode() == 200 && brBody.contains("\"chapterNotes\""), "POST /inkframe/buddy-read saves spoiler-locked chapter note");
 
+        // 9. Real User-Created Club, Invite, Join-by-Code, Applications, Poll, Buddy Read, Challenge, Reply Vote, Report & Delete
+        HttpURLConnection createClub = req(base + "/inkframe/clubs", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        createClub.setDoOutput(true);
+        try (OutputStream os = createClub.getOutputStream()) { os.write("name=Midnight+Essays&description=Late-night+nonfiction+club&tag=Ideas&inviteOnly=1".getBytes(StandardCharsets.UTF_8)); }
+        String clubBody = readBody(createClub);
+        check(createClub.getResponseCode() == 200 && clubBody.contains("\"created\":true") && clubBody.contains("\"inviteCode\":\"INK-"), "POST /inkframe/clubs creates invite-only club with invite code");
+
+        java.util.regex.Matcher mClub = java.util.regex.Pattern.compile("\"id\":(\\d+)").matcher(clubBody);
+        check(mClub.find(), "Extracted created club id");
+        String clubId = mClub.group(1);
+        java.util.regex.Matcher mCode = java.util.regex.Pattern.compile("\"inviteCode\":\"([^\"]+)\"").matcher(clubBody);
+        check(mCode.find(), "Extracted invite code");
+        String invCode = mCode.group(1);
+
+        HttpURLConnection sendInv = req(base + "/inkframe/clubs/invite", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        sendInv.setDoOutput(true);
+        try (OutputStream os = sendInv.getOutputStream()) { os.write(("clubId=" + clubId + "&personId=10&inviter=Alex+Reader").getBytes(StandardCharsets.UTF_8)); }
+        String invBody = readBody(sendInv);
+        check(sendInv.getResponseCode() == 200 && invBody.contains("\"invited\":true"), "POST /inkframe/clubs/invite sends real club invitation");
+
+        HttpURLConnection joinCode = req(base + "/inkframe/clubs/join-code", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        joinCode.setDoOutput(true);
+        try (OutputStream os = joinCode.getOutputStream()) { os.write(("code=" + URLEncoder.encode(invCode, "UTF-8")).getBytes(StandardCharsets.UTF_8)); }
+        String joinBody = readBody(joinCode);
+        check(joinCode.getResponseCode() == 200 && joinBody.contains("\"joined\":true"), "POST /inkframe/clubs/join-code joins club by invite code");
+
+        HttpURLConnection getApps = req(base + "/inkframe/membership/applications?id=" + clubId, "GET", null, null);
+        check(getApps.getResponseCode() == 200 && readBody(getApps).contains("\"applications\""), "GET /inkframe/membership/applications returns valid JSON");
+
+        HttpURLConnection pubPoll = req(base + "/inkframe/publishing", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        pubPoll.setDoOutput(true);
+        try (OutputStream os = pubPoll.getOutputStream()) {
+            os.write(("club=" + clubId + "&title=Next+Weekend+Pick&text=Vote+now!&pollQuestion=Which+book+next?&pollOptions=Dune||Foundation||Hyperion").getBytes(StandardCharsets.UTF_8));
+        }
+        String pollPostBody = readBody(pubPoll);
+        check(pubPoll.getResponseCode() == 200 && pollPostBody.contains("\"poll\"") && pollPostBody.contains("Foundation"), "POST /inkframe/publishing creates live user Poll");
+        java.util.regex.Matcher mPost = java.util.regex.Pattern.compile("\"created\":true,\"id\":(\\d+)").matcher(pollPostBody);
+        check(mPost.find(), "Extracted created poll post id");
+        String pollPostId = mPost.group(1);
+
+        HttpURLConnection pubBr = req(base + "/inkframe/publishing", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        pubBr.setDoOutput(true);
+        try (OutputStream os = pubBr.getOutputStream()) {
+            os.write(("club=" + clubId + "&title=Dune+Buddy+Read&text=Read+together!&buddyBook=Dune&buddyTotalChapters=20&buddyTargetChapter=5&buddyMilestoneNote=Chapter+5+spoiler+discussion").getBytes(StandardCharsets.UTF_8));
+        }
+        String brPostBody = readBody(pubBr);
+        check(pubBr.getResponseCode() == 200 && brPostBody.contains("\"buddyRead\"") && brPostBody.contains("\"totalChapters\":20"), "POST /inkframe/publishing creates live user Buddy Read");
+
+        HttpURLConnection createCh = req(base + "/inkframe/challenges/create", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        createCh.setDoOutput(true);
+        try (OutputStream os = createCh.getOutputStream()) { os.write("title=Weekend+Essay+Sprint&unit=essays&myGoal=3&xpReward=120".getBytes(StandardCharsets.UTF_8)); }
+        check(createCh.getResponseCode() == 200 && readBody(createCh).contains("\"created\":true"), "POST /inkframe/challenges/create creates user challenge");
+
+        HttpURLConnection repVote = req(base + "/inkframe/reactions", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        repVote.setDoOutput(true);
+        try (OutputStream os = repVote.getOutputStream()) { os.write("id=35&reply=501&vote=1".getBytes(StandardCharsets.UTF_8)); }
+        check(repVote.getResponseCode() == 200 && readBody(repVote).contains("\"vote\":1"), "POST /inkframe/reactions supports reply upvoting");
+
+        HttpURLConnection repPost = req(base + "/inkframe/reports", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        repPost.setDoOutput(true);
+        try (OutputStream os = repPost.getOutputStream()) { os.write("id=35&reason=Unmarked+spoilers".getBytes(StandardCharsets.UTF_8)); }
+        check(repPost.getResponseCode() == 200 && readBody(repPost).contains("\"reported\":true"), "POST /inkframe/reports records report cleanly");
+
+        HttpURLConnection delOther = req(base + "/inkframe/posts/delete", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        delOther.setDoOutput(true);
+        try (OutputStream os = delOther.getOutputStream()) { os.write("id=35".getBytes(StandardCharsets.UTF_8)); }
+        check(delOther.getResponseCode() == 403, "POST /inkframe/posts/delete blocks deleting another user's post (403)");
+
+        HttpURLConnection delOwn = req(base + "/inkframe/posts/delete", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        delOwn.setDoOutput(true);
+        try (OutputStream os = delOwn.getOutputStream()) { os.write(("id=" + pollPostId).getBytes(StandardCharsets.UTF_8)); }
+        check(delOwn.getResponseCode() == 200 && readBody(delOwn).contains("\"deleted\":true"), "POST /inkframe/posts/delete deletes own post cleanly");
+
         System.out.println("ALL_SERVER_SMOKE_TESTS_PASSED=" + passed);
     }
 }

@@ -401,8 +401,9 @@ a { color: var(--accent); text-decoration: none; }
 }
 .input:focus { border-color: var(--accent); }
 
-.tabs-row { display: flex; gap: 6px; margin-bottom: 10px; overflow-x: auto; scrollbar-width: none; }
+.tabs-row { display: flex; gap: 6px; margin-bottom: 10px; overflow-x: auto; scrollbar-width: none; max-width: 100%; }
 .tabs-row::-webkit-scrollbar { display: none; }
+.tabs-row.wrap-tabs { flex-wrap: wrap; overflow-x: visible; align-items: center; }
 .tab-btn {
   flex-shrink: 0;
   padding: 8px 14px;
@@ -619,12 +620,12 @@ a { color: var(--accent); text-decoration: none; }
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 14px;
+  padding: 16px 14px 28px;
 }
 .modal-card {
   width: 100%;
   max-width: 680px;
-  max-height: 90vh;
+  max-height: min(86vh, calc(100dvh - 88px));
   background: var(--bg);
   color: var(--ink);
   border-radius: 16px;
@@ -2073,3 +2074,24 @@ body.feeds-area { background: var(--feeds-bg, var(--bg)); }
 .cm-leader-xp { font-weight: 800; font-size: 13px; color: var(--accent); white-space: nowrap; }
 .cm-dir-item { gap: 10px; }
 .cm-dir-item .cm-directory-row { flex: 1; min-width: 0; text-align: left; }
+
+/* Real Community User Flows: Create Club, Invites, Poll/Buddy Composer, Moderation */
+.cm-sec-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 10px 0 8px; }
+.cm-dir-toolbar { display: grid; gap: 8px; margin-bottom: 12px; }
+.cm-dir-btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.cm-inline-link { display: inline; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.cm-inline-link:hover { text-decoration: underline; }
+.cm-post-end-btn { margin-left: auto; }
+.cm-club-hero { padding: 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--rule); margin-bottom: 12px; }
+.cm-club-badges { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.cm-club-bar { display: flex; flex-wrap: wrap; gap: 6px; }
+.cm-invite-code-box { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--rule); }
+.cm-code-display { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 20px; letter-spacing: 1.5px; color: var(--accent); }
+.cm-sub-head { font-family: var(--font-heading); font-weight: var(--weight-heading); font-size: 15px; margin: 14px 0 8px; }
+.cm-composer-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 4px; }
+.cm-sub-card { display: grid; gap: 8px; padding: 12px; border-radius: 12px; background: color-mix(in srgb, var(--surface) 88%, var(--bg)); border: 1px solid var(--rule); }
+.cm-two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cm-check-row { display: flex !important; align-items: center; gap: 8px; font-weight: 500 !important; cursor: pointer; }
+.cm-check-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); flex: 0 0 auto; }
+.cm-reply-row { align-items: flex-start; gap: 10px; }
+.muted-note { font-size: 13px; color: var(--muted); }

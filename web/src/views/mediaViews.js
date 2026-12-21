@@ -1,19 +1,129 @@
-import { subscribe, updateState } from '../state.js?v=3';
-// Podcasts (105), Spotify-style Live Radio (81 incl. 24 India), and Essential Daily Reading (68).
+import { getState, subscribe, updateState } from '../state.js?v=3';
+// Podcasts (105 curated + live worldwide search, Following, Saved Episodes, History, Custom RSS) & Spotify-style Live Radio.
 import { CATALOGS } from '../../data/catalogs.js';
 import { closeModal, esc, initialsOf, openModal, toast } from '../config.js';
-import { fetchRssXml, parseRssArticles, parseRssEpisodes } from '../services/api.js?v=3';
+import { fetchRssXml, parseRssEpisodes, searchPodcastsLive } from '../services/api.js?v=3';
 import { isStationSaved, savedStations, searchStationDirectory, toggleSavedStation } from '../services/radioStations.js';
 import { getPlaybackSnapshot, playTrack, togglePlayPause } from '../services/audioPlayer.js?v=3';
+import { recordRewardEvent } from '../services/rewardsEngine.js';
 
+let podTab = 'Discover';
 let podCat = 'All';
 let podQuery = '';
 let podLimit = 30;
+let podLiveResults = null;
+let podSearching = false;
 
 export function renderPodcastsView(root) {
   const cats = ['All', ...new Set(CATALOGS.podcasts.map((p) => p.category).filter(Boolean))];
 
-  function filtered() {
+  function followedList() { return getState().followedPodcasts || []; }
+  function savedEpList() { return getState().savedEpisodes || []; }
+  function historyList() { return getState().podcastHistory || []; }
+  function isFollowed(feedUrl) { return followedList().some((p) => p.feedUrl === feedUrl); }
+  function isEpSaved(audioUrl) { return savedEpList().some((e) => e.audioUrl === audioUrl); }
+
+  function toggleFollow(show) {
+    const exists = isFollowed(show.feedUrl);
+    updateState((s) => {
+      const list = s.followedPodcasts ??= [];
+      if (exists) s.followedPodcasts = list.filter((p) => p.feedUrl !== show.feedUrl);
+      else list.unshift({
+        id: show.id || `pod-${Date.now()}`,
+        title: show.title,
+        author: show.author || 'Podcast',
+        category: show.category || 'Podcasts',
+        description: show.description || '',
+        imageUrl: show.imageUrl || '',
+        feedUrl: show.feedUrl,
+      });
+    });
+    if (!exists) recordRewardEvent('bookmark', { xpOverride: 10 });
+    toast(exists ? `Unfollowed ${show.title}` : `Following ${show.title}!`);
+    paint();
+  }
+
+  function toggleSaveEpisode(ep, show) {
+    const exists = isEpSaved(ep.audioUrl);
+    updateState((s) => {
+      const list = s.savedEpisodes ??= [];
+      if (exists) s.savedEpisodes = list.filter((e) => e.audioUrl !== ep.audioUrl);
+      else list.unshift({
+        title: ep.title,
+        showTitle: show.title,
+        audioUrl: ep.audioUrl,
+        coverUrl: show.imageUrl || '',
+        pubDate: ep.pubDate || '',
+        duration: ep.duration || '',
+        savedAt: new Date().toLocaleDateString(),
+      });
+    });
+    if (!exists) recordRewardEvent('bookmark', { xpOverride: 10 });
+    toast(exists ? 'Removed from Saved Episodes.' : 'Episode saved!');
+  }
+
+  function logPodcastHistory(ep, showTitle, coverUrl) {
+    updateState((s) => {
+      const list = (s.podcastHistory ??= []).filter((h) => h.audioUrl !== ep.audioUrl);
+      list.unshift({
+        title: ep.title,
+        showTitle,
+        audioUrl: ep.audioUrl,
+        coverUrl: coverUrl || '',
+        duration: ep.duration || '',
+        playedAt: new Date().toLocaleString(),
+      });
+      s.podcastHistory = list.slice(0, 60);
+    });
+    recordRewardEvent('reading_minute', { amount: 1, silent: true });
+  }
+
+  function openAddPodcastRss() {
+    openModal({
+      title: 'Add Podcast RSS Feed',
+      bodyHtml: `
+        <form class="cm-form" id="pod-add-rss-form">
+          <label>Podcast name (optional)<input name="title" maxlength="90" placeholder="Auto-detected from RSS if blank" /></label>
+          <label>RSS feed URL<input name="feedUrl" type="url" required placeholder="https://feeds.example.com/podcast.xml" /></label>
+          <div style="display:flex;justify-content:flex-end;gap:8px">
+            <button type="button" class="btn btn-secondary btn-sm" id="pod-rss-cancel">Cancel</button>
+            <button type="submit" class="btn btn-primary btn-sm" id="pod-rss-save">Follow Feed</button>
+          </div>
+        </form>
+      `,
+      onMount(slot, close) {
+        slot.querySelector('#pod-rss-cancel').onclick = close;
+        slot.querySelector('#pod-add-rss-form').onsubmit = async (e) => {
+          e.preventDefault();
+          const btn = slot.querySelector('#pod-rss-save');
+          const feedUrl = e.target.elements.feedUrl.value.trim();
+          let title = e.target.elements.title.value.trim();
+          if (!/^https?:\/\//i.test(feedUrl)) { toast('Enter a valid http(s) RSS URL.'); return; }
+          btn.disabled = true;
+          btn.textContent = 'Checking feed…';
+          try {
+            const xml = await fetchRssXml(feedUrl);
+            const doc = new DOMParser().parseFromString(xml, 'text/xml');
+            if (!title) title = doc.querySelector('channel > title, feed > title')?.textContent?.trim() || 'Custom Podcast';
+            const author = doc.querySelector('channel > author, author > name')?.textContent?.trim() || 'Custom RSS';
+            const img = doc.querySelector('channel > image > url')?.textContent?.trim() || '';
+            const show = { id: `pod-custom-${Date.now()}`, title, author, category: 'Custom RSS', description: feedUrl, imageUrl: img, feedUrl };
+            if (!isFollowed(feedUrl)) toggleFollow(show);
+            close();
+            podTab = 'Following';
+            paint();
+          } catch (err) {
+            toast(`Could not load RSS feed (${err.message})`);
+            btn.disabled = false;
+            btn.textContent = 'Follow Feed';
+          }
+        };
+      },
+    });
+  }
+
+  function filteredDiscover() {
+    if (podLiveResults) return podLiveResults;
     const q = podQuery.trim().toLowerCase();
     return CATALOGS.podcasts.filter((p) => {
       if (podCat !== 'All' && p.category !== podCat) return false;
@@ -23,45 +133,147 @@ export function renderPodcastsView(root) {
   }
 
   function paint() {
-    const all = filtered();
-    const shown = all.slice(0, podLimit);
+    const followed = followedList();
+    const savedEps = savedEpList();
+    const hist = historyList();
+    const allShows = podTab === 'Following' ? followed : filteredDiscover();
+    const shown = allShows.slice(0, podLimit);
+
     root.innerHTML = `
-      <div class="search-row">
-        <input class="input" id="pod-q" value="${esc(podQuery)}" placeholder="Search ${CATALOGS.podcasts.length} free podcasts…" />
+      <div class="tabs-row wrap-tabs">
+        <button type="button" class="tab-btn ${podTab === 'Discover' ? 'active' : ''}" data-pod-tab="Discover">Discover</button>
+        <button type="button" class="tab-btn ${podTab === 'Following' ? 'active' : ''}" data-pod-tab="Following">Following${followed.length ? ` (${followed.length})` : ''}</button>
+        <button type="button" class="tab-btn ${podTab === 'Saved' ? 'active' : ''}" data-pod-tab="Saved">Saved${savedEps.length ? ` (${savedEps.length})` : ''}</button>
+        <button type="button" class="tab-btn ${podTab === 'History' ? 'active' : ''}" data-pod-tab="History">History${hist.length ? ` (${hist.length})` : ''}</button>
+        <button type="button" class="btn btn-primary btn-sm" id="pod-add-rss" style="margin-left:auto;flex-shrink:0">+ Add RSS</button>
       </div>
-      <div class="chips-row">
-        ${cats.map((c) => `<button type="button" class="chip ${podCat === c ? 'active' : ''}" data-pod-cat="${esc(c)}">${esc(c)}</button>`).join('')}
-      </div>
-      <div class="cards-stack">
-        ${shown.map((p, i) => `
-          <article class="media-card">
-            <div class="cover-box square" style="background:linear-gradient(135deg,var(--audio),#1f2937)">
-              <span>${esc(initialsOf(p.title))}</span>
-              ${p.imageUrl ? `<img src="${esc(p.imageUrl)}" alt="" loading="lazy" onerror="this.remove()" />` : ''}
-            </div>
-            <div class="card-body">
-              <h3 class="card-title">${esc(p.title)}</h3>
-              <div class="card-author">${esc(p.author)}</div>
-              <div class="card-meta">${esc(p.category)}</div>
-              <p class="card-desc">${esc(p.description)}</p>
-              <div class="card-actions">
-                <button type="button" class="btn btn-primary btn-sm" data-open-pod="${i}">Episodes ›</button>
+
+      ${podTab === 'Discover' ? `
+        <form class="search-row" id="pod-search-form">
+          <input class="input" id="pod-q" value="${esc(podQuery)}" placeholder="Search ${CATALOGS.podcasts.length} curated + worldwide podcasts…" />
+          <button type="submit" class="btn btn-primary btn-sm">${podSearching ? 'Searching…' : 'Worldwide'}</button>
+          ${podLiveResults ? '<button type="button" class="btn btn-secondary btn-sm" id="pod-clear-live">Clear</button>' : ''}
+        </form>
+        <div class="chips-row wrap-chips">
+          ${cats.map((c) => `<button type="button" class="chip ${!podLiveResults && podCat === c ? 'active' : ''}" data-pod-cat="${esc(c)}">${esc(c)}</button>`).join('')}
+        </div>
+      ` : ''}
+
+      ${podTab === 'Saved' ? `
+        <div class="cards-stack">
+          ${savedEps.length ? savedEps.map((ep, idx) => `
+            <div class="settings-row">
+              <div>
+                <div class="settings-row-title">${esc(ep.title)}</div>
+                <div class="settings-row-sub">${esc([ep.showTitle, ep.duration, ep.savedAt].filter(Boolean).join(' · '))}</div>
+              </div>
+              <div style="display:flex;gap:6px;flex-shrink:0">
+                <button type="button" class="btn btn-primary btn-sm" data-play-saved="${idx}">▶ Play</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-rm-saved="${idx}">Remove</button>
               </div>
             </div>
-          </article>
-        `).join('')}
-      </div>
-      ${all.length > shown.length ? `<div style="text-align:center;margin-top:12px"><button type="button" class="btn btn-secondary" id="pod-more">Show more (${all.length - shown.length})</button></div>` : ''}
+          `).join('') : '<div class="loading-shell">No saved episodes yet. Open any podcast and tap ☆ Save on an episode.</div>'}
+        </div>
+      ` : podTab === 'History' ? `
+        <div class="cards-stack">
+          ${hist.length ? hist.map((ep, idx) => `
+            <div class="settings-row">
+              <div>
+                <div class="settings-row-title">${esc(ep.title)}</div>
+                <div class="settings-row-sub">${esc([ep.showTitle, ep.duration, ep.playedAt].filter(Boolean).join(' · '))}</div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" data-play-hist="${idx}">▶ Play</button>
+            </div>
+          `).join('') : '<div class="loading-shell">No listening history yet. Play any episode to log it here.</div>'}
+        </div>
+      ` : `
+        <div class="cards-stack">
+          ${shown.length ? shown.map((p, i) => {
+            const fol = isFollowed(p.feedUrl);
+            return `
+              <article class="media-card">
+                <div class="cover-box square" style="background:linear-gradient(135deg,var(--audio),#1f2937)">
+                  <span>${esc(initialsOf(p.title))}</span>
+                  ${p.imageUrl ? `<img src="${esc(p.imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />` : ''}
+                </div>
+                <div class="card-body">
+                  <h3 class="card-title">${esc(p.title)}</h3>
+                  <div class="card-author">${esc(p.author)}</div>
+                  <div class="card-meta">${esc(p.category)}</div>
+                  <p class="card-desc">${esc(p.description)}</p>
+                  <div class="card-actions">
+                    <button type="button" class="btn btn-primary btn-sm" data-open-pod="${i}">Episodes ›</button>
+                    <button type="button" class="btn ${fol ? 'btn-secondary' : 'btn-ghost'} btn-sm" data-follow-pod="${i}">${fol ? 'Following ✓' : '+ Follow'}</button>
+                  </div>
+                </div>
+              </article>
+            `;
+          }).join('') : `<div class="loading-shell">${podTab === 'Following' ? 'You are not following any podcasts yet. Tap + Follow on any show in Discover or + Add RSS.' : 'No matching podcasts.'}</div>`}
+        </div>
+        ${allShows.length > shown.length ? `<div style="text-align:center;margin-top:12px"><button type="button" class="btn btn-secondary" id="pod-more">Show more (${allShows.length - shown.length})</button></div>` : ''}
+      `}
     `;
 
+    root.querySelector('#pod-add-rss')?.addEventListener('click', openAddPodcastRss);
+    root.querySelectorAll('[data-pod-tab]').forEach((b) => {
+      b.onclick = () => { podTab = b.dataset.podTab; podLimit = 30; paint(); };
+    });
     root.querySelector('#pod-q')?.addEventListener('input', (e) => {
-      podQuery = e.target.value; podLimit = 30; paint();
+      podQuery = e.target.value; podLiveResults = null; podLimit = 30; paint();
       const el = root.querySelector('#pod-q');
       if (el) { el.focus(); el.selectionStart = el.selectionEnd = el.value.length; }
     });
-    root.querySelectorAll('[data-pod-cat]').forEach((b) => { b.onclick = () => { podCat = b.getAttribute('data-pod-cat'); podLimit = 30; paint(); }; });
+    root.querySelector('#pod-clear-live')?.addEventListener('click', () => {
+      podQuery = ''; podLiveResults = null; paint();
+    });
+    root.querySelector('#pod-search-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const q = (root.querySelector('#pod-q')?.value || '').trim();
+      podQuery = q;
+      if (q.length < 2) { podLiveResults = null; paint(); return; }
+      podSearching = true;
+      paint();
+      try {
+        const remote = await searchPodcastsLive(q);
+        const local = CATALOGS.podcasts.filter((p) => `${p.title} ${p.author} ${p.description}`.toLowerCase().includes(q.toLowerCase()));
+        const seen = new Set(local.map((p) => p.feedUrl));
+        podLiveResults = [...local, ...remote.filter((r) => !seen.has(r.feedUrl))];
+        toast(`Found ${podLiveResults.length} podcasts for “${q}”.`);
+      } catch {
+        toast('Could not reach worldwide podcast directory.');
+      } finally {
+        podSearching = false;
+        paint();
+      }
+    });
+    root.querySelectorAll('[data-pod-cat]').forEach((b) => {
+      b.onclick = () => { podCat = b.getAttribute('data-pod-cat'); podLiveResults = null; podLimit = 30; paint(); };
+    });
     root.querySelector('#pod-more')?.addEventListener('click', () => { podLimit += 36; paint(); });
     root.querySelectorAll('[data-open-pod]').forEach((b) => { b.onclick = () => openPodcastEpisodes(shown[Number(b.getAttribute('data-open-pod'))]); });
+    root.querySelectorAll('[data-follow-pod]').forEach((b) => { b.onclick = () => toggleFollow(shown[Number(b.getAttribute('data-follow-pod'))]); });
+    root.querySelectorAll('[data-play-saved]').forEach((b) => {
+      b.onclick = () => {
+        const ep = savedEps[Number(b.dataset.playSaved)];
+        playTrack({ title: ep.title, subtitle: ep.showTitle, src: ep.audioUrl, coverUrl: ep.coverUrl, isLive: false, route: '#/podcasts' });
+        logPodcastHistory(ep, ep.showTitle, ep.coverUrl);
+        toast(`Playing ${ep.title}`);
+      };
+    });
+    root.querySelectorAll('[data-rm-saved]').forEach((b) => {
+      b.onclick = () => {
+        const ep = savedEps[Number(b.dataset.rmSaved)];
+        toggleSaveEpisode(ep, { title: ep.showTitle, imageUrl: ep.coverUrl });
+        paint();
+      };
+    });
+    root.querySelectorAll('[data-play-hist]').forEach((b) => {
+      b.onclick = () => {
+        const ep = hist[Number(b.dataset.playHist)];
+        playTrack({ title: ep.title, subtitle: ep.showTitle, src: ep.audioUrl, coverUrl: ep.coverUrl, isLive: false, route: '#/podcasts' });
+        toast(`Playing ${ep.title}`);
+      };
+    });
   }
 
   async function openPodcastEpisodes(show) {
@@ -73,27 +285,45 @@ export function renderPodcastsView(root) {
           const xml = await fetchRssXml(show.feedUrl);
           const eps = parseRssEpisodes(xml);
           if (!eps.length) throw new Error('No playable episodes found.');
-          slot.innerHTML = `
-            <p style="margin:0 0 10px;font-size:13px;color:var(--muted)">${esc(show.author)} · ${eps.length} episodes</p>
-            <div class="cards-stack">
-              ${eps.map((ep, idx) => `
-                <div class="settings-row">
-                  <div>
-                    <div class="settings-row-title">${esc(ep.title)}</div>
-                    <div class="settings-row-sub">${esc([ep.pubDate, ep.duration].filter(Boolean).join(' · '))}</div>
-                  </div>
-                  <button type="button" class="btn btn-primary btn-sm" data-ep-idx="${idx}">▶ Play</button>
-                </div>
-              `).join('')}
-            </div>
-          `;
-          slot.querySelectorAll('[data-ep-idx]').forEach((btn) => {
-            btn.onclick = () => {
-              const ep = eps[Number(btn.getAttribute('data-ep-idx'))];
-              playTrack({ title: ep.title, subtitle: show.title, src: ep.audioUrl, coverUrl: show.imageUrl, isLive: false, route: '#/podcasts' });
-              toast(`Playing ${ep.title}`);
-            };
-          });
+          const paintEps = () => {
+            const fol = isFollowed(show.feedUrl);
+            slot.innerHTML = `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+                <p style="margin:0;font-size:13px;color:var(--muted)">${esc(show.author)} · ${eps.length} episodes</p>
+                <button type="button" class="btn ${fol ? 'btn-secondary' : 'btn-primary'} btn-sm" id="pod-ep-follow">${fol ? 'Following ✓' : '+ Follow Show'}</button>
+              </div>
+              <div class="cards-stack">
+                ${eps.map((ep, idx) => {
+                  const saved = isEpSaved(ep.audioUrl);
+                  return `
+                    <div class="settings-row">
+                      <div>
+                        <div class="settings-row-title">${esc(ep.title)}</div>
+                        <div class="settings-row-sub">${esc([ep.pubDate, ep.duration].filter(Boolean).join(' · '))}</div>
+                      </div>
+                      <div style="display:flex;gap:6px;flex-shrink:0">
+                        <button type="button" class="btn btn-secondary btn-sm" data-ep-save="${idx}">${saved ? '★' : '☆'}</button>
+                        <button type="button" class="btn btn-primary btn-sm" data-ep-idx="${idx}">▶ Play</button>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `;
+            slot.querySelector('#pod-ep-follow').onclick = () => { toggleFollow(show); paintEps(); };
+            slot.querySelectorAll('[data-ep-save]').forEach((btn) => {
+              btn.onclick = () => { toggleSaveEpisode(eps[Number(btn.dataset.epSave)], show); paintEps(); };
+            });
+            slot.querySelectorAll('[data-ep-idx]').forEach((btn) => {
+              btn.onclick = () => {
+                const ep = eps[Number(btn.getAttribute('data-ep-idx'))];
+                playTrack({ title: ep.title, subtitle: show.title, src: ep.audioUrl, coverUrl: show.imageUrl, isLive: false, route: '#/podcasts' });
+                logPodcastHistory(ep, show.title, show.imageUrl);
+                toast(`Playing ${ep.title}`);
+              };
+            });
+          };
+          paintEps();
         } catch (err) {
           slot.innerHTML = `<div class="loading-shell">Could not load feed (${esc(err.message)}).</div>`;
         }

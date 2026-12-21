@@ -43,7 +43,7 @@ export async function syncRemotePartners() {
     if (!res.ok) return;
     const remote = await res.json();
     updateState((s) => {
-      for (const k of ['libroFmAffiliateId', 'playBooksPartnerToken', 'koboAffiliateCode', 'driveThruAffiliateId', 'amazonInTag', 'amazonUsTag']) {
+      for (const k of ['bookshopAffiliateId', 'libroFmAffiliateId', 'playBooksPartnerToken', 'koboAffiliateCode', 'driveThruAffiliateId', 'amazonInTag', 'amazonUsTag']) {
         if (remote[k] && String(remote[k]).trim()) {
           s.partners[k] = String(remote[k]).trim();
         }
@@ -157,6 +157,46 @@ export async function searchFreeAudiobooksLive(query) {
   });
 }
 
+export async function searchFreeComicsLive(query) {
+  return cachedJson(`iacomics:${query.toLowerCase()}`, 10 * 60_000, async () => {
+    const q = `(${query}) AND (collection:comic_book_archive OR collection:comics) AND mediatype:texts`;
+    const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(q)}&fl[]=identifier,title,creator,date,description&rows=20&page=1&output=json`;
+    const res = await fetchWithTimeout(url, {}, 9000);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.response?.docs || []).filter((d) => d.identifier && d.title).map((d) => ({
+      id: `ia-${d.identifier}`,
+      title: String(d.title),
+      creator: Array.isArray(d.creator) ? d.creator[0] : (d.creator || 'Classic Comics Archive'),
+      year: String(d.date || '').slice(0, 4),
+      genre: 'Public Domain Archive',
+      format: 'cbz / pdf',
+      sizeBytes: 0,
+      licenseLabel: 'Public Domain',
+      description: stripTags(Array.isArray(d.description) ? d.description[0] : d.description).slice(0, 220) || 'Free public-domain comic issue from Internet Archive.',
+      coverUrl: `https://archive.org/services/img/${encodeURIComponent(d.identifier)}`,
+      downloadUrl: `https://archive.org/details/${encodeURIComponent(d.identifier)}`,
+    }));
+  });
+}
+
+export async function searchPodcastsLive(query) {
+  return cachedJson(`itpod:${query.toLowerCase()}`, 10 * 60_000, async () => {
+    const res = await fetchWithTimeout(`https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=podcast&limit=24`, {}, 9000);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.results || []).filter((r) => r.feedUrl && r.collectionName).map((r) => ({
+      id: `pod-it-${r.collectionId || r.trackId}`,
+      title: r.collectionName || r.trackName,
+      author: r.artistName || 'Podcast Creator',
+      category: r.primaryGenreName || 'Podcasts',
+      description: `${r.primaryGenreName || 'Podcast'} · ${r.trackCount ? `${r.trackCount} episodes` : 'Free RSS podcast'}`,
+      imageUrl: r.artworkUrl600 || r.artworkUrl100 || '',
+      feedUrl: r.feedUrl,
+    }));
+  });
+}
+
 export async function searchStoreLive(query, format) {
   return cachedJson(`store:${format}:${query.toLowerCase()}`, 10 * 60_000, async () => {
     if (format === 'audiobook') {
@@ -227,6 +267,9 @@ export function buildDigitalOffers(item) {
   let amzUrl = `https://${amazonHost}/s?k=${encodeURIComponent(amzQuery)}&i=digital-text`;
   if (amazonTag) amzUrl += `&tag=${encodeURIComponent(amazonTag)}`;
 
+  let bookshopUrl = `https://bookshop.org/search?keywords=${enc}`;
+  if (partners.bookshopAffiliateId) bookshopUrl = `https://bookshop.org/a/${encodeURIComponent(partners.bookshopAffiliateId)}/search?keywords=${enc}`;
+
   let libroUrl = `https://libro.fm/search?q=${enc}`;
   if (partners.libroFmAffiliateId) libroUrl += `&affiliate=${encodeURIComponent(partners.libroFmAffiliateId)}`;
 
@@ -238,22 +281,23 @@ export function buildDigitalOffers(item) {
 
   if (item.format === 'audiobook') {
     return [
-      { id: 'librofm', name: 'Libro.fm (DRM-Free MP3)', sub: 'Download MP3s & play right inside Inkframe', url: libroUrl, drmFree: true },
+      { id: 'librofm', name: 'Libro.fm (DRM-Free MP3)', sub: '10%–30% / $15 partner · Download MP3s & play in Inkframe', url: libroUrl, drmFree: true },
       { id: 'play_books', name: 'Google Play Audiobooks', sub: 'Instant digital audiobook on Android & Web', url: playUrl },
-      { id: isIndia ? 'amazon_in' : 'amazon_us', name: isIndia ? 'Audible India' : 'Audible', sub: 'Instant streaming & member trial offers', url: amzUrl },
+      { id: isIndia ? 'amazon_in' : 'amazon_us', name: isIndia ? 'Audible India' : 'Audible', sub: 'Member trial bounty & instant streaming', url: amzUrl },
     ];
   }
   if (item.format === 'comic') {
     return [
       { id: 'play_books', name: 'Google Play Comics & Manga', sub: 'Instant digital comic & manga volumes', url: playUrl },
-      { id: 'drivethru', name: 'DriveThruComics (DRM-Free PDF/CBZ)', sub: 'Many indie comics open directly in Inkframe', url: dtcUrl, drmFree: true },
+      { id: 'drivethru', name: 'DriveThruComics (DRM-Free PDF/CBZ)', sub: 'Indie comics that open directly in Inkframe', url: dtcUrl, drmFree: true },
       { id: isIndia ? 'amazon_in' : 'amazon_us', name: isIndia ? 'Kindle / ComiXology India' : 'Kindle / ComiXology', sub: 'Instant digital graphic novels & manga', url: amzUrl },
     ];
   }
   return [
+    { id: 'bookshop', name: 'Bookshop.org eBooks (10% Indie Partner)', sub: 'Supports indie bookstores · Readium LCP digital edition', url: bookshopUrl },
+    { id: 'kobo', name: 'Rakuten Kobo (eBook)', sub: '5%–6% partner · Global digital EPUB & eBook store', url: koboUrl },
     { id: 'play_books', name: 'Google Play Books (eBook)', sub: 'Instant digital eBook on Android & Web', url: playUrl },
-    { id: 'kobo', name: 'Rakuten Kobo (eBook)', sub: 'Global digital EPUB & eBook store', url: koboUrl },
-    { id: isIndia ? 'amazon_in' : 'amazon_us', name: isIndia ? 'Kindle Store India' : 'Kindle eBook Store', sub: 'Instant Kindle digital edition', url: amzUrl },
+    { id: isIndia ? 'amazon_in' : 'amazon_us', name: isIndia ? 'Kindle Store India' : 'Kindle eBook Store', sub: isIndia ? 'Instant Kindle edition (Note: 0% affiliate in India)' : 'Instant Kindle digital edition', url: amzUrl },
   ];
 }
 

@@ -1,8 +1,9 @@
 // Unified Free Library View — matches Android FreeLibraryActivity 1:1 (Books · Comics · Audiobooks).
 import { CATALOGS } from '../../data/catalogs.js';
 import { esc, formatBytes, initialsOf, openModal, toast } from '../config.js';
-import { fetchRssXml, parseRssEpisodes, searchFreeAudiobooksLive, searchFreeBooksLive } from '../services/api.js?v=3';
+import { fetchRssXml, parseRssEpisodes, searchFreeAudiobooksLive, searchFreeBooksLive, searchFreeComicsLive } from '../services/api.js?v=3';
 import { playTrack } from '../services/audioPlayer.js?v=3';
+import { recordRewardEvent } from '../services/rewardsEngine.js';
 
 let activeTab = 'books';
 let activeGenre = 'All';
@@ -74,12 +75,15 @@ export function renderFreeLibraryView(root, params) {
       searchQuery = (root.querySelector('#fl-search-input')?.value || '').trim();
       if (searchQuery.length < 2) { liveResults = null; paint(); return; }
       const q = searchQuery.toLowerCase();
+      toast(`Searching ${activeTab}…`);
       if (activeTab === 'comics') {
-        liveResults = CATALOGS.freeComics.filter((c) => `${c.title} ${c.creator} ${c.genre} ${c.description}`.toLowerCase().includes(q));
+        const local = CATALOGS.freeComics.filter((c) => `${c.title} ${c.creator} ${c.genre} ${c.description}`.toLowerCase().includes(q));
+        const remote = await searchFreeComicsLive(searchQuery).catch(() => []);
+        const seen = new Set(local.map((x) => x.id));
+        liveResults = [...local, ...remote.filter((r) => !seen.has(r.id))];
         paint();
         return;
       }
-      toast(`Searching ${activeTab}…`);
       if (activeTab === 'books') {
         const local = CATALOGS.freeBooks.filter((b) => `${b.title} ${b.author} ${b.genre}`.toLowerCase().includes(q));
         const remote = await searchFreeBooksLive(searchQuery).catch(() => []);
@@ -185,6 +189,7 @@ export function renderFreeLibraryView(root, params) {
             b.onclick = () => {
               const i = Number(b.getAttribute('data-ch-idx'));
               playTrack({ ...queue[i], queue, queueIndex: i });
+              recordRewardEvent('reading_minute', { amount: 1, silent: true });
               toast(`Playing ${chapters[i].title}`);
             };
           });

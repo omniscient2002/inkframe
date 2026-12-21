@@ -794,8 +794,22 @@ internal class CommunityContentView(
         section = "Clubs"
         selectedClub = null
         searchBar.visibility = View.VISIBLE
-        clubHeader.visibility = View.GONE
+        clubHeader.visibility = View.VISIBLE
         clubHeader.removeAllViews()
+        clubHeader.addView(LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, activity.dp(6), 0, activity.dp(4))
+            addView(action("+ Create Club") { showCreateClubDialog() }.apply {
+                minHeight = activity.dp(36)
+                background = activity.pressable(CommunityStyle.accent, 18)
+                setTextColor(CommunityStyle.onAccent)
+            }, LayoutParams(-2, activity.dp(36)).apply { marginEnd = activity.dp(8) })
+            addView(action("🎟️ Join by Code") { showJoinByCodeDialog() }.apply {
+                minHeight = activity.dp(36)
+                background = activity.pressable(CommunityStyle.surface, 18)
+                setTextColor(CommunityStyle.ink)
+            }, LayoutParams(-2, activity.dp(36)))
+        })
         clear()
         request(query.text.toString().trim(), 1)
     }
@@ -1386,7 +1400,20 @@ internal class CommunityContentView(
         if (club.description.isNotBlank()) {
             clubHeader.addView(activity.homeText(club.description, 15f, CommunityStyle.muted))
         }
-        clubHeader.addView(action("Club membership and settings") { openClub(club.url) })
+        val clubTools = LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(action("✉️ Invite / Code") { showInviteToClubDialog(club) }.apply {
+                minHeight = activity.dp(36)
+                background = activity.pressable(CommunityStyle.surface, 16)
+                setTextColor(CommunityStyle.accent)
+            }, LayoutParams(-2, activity.dp(36)).apply { marginEnd = activity.dp(8) })
+            addView(action("Club settings") { openClub(club.url) }.apply {
+                minHeight = activity.dp(36)
+                background = activity.pressable(CommunityStyle.surface, 16)
+                setTextColor(CommunityStyle.ink)
+            }, LayoutParams(-2, activity.dp(36)))
+        }
+        clubHeader.addView(clubTools, LayoutParams(-1, -2).apply { topMargin = activity.dp(6) })
         refresh()
     }
 
@@ -2947,11 +2974,41 @@ internal class CommunityContentView(
         val statusText = activity.homeText("", 14f, CommunityStyle.muted).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
+        val pollQuestion = composerField("Poll question (optional)", 120, false)
+        val pollOptions = composerField("Poll options (one per line, 2–6 choices)", 500, true)
+        val buddyBook = composerField("Start Buddy Read: Book title (optional)", 100, false)
+        val buddyChapters = composerField("Total chapters (e.g. 12)", 4, false).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val buddyMilestone = composerField("Milestone chapter (e.g. 6)", 4, false).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val extraBox = LinearLayout(activity).apply {
+            orientation = VERTICAL
+            visibility = View.GONE
+            addView(activity.homeText("📊 Optional Poll", 14f, CommunityStyle.accent, "sans-serif-medium"),
+                LayoutParams(-1, -2).apply { topMargin = activity.dp(10) })
+            addView(pollQuestion, LayoutParams(-1, -2).apply { topMargin = activity.dp(4) })
+            addView(pollOptions, LayoutParams(-1, -2).apply { topMargin = activity.dp(4) })
+            addView(activity.homeText("📚 Optional Buddy Read", 14f, CommunityStyle.accent, "sans-serif-medium"),
+                LayoutParams(-1, -2).apply { topMargin = activity.dp(10) })
+            addView(buddyBook, LayoutParams(-1, -2).apply { topMargin = activity.dp(4) })
+            addView(buddyChapters, LayoutParams(-1, -2).apply { topMargin = activity.dp(4) })
+            addView(buddyMilestone, LayoutParams(-1, -2).apply { topMargin = activity.dp(4) })
+        }
+        val toggleExtras = action("+ Attach Poll or Buddy Read") {}
+        toggleExtras.setOnClickListener {
+            val showing = extraBox.visibility == View.VISIBLE
+            extraBox.visibility = if (showing) View.GONE else View.VISIBLE
+            toggleExtras.text = if (showing) "+ Attach Poll or Buddy Read" else "− Hide Poll / Buddy Read"
+        }
         val content = LinearLayout(activity).apply {
             orientation = VERTICAL
             setPadding(activity.dp(20), 0, activity.dp(20), activity.dp(12))
             addView(title)
             addView(body, LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
+            addView(toggleExtras, LayoutParams(-2, -2).apply { topMargin = activity.dp(8) })
+            addView(extraBox)
             addView(activity.homeText("Who can see this post?", 15f, CommunityStyle.ink, "sans-serif-medium"),
                 LayoutParams(-1, -2).apply { topMargin = activity.dp(12) })
             addView(audience)
@@ -2985,8 +3042,14 @@ internal class CommunityContentView(
                 return@setOnClickListener
             }
             val scope = if (audience.checkedRadioButtonId == public.id) "public" else "members"
+            val pQ = pollQuestion.text.toString().trim()
+            val pOpts = pollOptions.text.toString().lines().map(String::trim).filter(String::isNotBlank).joinToString("||")
+            val bBook = buddyBook.text.toString().trim()
             val payload = "club=${club.id}&audience=$scope&title=${encode(headline)}&text=${encode(message)}" +
-                (if (spoiler.isChecked) "&spoiler=1" else "") + selectedTopic?.let { "&topic=${it.id}" }.orEmpty()
+                (if (spoiler.isChecked) "&spoiler=1" else "") +
+                selectedTopic?.let { "&topic=${it.id}" }.orEmpty() +
+                (if (pQ.isNotBlank() && pOpts.contains("||")) "&pollQuestion=${encode(pQ)}&pollOptions=${encode(pOpts)}" else "") +
+                (if (bBook.isNotBlank()) "&buddyBook=${encode(bBook)}&buddyTotalChapters=${buddyChapters.text.toString().trim().ifBlank { "12" }}&buddyTargetChapter=${buddyMilestone.text.toString().trim().ifBlank { "6" }}" else "")
             if (lastPayload != null && payload != lastPayload) requestId = UUID.randomUUID().toString()
             lastPayload = payload
             val endpoint = CommunityLinks.publishing(site).toASCIIString()
@@ -3287,8 +3350,17 @@ internal class CommunityContentView(
                     val wrap = LinearLayout(activity).apply { orientation = VERTICAL }
                     val challenges = data.optJSONArray("challenges")
                     if (challenges != null && challenges.length() > 0) {
-                        wrap.addView(activity.homeText("🏆 Weekly Reading Challenges", 18f, CommunityStyle.ink, ReaderStyle.preset.headingFace),
-                            LayoutParams(-1, -2).apply { bottomMargin = activity.dp(6) })
+                        val chHeader = LinearLayout(activity).apply {
+                            gravity = Gravity.CENTER_VERTICAL
+                            addView(activity.homeText("🏆 Weekly Reading Challenges", 18f, CommunityStyle.ink, ReaderStyle.preset.headingFace),
+                                LayoutParams(0, -2, 1f))
+                            addView(action("+ New") { showCreateChallengeDialog() }.apply {
+                                minHeight = activity.dp(32)
+                                background = activity.pressable(CommunityStyle.accent, 16)
+                                setTextColor(CommunityStyle.onAccent)
+                            }, LayoutParams(-2, activity.dp(32)))
+                        }
+                        wrap.addView(chHeader, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(6) })
                         for (i in 0 until challenges.length().coerceAtMost(5)) {
                             val ch = challenges.getJSONObject(i)
                             val chId = ch.optString("id")
@@ -3366,6 +3438,166 @@ internal class CommunityContentView(
                 }
             }
         }
+    }
+
+    private fun showCreateClubDialog() {
+        val nameInput = composerField("Club name (e.g. Midnight Essays)", 60, false)
+        val descInput = composerField("Description", 280, true)
+        val tagInput = composerField("Category (Books, Manga, Sci-Fi, Music…)", 24, false)
+        val inviteOnly = CheckBox(activity).apply {
+            text = "🔒 Invite-Only club (invite code or approval)"
+            setTextColor(CommunityStyle.ink)
+            minHeight = activity.dp(48)
+        }
+        val box = LinearLayout(activity).apply {
+            orientation = VERTICAL
+            setPadding(activity.dp(20), activity.dp(8), activity.dp(20), activity.dp(4))
+            addView(nameInput)
+            addView(descInput, LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
+            addView(tagInput, LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
+            addView(inviteOnly, LayoutParams(-1, -2).apply { topMargin = activity.dp(6) })
+        }
+        AlertDialog.Builder(activity)
+            .setTitle("Create a Reading Club")
+            .setView(ScrollView(activity).apply { addView(box) })
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Create (+40 XP)") { _, _ ->
+                val name = nameInput.text?.toString()?.trim().orEmpty()
+                if (name.length < 3) {
+                    status.text = "Club name must be at least 3 characters."
+                    return@setPositiveButton
+                }
+                val desc = descInput.text?.toString()?.trim().orEmpty()
+                val tag = tagInput.text?.toString()?.trim().orEmpty().ifBlank { "Books" }
+                val ep = CommunityLinks.clubEndpoint(site).toASCIIString()
+                val cookies = cookiesFor(ep).orEmpty()
+                val form = "name=${encode(name)}&description=${encode(desc)}&tag=${encode(tag)}&inviteOnly=${if (inviteOnly.isChecked) 1 else 0}"
+                worker.submit {
+                    val res = runCatching { loadJson(ep, cookies, form, "") }.getOrNull()
+                    activity.runOnUiThread {
+                        if (res != null) {
+                            val code = res.optJSONObject("club")?.optString("inviteCode").orEmpty()
+                            runCatching { InkRewardsEngine.recordEvent(activity, "community", 40) }
+                            status.text = if (code.isNotBlank()) "Created c/$name · Invite code: $code" else "Created c/$name!"
+                            showDirectory()
+                        } else {
+                            status.text = "Couldn’t create club on this server."
+                        }
+                    }
+                }
+            }
+            .inkShow(DialogPalette.Home)
+    }
+
+    private fun showJoinByCodeDialog() {
+        val codeInput = composerField("Invite code (e.g. INK-MI11)", 24, false)
+        val box = LinearLayout(activity).apply {
+            orientation = VERTICAL
+            setPadding(activity.dp(20), activity.dp(8), activity.dp(20), activity.dp(4))
+            addView(codeInput)
+        }
+        AlertDialog.Builder(activity)
+            .setTitle("Join Club with Invite Code")
+            .setView(box)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Join (+20 XP)") { _, _ ->
+                val code = codeInput.text?.toString()?.trim()?.uppercase().orEmpty()
+                if (code.isBlank()) return@setPositiveButton
+                val ep = CommunityLinks.clubJoinCode(site).toASCIIString()
+                val cookies = cookiesFor(ep).orEmpty()
+                worker.submit {
+                    val res = runCatching { loadJson(ep, cookies, "code=${encode(code)}", "") }.getOrNull()
+                    activity.runOnUiThread {
+                        if (res != null && res.optBoolean("joined")) {
+                            val cName = res.optJSONObject("club")?.optString("name").orEmpty()
+                            runCatching { InkRewardsEngine.recordEvent(activity, "community", 20) }
+                            status.text = "Joined c/$cName!"
+                            showDirectory()
+                        } else {
+                            status.text = "Invite code not found."
+                        }
+                    }
+                }
+            }
+            .inkShow(DialogPalette.Home)
+    }
+
+    private fun showInviteToClubDialog(club: Club) {
+        val recipientInput = composerField("Friend’s name, @handle, or email", 80, false)
+        val codeLabel = activity.homeText("Loading club invite code…", 14f, CommunityStyle.accent, "sans-serif-medium")
+        val box = LinearLayout(activity).apply {
+            orientation = VERTICAL
+            setPadding(activity.dp(20), activity.dp(8), activity.dp(20), activity.dp(4))
+            addView(codeLabel, LayoutParams(-1, -2).apply { bottomMargin = activity.dp(10) })
+            addView(recipientInput)
+        }
+        val membersEp = CommunityLinks.clubMembers(site).toASCIIString() + "?id=${club.id}"
+        worker.submit {
+            val code = runCatching { loadJson(membersEp, cookiesFor(membersEp).orEmpty()).optString("inviteCode") }.getOrDefault("")
+            activity.runOnUiThread {
+                codeLabel.text = if (code.isNotBlank()) "Shareable Invite Code: $code" else "Invite a friend to c/${club.name}"
+            }
+        }
+        AlertDialog.Builder(activity)
+            .setTitle("Invite to c/${club.name}")
+            .setView(box)
+            .setNegativeButton("Close", null)
+            .setPositiveButton("Send Invite (+15 XP)") { _, _ ->
+                val rec = recipientInput.text?.toString()?.trim().orEmpty()
+                if (rec.isBlank()) return@setPositiveButton
+                val ep = CommunityLinks.clubInvite(site).toASCIIString()
+                val cookies = cookiesFor(ep).orEmpty()
+                worker.submit {
+                    val res = runCatching { loadJson(ep, cookies, "clubId=${club.id}&recipient=${encode(rec)}", "") }.getOrNull()
+                    activity.runOnUiThread {
+                        if (res != null && res.optBoolean("invited")) {
+                            runCatching { InkRewardsEngine.recordEvent(activity, "community", 15) }
+                            status.text = "Invited $rec to c/${club.name}!"
+                        } else {
+                            status.text = "Couldn’t send invitation."
+                        }
+                    }
+                }
+            }
+            .inkShow(DialogPalette.Home)
+    }
+
+    private fun showCreateChallengeDialog() {
+        val titleInput = composerField("Challenge title", 80, false)
+        val descInput = composerField("Description", 180, true)
+        val goalInput = composerField("Weekly target (e.g. 5)", 4, false).apply { inputType = InputType.TYPE_CLASS_NUMBER }
+        val unitInput = composerField("Unit (chapters, essays, sessions)", 20, false)
+        val box = LinearLayout(activity).apply {
+            orientation = VERTICAL
+            setPadding(activity.dp(20), activity.dp(8), activity.dp(20), activity.dp(4))
+            addView(titleInput)
+            addView(descInput, LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
+            addView(goalInput, LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
+            addView(unitInput, LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
+        }
+        AlertDialog.Builder(activity)
+            .setTitle("Create Weekly Challenge")
+            .setView(ScrollView(activity).apply { addView(box) })
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Launch (+30 XP)") { _, _ ->
+                val title = titleInput.text?.toString()?.trim().orEmpty()
+                if (title.length < 3) return@setPositiveButton
+                val desc = descInput.text?.toString()?.trim().orEmpty()
+                val goal = goalInput.text?.toString()?.trim().orEmpty().ifBlank { "5" }
+                val unit = unitInput.text?.toString()?.trim().orEmpty().ifBlank { "sessions" }
+                val ep = CommunityLinks.challengeCreate(site).toASCIIString()
+                val cookies = cookiesFor(ep).orEmpty()
+                worker.submit {
+                    runCatching {
+                        loadJson(ep, cookies, "title=${encode(title)}&subtitle=${encode(desc)}&myGoal=$goal&unit=${encode(unit)}&xpReward=150", "")
+                    }
+                    activity.runOnUiThread {
+                        runCatching { InkRewardsEngine.recordEvent(activity, "community", 30) }
+                        requestDiscover()
+                    }
+                }
+            }
+            .inkShow(DialogPalette.Home)
     }
 
     private data class BuddyChapterNote(val chapter: Int, val author: String, val text: String)

@@ -66,7 +66,7 @@ export function shareToCommunityModal({ defaultTitle, defaultText, flair = 'Achi
     bodyHtml: `
       <form id="share-cm-form" class="cm-form">
         <label>Club
-          <select name="club">
+          <select name="club" id="sc-club-select">
             <option value="2">Sci-Fi &amp; Fantasy Book Club</option>
             <option value="1">Comics &amp; Manga</option>
             <option value="3">Audiobook Listeners</option>
@@ -83,6 +83,14 @@ export function shareToCommunityModal({ defaultTitle, defaultText, flair = 'Achi
     `,
     onMount(slot, close) {
       slot.querySelector('#sc-cancel').onclick = close;
+      // Dynamically populate all live joined clubs (including newly user-created clubs!)
+      communityRequest('clubs').then((d) => {
+        const sel = slot.querySelector('#sc-club-select');
+        const joined = (d?.clubs || []).filter((c) => c.member);
+        if (sel && joined.length) {
+          sel.innerHTML = joined.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+        }
+      }).catch(() => {});
       slot.querySelector('#share-cm-form').onsubmit = async (e) => {
         e.preventDefault();
         const btn = slot.querySelector('#sc-send');

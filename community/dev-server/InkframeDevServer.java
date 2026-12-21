@@ -50,11 +50,19 @@ public class InkframeDevServer {
     static final List<Map<String, Object>> INBOX = new CopyOnWriteArrayList<>();
     static final Set<Long> SAVED = ConcurrentHashMap.newKeySet();
     static final Set<Long> BLOCKED = ConcurrentHashMap.newKeySet();
+    static final Set<Long> WATCHING_POSTS = ConcurrentHashMap.newKeySet();
     static final Set<String> SELECTED_TOPICS = ConcurrentHashMap.newKeySet();
+    static final Map<Integer, Set<Long>> CLUB_MEMBER_IDS = new ConcurrentHashMap<>();
+    static final List<Map<String, Object>> CLUB_INVITES = new CopyOnWriteArrayList<>();
+    static final Map<Integer, List<Map<String, Object>>> CLUB_APPLICATIONS = new ConcurrentHashMap<>();
+    static final List<Map<String, Object>> REPORTS = new CopyOnWriteArrayList<>();
 
+    static final AtomicInteger NEXT_CLUB_ID = new AtomicInteger(10);
     static final AtomicLong NEXT_POST_ID = new AtomicLong(200);
     static final AtomicLong NEXT_REPLY_ID = new AtomicLong(700);
     static final AtomicLong NEXT_INBOX_ID = new AtomicLong(950);
+    static final AtomicLong NEXT_INVITE_ID = new AtomicLong(300);
+    static final AtomicLong NEXT_APP_ID = new AtomicLong(400);
 
     // High-throughput response & media caches (versioned; invalidated atomically on writes)
     static final AtomicLong DATA_VERSION = new AtomicLong(1);
@@ -428,11 +436,39 @@ public class InkframeDevServer {
         MY_EMOJIS.put(postId, ConcurrentHashMap.newKeySet());
     }
 
+    static String nowIso() {
+        return java.time.Instant.now().toString().replace("T", " ").substring(0, 19);
+    }
+
+    static String generateInviteCode(int clubId, String name) {
+        String prefix = (name == null ? "CL" : name.replaceAll("[^A-Za-z]", "").toUpperCase(Locale.ROOT));
+        if (prefix.length() < 2) prefix = (prefix + "CL").substring(0, 2);
+        else prefix = prefix.substring(0, 2);
+        String suffix = String.format("%02X%02d", Math.abs((name + clubId).hashCode()) % 256, clubId % 100);
+        return "INK-" + prefix + suffix;
+    }
+
     static void addClub(int id, String name, String desc, boolean member, String tag) {
+        addClub(id, name, desc, member, false, false, tag);
+    }
+
+    static void addClub(int id, String name, String desc, boolean member, boolean inviteOnly, boolean owner, String tag) {
         Map<String, Object> c = new ConcurrentHashMap<>();
         c.put("id", id); c.put("name", name); c.put("description", desc);
-        c.put("member", member); c.put("inviteOnly", false); c.put("tag", tag);
+        c.put("member", member); c.put("inviteOnly", inviteOnly); c.put("owner", owner);
+        c.put("tag", tag != null && !tag.isEmpty() ? tag : "General");
+        c.put("inviteCode", generateInviteCode(id, name));
+        c.put("createdAt", nowIso());
         c.put("url", "/s/club-" + id);
+        Set<Long> members = ConcurrentHashMap.newKeySet();
+        if (id <= 5) {
+            members.addAll(Arrays.asList(10L, 11L, 12L));
+            if (id % 2 == 0) members.add(13L);
+            if (id == 1 || id == 4 || id == 5) members.add(14L);
+        }
+        if (member) members.add(1L);
+        CLUB_MEMBER_IDS.put(id, members);
+        c.put("membersCount", members.size());
         CLUBS.put(id, c);
     }
 
@@ -452,6 +488,7 @@ public class InkframeDevServer {
         p.put("flair", flair); p.put("title", title); p.put("text", text);
         p.put("likes", likes); p.put("score", likes); p.put("vote", 0); p.put("liked", false);
         p.put("spoiler", spoiler); p.put("membersOnly", false);
+        p.put("createdAt", nowIso());
         if (imageUrl != null) p.put("imageUrl", imageUrl);
         if (videoUrl != null) { p.put("videoUrl", videoUrl); p.put("videoTitle", videoTitle); }
         p.put("url", "/content/perma?id=" + id);
@@ -660,8 +697,9 @@ public class InkframeDevServer {
             // === Remote Digital Bookstore Partner Config & Referral Telemetry ===
             if (path.endsWith("/inkframe/store/config")) {
                 Map<String, Object> cfg = map(
-                    "version", 1,
+                    "version", 2,
                     "digitalOnly", true,
+                    "bookshopAffiliateId", envOrEmpty("INKFRAME_BOOKSHOP_ID"),
                     "libroFmAffiliateId", envOrEmpty("INKFRAME_LIBROFM_ID"),
                     "playBooksPartnerToken", envOrEmpty("INKFRAME_PLAYBOOKS_TOKEN"),
                     "koboAffiliateCode", envOrEmpty("INKFRAME_KOBO_CODE"),
@@ -826,6 +864,25 @@ public class InkframeDevServer {
             }
 
             // === WRITES (invalidate versioned read cache immediately) ===
+            if (path.endsWith("/inkframe/challenges/create") && "POST".equalsIgnoreCase(method)) {
+                String title = form.getOrDefault("title", "").trim();
+                String subtitle = form.getOrDefault("subtitle", "").trim();
+                String unit = form.getOrDefault("unit", "sessions").trim();
+                int myGoal = Math.max(1, Math.min(365, safeInt(form.get("myGoal"), 5)));
+                int comGoal = Math.max(myGoal * 5, Math.min(100000, safeInt(form.get("communityGoal"), myGoal * 20)));
+                int xpReward = Math.max(50, Math.min(500, safeInt(form.get("xpReward"), 150)));
+                if (title.length() < 3) { sendJsonRaw(ex, 400, map("error", "Challenge title must be at least 3 characters."), false); return; }
+                if (title.length() > 80) title = title.substring(0, 80);
+                if (subtitle.isEmpty()) subtitle = "Community-created weekly reading goal.";
+                if (subtitle.length() > 180) subtitle = subtitle.substring(0, 180);
+                if (unit.isEmpty() || unit.length() > 24) unit = "sessions";
+                String cid = "ch-user-" + System.currentTimeMillis();
+                addChallenge(cid, title, subtitle, unit, 0, comGoal, 0, myGoal, 1, true, xpReward, "Creator");
+                addMeLeaderboardXp(30);
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map("version", 1, "created", true, "challenge", CHALLENGES_BY_ID.get(cid), "csrf", CSRF), acceptsGzip(ex));
+                return;
+            }
             if (path.endsWith("/inkframe/challenges/join") && "POST".equalsIgnoreCase(method)) {
                 String cid = form.getOrDefault("id", "");
                 Map<String, Object> ch = CHALLENGES_BY_ID.get(cid);
@@ -879,11 +936,14 @@ public class InkframeDevServer {
                 String clubName = CLUBS.containsKey(cid) ? CLUBS.get(cid).get("name").toString() : String.valueOf(DAILY_PROMPT.getOrDefault("club", "Community"));
                 String authorName = form.getOrDefault("author", "Alex Reader").trim();
                 if (authorName.isEmpty()) authorName = "Alex Reader";
+                String authorHandle = form.getOrDefault("handle", authorName.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]", "_")).trim();
+                if (authorHandle.isEmpty()) authorHandle = "alex_reader";
                 long pid = NEXT_POST_ID.incrementAndGet();
                 Map<String, Object> created = new ConcurrentHashMap<>();
                 created.put("id", pid); created.put("clubId", cid); created.put("club", clubName);
-                created.put("authorId", 1L); created.put("author", authorName); created.put("handle", "alex_reader");
+                created.put("authorId", 1L); created.put("author", authorName); created.put("handle", authorHandle);
                 created.put("flair", "Daily Prompt");
+                created.put("createdAt", nowIso());
                 created.put("title", String.valueOf(DAILY_PROMPT.getOrDefault("question", "Today's Question")));
                 created.put("text", text);
                 created.put("likes", 1); created.put("score", 1); created.put("vote", 1); created.put("liked", true);
@@ -959,10 +1019,14 @@ public class InkframeDevServer {
                         String noteText = form.getOrDefault("note", "").trim();
                         if (!noteText.isEmpty()) {
                             int noteCh = Math.max(1, ((Number) br.get("myChapter")).intValue());
+                            String noteAuthor = form.getOrDefault("author", "Alex Reader").trim();
+                            if (noteAuthor.isEmpty() || noteAuthor.length() > 40) noteAuthor = "Alex Reader";
+                            String noteHandle = form.getOrDefault("handle", noteAuthor.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]", "_")).trim();
+                            if (noteHandle.isEmpty()) noteHandle = "alex_reader";
                             @SuppressWarnings("unchecked")
                             List<Map<String, Object>> notes = (List<Map<String, Object>>) br.get("chapterNotes");
                             if (notes != null) {
-                                notes.add(0, map("author", "Alex Reader", "handle", "alex_reader", "chapter", noteCh,
+                                notes.add(0, map("author", noteAuthor, "handle", noteHandle, "chapter", noteCh,
                                     "text", noteText.length() > 360 ? noteText.substring(0, 360) : noteText));
                             }
                             addMeLeaderboardXp(25);
@@ -1017,22 +1081,228 @@ public class InkframeDevServer {
                 sendJsonRaw(ex, 200, map("version", 1, "emojis", counts, "myEmojis", new ArrayList<>(mine)), acceptsGzip(ex));
                 return;
             }
+            if (path.endsWith("/inkframe/clubs/join-code") && "POST".equalsIgnoreCase(method)) {
+                String code = form.getOrDefault("code", "").trim().toUpperCase(Locale.ROOT);
+                if (code.isEmpty()) { sendJsonRaw(ex, 400, map("error", "Enter a club invite code."), false); return; }
+                Map<String, Object> matched = null;
+                for (Map<String, Object> c : CLUBS.values()) {
+                    if (code.equalsIgnoreCase(String.valueOf(c.get("inviteCode")))) { matched = c; break; }
+                }
+                if (matched == null) { sendJsonRaw(ex, 404, map("error", "No club matches invite code " + code + "."), false); return; }
+                int cid = ((Number) matched.get("id")).intValue();
+                synchronized (matched) {
+                    matched.put("member", true);
+                    Set<Long> mems = CLUB_MEMBER_IDS.computeIfAbsent(cid, k -> ConcurrentHashMap.newKeySet());
+                    mems.add(1L);
+                    matched.put("membersCount", mems.size());
+                }
+                addMeLeaderboardXp(20);
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map("version", 1, "joined", true, "club", clubSummary(matched), "csrf", CSRF), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/clubs/invites/respond") && "POST".equalsIgnoreCase(method)) {
+                long invId = safeLong(form.get("id"), -1L);
+                String decision = form.getOrDefault("decision", "accept").trim().toLowerCase(Locale.ROOT);
+                Map<String, Object> inv = null;
+                for (Map<String, Object> item : CLUB_INVITES) {
+                    if (Objects.equals(item.get("id"), invId)) { inv = item; break; }
+                }
+                if (inv == null) { sendJsonRaw(ex, 404, map("error", "invite-not-found"), false); return; }
+                boolean accept = "accept".equals(decision);
+                inv.put("status", accept ? "accepted" : "declined");
+                int cid = ((Number) inv.get("clubId")).intValue();
+                Map<String, Object> club = CLUBS.get(cid);
+                if (accept && club != null) {
+                    synchronized (club) {
+                        club.put("member", true);
+                        Set<Long> mems = CLUB_MEMBER_IDS.computeIfAbsent(cid, k -> ConcurrentHashMap.newKeySet());
+                        mems.add(1L);
+                        club.put("membersCount", mems.size());
+                    }
+                    addMeLeaderboardXp(20);
+                }
+                for (Map<String, Object> n : INBOX) {
+                    if (Objects.equals(n.get("inviteId"), invId)) n.put("seen", true);
+                }
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map("version", 1, "decision", accept ? "accepted" : "declined",
+                    "club", club != null ? clubSummary(club) : null, "csrf", CSRF), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/clubs/invites")) {
+                serveCachedJson(ex, "club-invites", () -> map("version", 1, "invites", new ArrayList<>(CLUB_INVITES), "csrf", CSRF));
+                return;
+            }
+            if (path.endsWith("/inkframe/clubs/invite") && "POST".equalsIgnoreCase(method)) {
+                int cid = safeInt(form.getOrDefault("clubId", form.get("id")), -1);
+                Map<String, Object> club = CLUBS.get(cid);
+                if (club == null) { sendJsonRaw(ex, 404, map("error", "club-not-found"), false); return; }
+                long personId = safeLong(form.get("personId"), -1L);
+                String recipient = form.getOrDefault("recipient", "").trim();
+                String inviter = form.getOrDefault("inviter", "Alex Reader").trim();
+                if (inviter.isEmpty()) inviter = "Alex Reader";
+                String targetName = recipient;
+                if (personId > 0 && PEOPLE.containsKey(personId)) {
+                    targetName = String.valueOf(PEOPLE.get(personId).get("name"));
+                    // Add invited person to pending or member list so club feels alive
+                    Set<Long> mems = CLUB_MEMBER_IDS.computeIfAbsent(cid, k -> ConcurrentHashMap.newKeySet());
+                    mems.add(personId);
+                    club.put("membersCount", mems.size());
+                }
+                if (targetName.isEmpty()) targetName = "Guest Reader";
+                long invId = NEXT_INVITE_ID.incrementAndGet();
+                String code = String.valueOf(club.get("inviteCode"));
+                String clubName = String.valueOf(club.get("name"));
+                Map<String, Object> inv = new ConcurrentHashMap<>();
+                inv.put("id", invId);
+                inv.put("clubId", cid);
+                inv.put("clubName", clubName);
+                inv.put("code", code);
+                inv.put("invitedPersonId", personId > 0 ? personId : 0L);
+                inv.put("invitedName", targetName);
+                inv.put("invitedBy", inviter);
+                inv.put("status", "pending");
+                inv.put("createdAt", nowIso());
+                CLUB_INVITES.add(0, inv);
+
+                Map<String, Object> notif = inbox(NEXT_INBOX_ID.incrementAndGet(),
+                    "Club invite sent · c/" + clubName,
+                    inviter + " invited " + targetName + " (Code: " + code + ")",
+                    false, nowIso(), null, null);
+                notif.put("kind", "club-invite");
+                notif.put("inviteId", invId);
+                notif.put("clubId", cid);
+                notif.put("inviteCode", code);
+                INBOX.add(0, notif);
+                addMeLeaderboardXp(15);
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map("version", 1, "invited", true, "invite", inv, "inviteCode", code, "csrf", CSRF), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/membership/applications")) {
+                int cid = safeInt(q.getOrDefault("id", form.get("id")), 1);
+                List<Map<String, Object>> apps = CLUB_APPLICATIONS.computeIfAbsent(cid, k -> new CopyOnWriteArrayList<>());
+                if ("POST".equalsIgnoreCase(method)) {
+                    long appId = safeLong(form.get("application"), -1L);
+                    String decision = form.getOrDefault("decision", "approve").trim().toLowerCase(Locale.ROOT);
+                    Map<String, Object> found = null;
+                    for (Map<String, Object> a : apps) {
+                        if (Objects.equals(a.get("id"), appId)) { found = a; break; }
+                    }
+                    if (found != null) {
+                        apps.remove(found);
+                        Map<String, Object> club = CLUBS.get(cid);
+                        if ("approve".equals(decision) && club != null) {
+                            long uid = safeLong(String.valueOf(found.getOrDefault("userId", "1")), 1L);
+                            Set<Long> mems = CLUB_MEMBER_IDS.computeIfAbsent(cid, k -> ConcurrentHashMap.newKeySet());
+                            mems.add(uid);
+                            if (uid == 1L) club.put("member", true);
+                            club.put("membersCount", mems.size());
+                            INBOX.add(0, inbox(NEXT_INBOX_ID.incrementAndGet(),
+                                "Membership approved · c/" + club.get("name"),
+                                found.get("name") + " joined c/" + club.get("name"),
+                                false, nowIso(), null, null));
+                        }
+                        invalidateReadCache();
+                    }
+                    sendJsonRaw(ex, 200, map("version", 1, "decision", decision, "clubId", cid, "csrf", CSRF), acceptsGzip(ex));
+                    return;
+                }
+                serveCachedJson(ex, "apps:" + cid, () -> map("version", 1, "applications", new ArrayList<>(apps), "next", null, "csrf", CSRF));
+                return;
+            }
             if (path.endsWith("/inkframe/membership")) {
                 int cid = safeInt(form.get("id"), 1);
-                boolean join = "1".equals(form.get("member")) || "join".equals(form.get("action"));
-                if (CLUBS.containsKey(cid)) CLUBS.get(cid).put("member", join);
+                String action = form.getOrDefault("action", "").trim().toLowerCase(Locale.ROOT);
+                boolean wantJoin = "1".equals(form.get("member")) || "join".equals(action) || "apply".equals(action);
+                Map<String, Object> club = CLUBS.get(cid);
+                boolean memberNow = false;
+                boolean appPending = false;
+                if (club != null) {
+                    boolean inviteOnly = Boolean.TRUE.equals(club.get("inviteOnly"));
+                    boolean owner = Boolean.TRUE.equals(club.get("owner"));
+                    boolean alreadyMember = Boolean.TRUE.equals(club.get("member"));
+                    if (wantJoin && inviteOnly && !owner && !alreadyMember) {
+                        String applicant = form.getOrDefault("author", "Alex Reader").trim();
+                        if (applicant.isEmpty()) applicant = "Alex Reader";
+                        String msg = form.getOrDefault("message", "Would love to join this reading club!").trim();
+                        List<Map<String, Object>> apps = CLUB_APPLICATIONS.computeIfAbsent(cid, k -> new CopyOnWriteArrayList<>());
+                        long aid = NEXT_APP_ID.incrementAndGet();
+                        apps.add(0, map("id", aid, "userId", 1L, "name", applicant, "message", msg, "createdAt", nowIso()));
+                        appPending = true;
+                        memberNow = false;
+                    } else {
+                        synchronized (club) {
+                            club.put("member", wantJoin);
+                            Set<Long> mems = CLUB_MEMBER_IDS.computeIfAbsent(cid, k -> ConcurrentHashMap.newKeySet());
+                            if (wantJoin) mems.add(1L); else mems.remove(1L);
+                            club.put("membersCount", mems.size());
+                            memberNow = wantJoin;
+                        }
+                    }
+                }
                 invalidateReadCache();
-                sendJsonRaw(ex, 200, map("version", 1, "member", join), acceptsGzip(ex));
+                sendJsonRaw(ex, 200, map("version", 1, "member", memberNow, "applicationPending", appPending, "csrf", CSRF), acceptsGzip(ex));
                 return;
             }
             if (path.endsWith("/inkframe/watch")) {
+                long pid = safeLong(form.get("id"), -1L);
                 boolean watching = "1".equals(form.get("watch"));
+                if (pid > 0) {
+                    if (watching) WATCHING_POSTS.add(pid); else WATCHING_POSTS.remove(pid);
+                    invalidateReadCache();
+                }
                 sendJsonRaw(ex, 200, map("version", 1, "watching", watching), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/reports") && "POST".equalsIgnoreCase(method)) {
+                long pid = safeLong(form.get("id"), -1L);
+                long rid = safeLong(form.get("reply"), -1L);
+                String reason = form.getOrDefault("reason", "spam_or_offtopic").trim();
+                String note = form.getOrDefault("note", "").trim();
+                REPORTS.add(map("postId", pid, "replyId", rid, "reason", reason, "note", note, "createdAt", nowIso()));
+                sendJsonRaw(ex, 200, map("version", 1, "reported", true, "csrf", CSRF), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/posts/delete") && "POST".equalsIgnoreCase(method)) {
+                long pid = safeLong(form.get("id"), -1L);
+                Map<String, Object> p = POSTS_BY_ID.get(pid);
+                if (p == null) { sendJsonRaw(ex, 404, map("error", "post-not-found"), false); return; }
+                long authorId = ((Number) p.getOrDefault("authorId", 0L)).longValue();
+                if (authorId != 1L) { sendJsonRaw(ex, 403, map("error", "You can only delete your own posts."), false); return; }
+                POSTS_BY_ID.remove(pid);
+                POSTS.removeIf(item -> Objects.equals(item.get("id"), pid));
+                POLLS.remove(pid);
+                BUDDY_READS.remove(pid);
+                SAVED.remove(pid);
+                REPLIES.remove(pid);
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map("version", 1, "deleted", true, "id", pid), acceptsGzip(ex));
                 return;
             }
             if (path.endsWith("/inkframe/reactions")) {
                 long pid = safeLong(form.get("id"), 35L);
-                int dir = Math.max(-1, Math.min(1, safeInt(form.get("vote"), 1)));
+                long rid = safeLong(form.get("reply"), -1L);
+                String rawVote = form.containsKey("vote") ? form.get("vote") : form.getOrDefault("liked", "1");
+                int dir = Math.max(-1, Math.min(1, safeInt(rawVote, 1)));
+                if (rid > 0) {
+                    List<Map<String, Object>> reps = REPLIES.getOrDefault(pid, Collections.emptyList());
+                    for (Map<String, Object> r : reps) {
+                        if (Objects.equals(r.get("id"), rid)) {
+                            synchronized (r) {
+                                int base = ((Number) r.getOrDefault("likes", 1)).intValue();
+                                r.put("vote", dir);
+                                r.put("liked", dir == 1);
+                                r.put("score", base + dir);
+                            }
+                            invalidateReadCache();
+                            sendJsonRaw(ex, 200, map("version", 1, "likes", ((Number) r.get("likes")).intValue() + (dir == 1 ? 1 : 0),
+                                "score", r.get("score"), "vote", dir, "liked", dir == 1), acceptsGzip(ex));
+                            return;
+                        }
+                    }
+                }
                 Map<String, Object> p = POSTS_BY_ID.get(pid);
                 if (p != null) {
                     int base = ((Number) p.get("likes")).intValue();
@@ -1046,25 +1316,67 @@ public class InkframeDevServer {
             }
             if (path.endsWith("/inkframe/publishing")) {
                 int cid = safeInt(form.get("club"), 1);
-                String title = form.getOrDefault("title", "New discussion");
-                String msg = form.getOrDefault("text", form.getOrDefault("message", ""));
+                String title = form.getOrDefault("title", "New discussion").trim();
+                String msg = form.getOrDefault("text", form.getOrDefault("message", "")).trim();
+                if (title.isEmpty()) title = "New discussion";
                 String clubName = CLUBS.containsKey(cid) ? CLUBS.get(cid).get("name").toString() : "Comics & Manga";
                 long pid = NEXT_POST_ID.incrementAndGet();
                 Map<String, Object> created = new ConcurrentHashMap<>();
-                String flair = form.getOrDefault("flair", "Community Post").trim();
-                if (flair.isEmpty() || flair.length() > 28) flair = "Community Post";
+                String flair = form.getOrDefault("flair", "Discussion").trim();
+                if (flair.isEmpty() || flair.length() > 28) flair = "Discussion";
                 String authorName = form.getOrDefault("author", "Alex Reader").trim();
                 if (authorName.isEmpty() || authorName.length() > 40) authorName = "Alex Reader";
+                String authorHandle = form.getOrDefault("handle", authorName.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]", "_")).trim();
+                if (authorHandle.isEmpty()) authorHandle = "alex_reader";
                 created.put("id", pid); created.put("clubId", cid); created.put("club", clubName);
-                created.put("authorId", 1L); created.put("author", authorName); created.put("handle", "alex_reader");
+                created.put("authorId", 1L); created.put("author", authorName); created.put("handle", authorHandle);
                 created.put("flair", flair); created.put("title", title); created.put("text", msg);
-                created.put("likes", 1); created.put("score", 1); created.put("vote", 0); created.put("liked", false);
+                created.put("likes", 1); created.put("score", 1); created.put("vote", 1); created.put("liked", true);
                 created.put("spoiler", "1".equals(form.get("spoiler"))); created.put("membersOnly", "members".equals(form.get("audience")));
+                created.put("createdAt", nowIso());
                 created.put("url", "/content/perma?id=" + pid);
+
+                // Optional Poll attachment created by user
+                String pollQ = form.getOrDefault("pollQuestion", "").trim();
+                String pollOptsRaw = form.getOrDefault("pollOptions", "").trim();
+                if (!pollQ.isEmpty() && !pollOptsRaw.isEmpty()) {
+                    List<String> labels = new ArrayList<>();
+                    for (String part : pollOptsRaw.split("\\|\\||\\r?\\n")) {
+                        String trimmed = part.trim();
+                        if (!trimmed.isEmpty() && labels.size() < 6) labels.add(trimmed.length() > 80 ? trimmed.substring(0, 80) : trimmed);
+                    }
+                    if (labels.size() >= 2) {
+                        int[] zeros = new int[labels.size()];
+                        addPoll(pid, pollQ.length() > 120 ? pollQ.substring(0, 120) : pollQ, labels, zeros);
+                        if ("Discussion".equals(flair)) created.put("flair", "Poll");
+                    }
+                }
+
+                // Optional Buddy Read attachment created by user
+                String brBook = form.getOrDefault("buddyBook", "").trim();
+                if (!brBook.isEmpty()) {
+                    int totalCh = Math.max(1, Math.min(200, safeInt(form.get("buddyTotalChapters"), 12)));
+                    int targetCh = Math.max(1, Math.min(totalCh, safeInt(form.get("buddyTargetChapter"), Math.max(1, totalCh / 2))));
+                    String milestone = form.getOrDefault("buddyMilestoneNote", "").trim();
+                    if (milestone.isEmpty()) milestone = "Milestone Ch. " + targetCh + " unlocked! Share your spoiler-safe thoughts below.";
+                    Map<String, Object> br = new ConcurrentHashMap<>();
+                    br.put("bookTitle", brBook.length() > 100 ? brBook.substring(0, 100) : brBook);
+                    br.put("totalChapters", totalCh);
+                    br.put("targetChapter", targetCh);
+                    br.put("participants", 1);
+                    br.put("joined", true);
+                    br.put("myChapter", 1);
+                    br.put("milestoneNote", milestone.length() > 240 ? milestone.substring(0, 240) : milestone);
+                    br.put("chapterNotes", new CopyOnWriteArrayList<Map<String, Object>>());
+                    BUDDY_READS.put(pid, br);
+                    if ("Discussion".equals(flair)) created.put("flair", "Buddy Read");
+                }
+
                 POSTS_BY_ID.put(pid, created);
                 POSTS.add(0, created);
+                addMeLeaderboardXp(30);
                 invalidateReadCache();
-                sendJsonRaw(ex, 200, map("version", 1, "created", true, "id", pid, "csrf", CSRF), acceptsGzip(ex));
+                sendJsonRaw(ex, 200, map("version", 1, "created", true, "id", pid, "post", postCard(created), "csrf", CSRF), acceptsGzip(ex));
                 return;
             }
 
@@ -1076,7 +1388,18 @@ public class InkframeDevServer {
                 String cacheKey = "feed:" + sort + ":" + before;
                 final Long fBefore = before;
                 serveCachedJson(ex, cacheKey, () -> {
-                    List<Map<String, Object>> sorted = new ArrayList<>(POSTS);
+                    List<Map<String, Object>> filtered = new ArrayList<>();
+                    for (Map<String, Object> p : POSTS) {
+                        long aid = ((Number) p.getOrDefault("authorId", 0L)).longValue();
+                        if (BLOCKED.contains(aid)) continue;
+                        int cid = ((Number) p.getOrDefault("clubId", 0)).intValue();
+                        Map<String, Object> club = CLUBS.get(cid);
+                        Map<String, Object> person = PEOPLE.get(aid);
+                        boolean inJoinedClub = club != null && Boolean.TRUE.equals(club.get("member"));
+                        boolean fromFollowed = person != null && Boolean.TRUE.equals(person.get("following"));
+                        if (aid == 1L || inJoinedClub || fromFollowed) filtered.add(p);
+                    }
+                    List<Map<String, Object>> sorted = filtered.isEmpty() ? new ArrayList<>(POSTS) : filtered;
                     if ("hot".equals(sort) || "top".equals(sort)) {
                         sorted.sort((a, b) -> Integer.compare(((Number) b.get("score")).intValue(), ((Number) a.get("score")).intValue()));
                     }
@@ -1144,26 +1467,80 @@ public class InkframeDevServer {
                 int cid = safeInt(q.get("id"), 1);
                 serveCachedJson(ex, "club-posts:" + cid, () -> {
                     Map<String, Object> club = CLUBS.getOrDefault(cid, CLUBS.get(1));
+                    boolean isMember = Boolean.TRUE.equals(club.get("member"));
+                    boolean isInviteOnly = Boolean.TRUE.equals(club.get("inviteOnly"));
+                    boolean isOwner = Boolean.TRUE.equals(club.get("owner"));
+                    List<Map<String, Object>> apps = CLUB_APPLICATIONS.getOrDefault(cid, Collections.emptyList());
+                    boolean appPending = false;
+                    for (Map<String, Object> a : apps) {
+                        if (Objects.equals(a.get("userId"), 1L)) { appPending = true; break; }
+                    }
                     List<Map<String, Object>> list = new ArrayList<>();
                     for (Map<String, Object> p : POSTS) if (Objects.equals(p.get("clubId"), cid) && list.size() < 18) list.add(postCard(p));
-                    return map("version", 1, "posts", list, "next", null, "csrf", CSRF,
+                    return map("version", 1, "club", clubSummary(club), "posts", list, "next", null, "csrf", CSRF,
                         "moderationUrl", null, "mutedClubs", Collections.emptyList(),
-                        "membership", map("member", club.get("member"), "canJoin", !Boolean.TRUE.equals(club.get("member")),
-                            "canLeave", Boolean.TRUE.equals(club.get("member")), "canApply", false, "applicationPending", false, "canReview", false),
+                        "membership", map("member", isMember, "canJoin", !isMember && !isInviteOnly,
+                            "canLeave", isMember && !isOwner, "canApply", !isMember && isInviteOnly && !appPending,
+                            "applicationPending", appPending, "canReview", isOwner),
                         "canViewMembers", true,
-                        "composer", map("public", true, "publicLabel", "Public", "titleRequired", false, "spoilers", true, "topicRequired", false, "topics", Collections.emptyList()));
+                        "pendingApplicationsCount", apps.size(),
+                        "composer", isMember ? map("public", true, "publicLabel", "Public", "titleRequired", false, "spoilers", true, "topicRequired", false, "topics", Collections.emptyList()) : null);
                 });
                 return;
             }
             if (path.endsWith("/inkframe/clubs/members")) {
-                serveCachedJson(ex, "club-members", () -> {
+                int cid = safeInt(q.get("id"), 1);
+                serveCachedJson(ex, "club-members:" + cid, () -> {
+                    Set<Long> memIds = CLUB_MEMBER_IDS.getOrDefault(cid, Collections.emptySet());
+                    Map<String, Object> club = CLUBS.get(cid);
+                    boolean isOwner = club != null && Boolean.TRUE.equals(club.get("owner"));
                     List<Map<String, Object>> list = new ArrayList<>();
-                    for (Map<String, Object> p : PEOPLE.values()) list.add(personRow(p));
-                    return map("version", 1, "people", list, "next", null, "csrf", CSRF);
+                    if (memIds.contains(1L)) {
+                        list.add(map("id", 1L, "name", "Alex Reader (You)", "handle", "alex_reader", "url", "/u/alex_reader",
+                            "following", false, "mutualClubs", CLUBS.size(), "canBlock", false, "canFollow", false,
+                            "role", isOwner ? "Owner" : "Member"));
+                    }
+                    for (Map<String, Object> p : PEOPLE.values()) {
+                        long pid = ((Number) p.get("id")).longValue();
+                        if (memIds.isEmpty() || memIds.contains(pid)) {
+                            Map<String, Object> row = new LinkedHashMap<>(personRow(p));
+                            row.put("role", "Member");
+                            list.add(row);
+                        }
+                    }
+                    List<Map<String, Object>> androidMembers = new ArrayList<>();
+                    for (Map<String, Object> p : list) {
+                        androidMembers.add(map("author", p.get("name"),
+                            "authorProfile", map("id", p.get("id"), "url", p.get("url"))));
+                    }
+                    return map("version", 1, "people", list, "members", androidMembers,
+                        "inviteCode", club != null ? club.get("inviteCode") : "", "next", null, "csrf", CSRF);
                 });
                 return;
             }
             if (path.endsWith("/inkframe/clubs")) {
+                if ("POST".equalsIgnoreCase(method)) {
+                    String name = form.getOrDefault("name", "").trim();
+                    String desc = form.getOrDefault("description", "").trim();
+                    String tag = form.getOrDefault("tag", "General").trim();
+                    boolean inviteOnly = "1".equals(form.get("inviteOnly")) || "true".equalsIgnoreCase(form.get("inviteOnly"));
+                    if (name.length() < 3) { sendJsonRaw(ex, 400, map("error", "Club name must be at least 3 characters."), false); return; }
+                    if (name.length() > 60) name = name.substring(0, 60);
+                    if (desc.isEmpty()) desc = "Reader-created Inkframe club.";
+                    if (desc.length() > 280) desc = desc.substring(0, 280);
+                    int cid = NEXT_CLUB_ID.incrementAndGet();
+                    addClub(cid, name, desc, true, inviteOnly, true, tag);
+                    Map<String, Object> club = CLUBS.get(cid);
+                    // Seed an optional starter pending application on invite-only clubs? No — keep it real (0 fake requests)!
+                    INBOX.add(0, inbox(NEXT_INBOX_ID.incrementAndGet(),
+                        "Created club c/" + name,
+                        "Share invite code " + club.get("inviteCode") + " to invite friends!",
+                        false, nowIso(), null, null));
+                    addMeLeaderboardXp(40);
+                    invalidateReadCache();
+                    sendJsonRaw(ex, 200, map("version", 1, "created", true, "club", clubSummary(club), "csrf", CSRF), acceptsGzip(ex));
+                    return;
+                }
                 String kw = q.getOrDefault("keyword", "").toLowerCase(Locale.ROOT);
                 serveCachedJson(ex, "clubs:" + kw, () -> {
                     List<Map<String, Object>> list = new ArrayList<>();
@@ -1171,9 +1548,13 @@ public class InkframeDevServer {
                     Collections.sort(ids);
                     for (Integer id : ids) {
                         Map<String, Object> c = CLUBS.get(id);
-                        if (kw.isEmpty() || c.get("name").toString().toLowerCase(Locale.ROOT).contains(kw)) list.add(c);
+                        if (kw.isEmpty() || c.get("name").toString().toLowerCase(Locale.ROOT).contains(kw)
+                            || String.valueOf(c.getOrDefault("tag", "")).toLowerCase(Locale.ROOT).contains(kw)
+                            || String.valueOf(c.getOrDefault("description", "")).toLowerCase(Locale.ROOT).contains(kw)) {
+                            list.add(clubSummary(c));
+                        }
                     }
-                    return map("version", 1, "clubs", list, "next", null);
+                    return map("version", 1, "clubs", list, "next", null, "csrf", CSRF);
                 });
                 return;
             }
@@ -1246,15 +1627,19 @@ public class InkframeDevServer {
             if (path.endsWith("/inkframe/discussion")) {
                 long pid = safeLong(q.getOrDefault("id", form.get("id")), 35L);
                 if ("POST".equalsIgnoreCase(method)) {
-                    String msg = form.getOrDefault("message", "").trim();
+                    String msg = form.getOrDefault("message", form.getOrDefault("text", "")).trim();
                     if (!msg.isEmpty()) {
                         long rid = NEXT_REPLY_ID.incrementAndGet();
-                        REPLIES.computeIfAbsent(pid, k -> new CopyOnWriteArrayList<>()).add(reply(rid, 1, "Alex Reader", "alex_reader", msg, 1));
+                        String authorName = form.getOrDefault("author", "Alex Reader").trim();
+                        if (authorName.isEmpty() || authorName.length() > 40) authorName = "Alex Reader";
+                        String authorHandle = form.getOrDefault("handle", authorName.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]", "_")).trim();
+                        if (authorHandle.isEmpty()) authorHandle = "alex_reader";
+                        REPLIES.computeIfAbsent(pid, k -> new CopyOnWriteArrayList<>()).add(reply(rid, 1, authorName, authorHandle, msg, 1));
                         Matcher m = Pattern.compile("@([a-zA-Z0-9_]+)").matcher(msg);
                         while (m.find()) {
                             String mentioned = m.group(1);
                             INBOX.add(0, inbox(NEXT_INBOX_ID.incrementAndGet(), "Mentioned @" + mentioned,
-                                "You called @" + mentioned + " in a discussion", false, "2026-12-15 23:30:00", pid, rid));
+                                authorName + " mentioned @" + mentioned + " in a discussion", false, nowIso(), pid, rid));
                         }
                         invalidateReadCache();
                     }
@@ -1274,7 +1659,7 @@ public class InkframeDevServer {
                         "truncated", false, "membersOnly", post.get("membersOnly"), "attachments", Collections.emptyList());
                     return map("version", 1, "post", postBody, "parent", parentReply,
                         "comments", parentReply != null ? Collections.emptyList() : reps, "next", null,
-                        "csrf", CSRF, "reportCsrf", CSRF, "watchCsrf", CSRF, "replyVoteCsrf", CSRF, "watching", false);
+                        "csrf", CSRF, "reportCsrf", CSRF, "watchCsrf", CSRF, "replyVoteCsrf", CSRF, "watching", WATCHING_POSTS.contains(pid));
                 });
                 return;
             }
@@ -1355,7 +1740,7 @@ public class InkframeDevServer {
             payload = new CachedPayload(bytes, "application/json; charset=utf-8");
             if (READ_CACHE.size() < 512) READ_CACHE.put(fullKey, payload);
         }
-        ex.getResponseHeaders().set("Cache-Control", "private, max-age=15");
+        ex.getResponseHeaders().set("Cache-Control", "private, no-cache");
         sendCachedPayload(ex, payload, acceptsGzip(ex));
     }
 
@@ -1463,24 +1848,34 @@ public class InkframeDevServer {
         try { return s != null ? Double.parseDouble(s.trim()) : def; } catch (Exception e) { return def; }
     }
 
+    static Map<String, Object> clubSummary(Map<String, Object> c) {
+        int cid = ((Number) c.get("id")).intValue();
+        Map<String, Object> out = new LinkedHashMap<>(c);
+        out.put("membersCount", CLUB_MEMBER_IDS.getOrDefault(cid, Collections.emptySet()).size());
+        out.put("pendingApplicationsCount", CLUB_APPLICATIONS.getOrDefault(cid, Collections.emptyList()).size());
+        return out;
+    }
+
     static Map<String, Object> personRow(Map<String, Object> p) {
         return map("id", p.get("id"), "name", p.get("name"), "handle", p.get("handle"), "url", p.get("url"),
-            "following", p.get("following"), "mutualClubs", p.get("mutualClubsCount"),
+            "bio", p.get("bio"), "following", p.get("following"), "mutualClubs", p.get("mutualClubsCount"),
             "canBlock", true, "canFollow", true);
     }
 
     static Map<String, Object> postCard(Map<String, Object> p) {
         long id = ((Number) p.get("id")).longValue();
+        long authorId = ((Number) p.getOrDefault("authorId", 0L)).longValue();
         Map<String, Object> c = new LinkedHashMap<>(p);
         c.put("saved", SAVED.contains(id));
+        c.put("canDelete", authorId == 1L);
         c.put("repliesCount", REPLIES.getOrDefault(id, Collections.emptyList()).size());
         c.put("emojis", EMOJIS.getOrDefault(id, Collections.emptyMap()));
         c.put("myEmojis", new ArrayList<>(MY_EMOJIS.getOrDefault(id, Collections.emptySet())));
         if (POLLS.containsKey(id)) c.put("poll", POLLS.get(id));
         if (BUDDY_READS.containsKey(id)) c.put("buddyRead", BUDDY_READS.get(id));
-        c.put("authorProfile", map("id", p.get("authorId"), "url", "/u/" + p.get("handle")));
+        c.put("authorProfile", map("id", authorId, "url", "/u/" + p.get("handle")));
         c.put("labels", p.get("flair") != null ? Collections.singletonList(p.get("flair")) : Collections.emptyList());
-        c.put("reportReasons", Collections.emptyList());
+        c.put("reportReasons", Arrays.asList("Spam or off-topic", "Unmarked spoilers", "Harassment"));
         c.put("reported", false);
         c.put("canLike", true);
         c.put("canReact", true);
