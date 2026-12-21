@@ -82,6 +82,11 @@ internal object CommunityLinks {
     fun emoji(server: URI): URI = route(server, "inkframe/emoji")
     fun poll(server: URI): URI = route(server, "inkframe/poll")
     fun buddyRead(server: URI): URI = route(server, "inkframe/buddy-read")
+    fun challenges(server: URI): URI = route(server, "inkframe/challenges")
+    fun challengeJoin(server: URI): URI = route(server, "inkframe/challenges/join")
+    fun challengeCheckIn(server: URI): URI = route(server, "inkframe/challenges/checkin")
+    fun promptAnswer(server: URI): URI = route(server, "inkframe/prompt/answer")
+    fun leaderboardSync(server: URI): URI = route(server, "inkframe/leaderboard/sync")
     fun syncProgress(server: URI): URI = route(server, "inkframe/sync/progress")
 
     fun reports(server: URI): URI = route(server, "inkframe/reports")

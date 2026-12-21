@@ -95,6 +95,19 @@ internal class JournalView(
         val year = LocalDate.now().year
         val yearStart = LocalDate.of(year, 1, 1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val completed = history.filter { it.finishedAt >= yearStart }
+        val todayMs = heatmapTotals[LocalDate.now()] ?: 0L
+        val rewards = InkRewardsEngine.snapshot(
+            context = activity,
+            library = library,
+            history = history,
+            completedThisYear = completed.size,
+            yearlyGoal = goal,
+            streak = streak,
+            todayMinutes = (todayMs / 60_000L).toInt(),
+        )
+        addRankAndQuestsHeader(rewards, streak) {
+            render(library, history, week, goal, streak, monthlyRecap, heatmapTotals)
+        }
         val wrappedStats = WrappedStats.compute(library, history, week, goal, year)
         val wrappedCard = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -171,7 +184,7 @@ internal class JournalView(
         }
         content.addView(addonsCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
         if (showingAchievements) {
-            addAchievements(library, history, completed.size, goal, streak)
+            addAchievements(rewards)
             addGoal(completed.size, goal)
             return
         }
@@ -253,8 +266,6 @@ internal class JournalView(
             content.addView(bar, LinearLayout.LayoutParams(-1, activity.dp(8)).apply { topMargin = activity.dp(5) })
         }
     }
-
-    private data class Achievement(val icon: InkIcon, val title: String, val criterion: String, val unlocked: Boolean)
 
     private fun addStreakAndRecap(
         streak: ActivityStreak,
@@ -350,68 +361,101 @@ internal class JournalView(
             .inkShow(DialogPalette.Journal)
     }
 
-    private fun addAchievements(
-        library: List<ShelfEntry>,
-        history: List<JournalEntry>,
-        completed: Int,
-        goal: Int,
+    private fun addRankAndQuestsHeader(
+        rewards: RewardsSnapshot,
         streak: ActivityStreak,
+        onRefresh: () -> Unit,
     ) {
-        val finished = history.filter { it.finishedAt > 0 }
-        val ratedCount = history.count { it.rating > 0 }
-        val distinctMediaKinds = buildSet {
-            if (library.any { !it.ebook && !it.audiobook }) add("comic")
-            if (library.any { it.ebook }) add("book")
-            if (library.any { it.audiobook }) add("audio")
-            if (activity.getSharedPreferences("video-library", Context.MODE_PRIVATE).getStringSet("files", emptySet()).orEmpty().isNotEmpty()) add("video")
-            if (activity.getSharedPreferences("music-library", Context.MODE_PRIVATE).getStringSet("tracks", emptySet()).orEmpty().isNotEmpty()) add("music")
-            if (PodcastStore(activity).loadShows().isNotEmpty()) add("podcast")
-            if (RadioStore(activity).loadFavorites().isNotEmpty()) add("radio")
-            if (FeedStore(activity).loadSources().isNotEmpty()) add("feeds")
-            if (KnowledgeVault.loadAll(activity).isNotEmpty()) add("notes")
-        }.size
-        val achievements = listOf(
-            Achievement(InkIcon.PAGES, "First Graphic Novel", "Finish one comic or manga volume.",
-                finished.any { it.kind == ActivityJournal.COMIC || it.kind == ActivityJournal.MANGA }),
-            Achievement(InkIcon.BOOK, "Bookworm", "Finish five books.",
-                finished.count { it.kind == ActivityJournal.BOOK } >= 5),
-            Achievement(InkIcon.HEADPHONES, "Audio Explorer", "Finish five audiobooks.",
-                finished.count { it.kind == ActivityJournal.AUDIOBOOK } >= 5),
-            Achievement(InkIcon.JOURNAL, "Consistent Habit", "Keep a 3-day reading or listening streak.",
-                streak.longestDays >= 3),
-            Achievement(InkIcon.TIMER, "Dedicated Week", "Reach a 7-day active streak.",
-                streak.longestDays >= 7),
-            Achievement(InkIcon.FOLDER, "Omni-Media Curator", "Collect titles across 3 or more media types.",
-                distinctMediaKinds >= 3),
-            Achievement(InkIcon.HEART_FILLED, "Thoughtful Critic", "Rate 3 titles in your reading journal.",
-                ratedCount >= 3),
-            Achievement(InkIcon.SAVED, "Yearly Goal", "Reach your yearly reading goal.",
-                goal > 0 && completed >= goal),
-        )
-        addHeading("Achievements")
-        achievements.chunked(2).forEach { pair ->
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(activity.dp(16), activity.dp(14), activity.dp(16), activity.dp(14))
+            background = activity.surface(JournalColors.hero, 14)
+        }
+        val topRow = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+        topRow.addView(activity.text("Lv ${rewards.rank.current.level}", 12f, HomeStyle.onAccent, "sans-serif-medium").apply {
+            setPadding(activity.dp(8), activity.dp(3), activity.dp(8), activity.dp(3))
+            background = activity.surface(JournalColors.accent, 10)
+        }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = activity.dp(8) })
+        topRow.addView(activity.text(rewards.rank.current.title, 18f, JournalColors.ink, "serif"),
+            LinearLayout.LayoutParams(0, -2, 1f))
+        topRow.addView(activity.text("${rewards.rank.xp} XP", 13f, JournalColors.accent, "sans-serif-medium"))
+        card.addView(topRow)
+
+        val nextLabel = rewards.rank.next?.let { "${rewards.rank.xpForNext} XP to ${it.title}" } ?: "Max Rank Achieved"
+        card.addView(activity.text("$nextLabel · 🔥 ${streak.currentDays}d · 🛡️ ${rewards.streakShields} shield${if (rewards.streakShields == 1) "" else "s"} · 🏆 ${rewards.unlockedCount}/${rewards.achievements.size}",
+            12f, JournalColors.muted), LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(5) })
+
+        val xpBar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = rewards.rank.progressPercent
+            progressTintList = ColorStateList.valueOf(JournalColors.accent)
+            progressBackgroundTintList = ColorStateList.valueOf(JournalColors.background)
+        }
+        card.addView(xpBar, LinearLayout.LayoutParams(-1, activity.dp(6)).apply { topMargin = activity.dp(7) })
+
+        if (!showingAchievements) {
+            card.addView(View(activity).apply { setBackgroundColor(HomeStyle.rule) },
+                LinearLayout.LayoutParams(-1, activity.dp(1)).apply { topMargin = activity.dp(11); bottomMargin = activity.dp(9) })
+            val doneCount = rewards.dailyQuests.count { it.completed }
+            card.addView(activity.text("Today’s Quests ($doneCount/${rewards.dailyQuests.size})", 13f, JournalColors.accent, "sans-serif-medium"))
+            rewards.dailyQuests.forEach { q ->
+                val mark = if (q.completed) "✓" else "○"
+                card.addView(activity.text("$mark ${q.title} (${q.current}/${q.target}) · +${q.xpReward} XP",
+                    12.5f, if (q.completed) JournalColors.ink else JournalColors.muted),
+                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(4) })
+            }
+            if (rewards.chestReady) {
+                card.addView(activity.text("🎁 Unwrap Daily Sweep Chest (+100–150 XP)", 13f, HomeStyle.onAccent, "sans-serif-medium").apply {
+                    gravity = Gravity.CENTER
+                    setPadding(activity.dp(12), activity.dp(9), activity.dp(12), activity.dp(9))
+                    background = activity.pressable(JournalColors.accent, 10)
+                    setOnClickListener {
+                        InkRewardsEngine.claimDailyChest(activity)?.let { (xp, perk) ->
+                            activity.inkNotice("Daily Chest: +$xp XP & $perk!", DialogPalette.Journal, long = true)
+                            onRefresh()
+                        }
+                    }
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(10) })
+            }
+        }
+        content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(10) })
+    }
+
+    private fun addAchievements(rewards: RewardsSnapshot) {
+        addHeading("Achievements (${rewards.unlockedCount}/${rewards.achievements.size})")
+        rewards.achievements.chunked(2).forEach { pair ->
             val row = LinearLayout(activity)
             pair.forEachIndexed { index, badge ->
+                val hiddenSecret = badge.secret && !badge.unlocked
                 val color = if (badge.unlocked) JournalColors.accent else JournalColors.muted
                 val item = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
-                    setPadding(activity.dp(8), activity.dp(14), activity.dp(8), activity.dp(14))
-                    background = activity.surface(JournalColors.hero, 8)
+                    setPadding(activity.dp(8), activity.dp(12), activity.dp(8), activity.dp(12))
+                    background = activity.surface(JournalColors.hero, 10)
                 }
+                item.addView(activity.text("${if (hiddenSecret) "Secret" else badge.rarity.label} · +${badge.xpReward} XP", 10.5f, color, "sans-serif-medium"))
                 item.addView(ImageView(activity).apply {
                     scaleType = ImageView.ScaleType.CENTER
-                    setImageDrawable(InkIconDrawable(badge.icon, color, activity.dp(25)))
+                    setImageDrawable(InkIconDrawable(badge.icon, color, activity.dp(24)))
                     background = activity.surface(JournalColors.background, 30, color)
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                }, LinearLayout.LayoutParams(activity.dp(49), activity.dp(49)))
-                item.addView(activity.text(badge.title, 19f, JournalColors.ink, "serif").apply {
+                }, LinearLayout.LayoutParams(activity.dp(46), activity.dp(46)).apply { topMargin = activity.dp(6) })
+                item.addView(activity.text(if (hiddenSecret) "??? Secret" else badge.title, 16.5f, JournalColors.ink, "serif").apply {
                     gravity = Gravity.CENTER
-                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(7) })
-                item.addView(activity.text(badge.criterion, 13f, JournalColors.muted).apply { gravity = Gravity.CENTER })
-                item.addView(activity.text(if (badge.unlocked) "Unlocked" else "Locked", 12f, color).apply {
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(6) })
+                item.addView(activity.text(if (hiddenSecret) badge.secretHint else badge.description, 12f, JournalColors.muted).apply { gravity = Gravity.CENTER },
+                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(2) })
+                val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    max = 100
+                    progress = badge.progressPercent
+                    progressTintList = ColorStateList.valueOf(color)
+                    progressBackgroundTintList = ColorStateList.valueOf(JournalColors.background)
+                }
+                item.addView(bar, LinearLayout.LayoutParams(-1, activity.dp(5)).apply { topMargin = activity.dp(6) })
+                item.addView(activity.text(if (badge.unlocked) "Unlocked ✓" else "${badge.current}/${badge.target}", 11.5f, color, "sans-serif-medium").apply {
                     gravity = Gravity.CENTER
-                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(5) })
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(3) })
                 row.addView(item, LinearLayout.LayoutParams(0, -1, 1f).apply {
                     if (index > 0) marginStart = activity.dp(8)
                 })

@@ -4,6 +4,9 @@ import { esc, openModal } from '../config.js';
 import { activitySummary } from '../services/activityClock.js';
 import { getFeedsSummary } from '../services/feedsEngine.js';
 import { openShelfEntry } from '../services/localReader.js?v=3';
+import { getRewardsSnapshot, getSurprisePick } from '../services/rewardsEngine.js';
+import { openDailySparkModal } from './activityView.js?v=3';
+import { getActiveFocusTimer } from './focusAndShelfView.js?v=3';
 import { iconSvg } from '../icons.js?v=3';
 import { applyCurrentAppearance, getState, localShelfFiles } from '../state.js?v=3';
 import { blendHex, readableOn, tileStyleForCategory } from '../theme.js?v=3';
@@ -12,8 +15,11 @@ const WAVEFORM_SVG = `<svg viewBox="0 0 80 60" width="76" height="58" aria-hidde
 
 export function renderHomeView(root) {
   const s = getState();
-  const { streak } = activitySummary();
+  const { streak: rawStreak } = activitySummary();
+  const rw = getRewardsSnapshot();
+  const streak = Math.max(rawStreak, rw.streak);
   const feedsSummary = getFeedsSummary();
+  const focusTimer = getActiveFocusTimer();
   const palette = applyCurrentAppearance();
   const neutralTiles = palette.preset.id === 'MONOCHROME';
 
@@ -60,10 +66,13 @@ export function renderHomeView(root) {
     <h1 class="home-heading">Library</h1>
 
     <div class="ribbon-strip">
-      ${streak > 0 ? `<a class="ribbon-pill highlight" href="#/activity">🔥 ${streak}d streak</a>` : ''}
-      ${s.activity.focusMinutesToday > 0 ? `<a class="ribbon-pill" href="#/focus">⏱ ${s.activity.focusMinutesToday}m focused</a>` : ''}
+      <a class="ribbon-pill highlight" href="#/activity">⭐ Lv ${rw.rank.level} · ${rw.rank.xp} XP</a>
+      ${streak > 0 ? `<a class="ribbon-pill highlight" href="#/activity">🔥 ${streak}d${rw.shields > 0 ? ` · 🛡️${rw.shields}` : ''}</a>` : ''}
+      <a class="ribbon-pill ${rw.dailyQuests.chestReady ? 'highlight' : ''}" href="#/activity">${rw.dailyQuests.chestReady ? '🎁 Chest ready!' : `🎯 ${rw.dailyQuests.completedCount}/${rw.dailyQuests.quests.length} quests`}</a>
+      <button type="button" class="ribbon-pill" id="home-spark-pill">✨ Daily Spark</button>
       <a class="ribbon-pill" href="#/feeds">📰 ${feedsSummary.unreadCount > 0 ? `${feedsSummary.unreadCount} unread` : `${feedsSummary.sourceCount} feeds`}</a>
-      ${s.notes.length > 0 ? `<button type="button" class="ribbon-pill" id="home-notes-pill">✎ ${s.notes.length} notes</button>` : ''}
+      <button type="button" class="ribbon-pill" id="home-surprise-pill">🎲 Surprise</button>
+      ${s.notes.length > 0 ? `<button type="button" class="ribbon-pill" id="home-notes-pill">✎ ${s.notes.length} ${s.notes.length === 1 ? 'note' : 'notes'}</button>` : ''}
     </div>
 
     ${recent ? `
@@ -135,6 +144,13 @@ export function renderHomeView(root) {
       </a>
     </div>
 
+    ${focusTimer ? `
+      <a class="live-focus-pill" href="#/focus" id="home-live-focus">
+        <span id="home-live-focus-text">⏱ Deep Focus · ${focusTimer.clock} left</span>
+        <span class="live-focus-open">Open ›</span>
+      </a>
+    ` : ''}
+
     <!-- EXACT 4-Item Utility Row -->
     <div class="utility-row-4">
       <a class="utility-btn" href="#/focus">Focus</a>
@@ -150,6 +166,56 @@ export function renderHomeView(root) {
   root.querySelector('#home-notes-pill')?.addEventListener('click', () => {
     document.getElementById('sticky-fab')?.click();
   });
+  root.querySelector('#home-spark-pill')?.addEventListener('click', () => {
+    openDailySparkModal(() => renderHomeView(root));
+  });
+  root.querySelector('#home-surprise-pill')?.addEventListener('click', () => {
+    let pick = getSurprisePick();
+    openModal({
+      title: '🎲 Surprise Pick',
+      bodyHtml: '<div id="surprise-slot"></div>',
+      onMount(slot, close) {
+        function paintPick() {
+          slot.innerHTML = `
+            <div class="activity-card" style="display:grid;gap:8px;margin-bottom:12px">
+              <strong style="font-size:17px">${esc(pick.label)}</strong>
+              <p style="margin:0;color:var(--muted);font-size:14px">${esc(pick.subtitle)}</p>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px">
+              <button type="button" class="btn btn-secondary btn-sm" id="sp-reroll">🎲 Another</button>
+              <button type="button" class="btn btn-primary btn-sm" id="sp-open">Open ›</button>
+            </div>
+          `;
+          slot.querySelector('#sp-reroll').onclick = () => {
+            const prev = pick.route;
+            for (let i = 0; i < 4; i++) {
+              const candidate = getSurprisePick();
+              if (candidate.route !== prev) { pick = candidate; break; }
+            }
+            paintPick();
+          };
+          slot.querySelector('#sp-open').onclick = () => {
+            close();
+            window.location.hash = pick.route;
+          };
+        }
+        paintPick();
+      },
+    });
+  });
+  if (focusTimer) {
+    const tick = setInterval(() => {
+      const txt = root.querySelector('#home-live-focus-text');
+      if (!txt || !root.isConnected) { clearInterval(tick); return; }
+      const live = getActiveFocusTimer();
+      if (!live) {
+        txt.textContent = '✓ Deep Focus complete!';
+        clearInterval(tick);
+      } else {
+        txt.textContent = `⏱ Deep Focus · ${live.clock} left`;
+      }
+    }, 1000);
+  }
   if (recent) bindRecent(root.querySelector('.continue-hero'), recent);
   root.querySelector('#home-continue-list')?.addEventListener('click', () => {
     openModal({

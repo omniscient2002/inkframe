@@ -338,6 +338,7 @@ internal object StickyNotesAssistant {
                     color = selectedTone.id,
                     location = contextLabel,
                 )
+                InkRewardsEngine.recordEvent(activity, "note", 12)
                 activity.inkNotice("Saved sticky note", DialogPalette.Notes)
             }
             bodyInput.setText("")

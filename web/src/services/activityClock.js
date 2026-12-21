@@ -47,6 +47,7 @@ export function activitySummary(now = new Date()) {
 export function activityClock(kind) {
   let since = null;
   let interval;
+  let pendingRewardMs = 0;
   function flush() {
     if (since === null) return;
     const duration = Math.round(performance.now() - since);
@@ -63,6 +64,14 @@ export function activityClock(kind) {
         totals[kind] = (totals[kind] || 0) + amount;
       }
     });
+    pendingRewardMs += duration;
+    if (pendingRewardMs >= 60000) {
+      const minutes = Math.floor(pendingRewardMs / 60000);
+      pendingRewardMs -= minutes * 60000;
+      if (minutes > 0 && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('inkframe-active-minute', { detail: { minutes, kind } }));
+      }
+    }
   }
   function setActive(active) {
     if (active === (since !== null)) return;

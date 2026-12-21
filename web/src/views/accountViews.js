@@ -3,6 +3,7 @@ import { esc, getApiBaseUrl, openModal, setApiBaseUrl, toast } from '../config.j
 import { iconSvg } from '../icons.js?v=3';
 import { openShelfEntry } from '../services/localReader.js?v=3';
 import { checkBackendHealth } from '../services/api.js?v=3';
+import { getRewardsSnapshot } from '../services/rewardsEngine.js';
 import { getState, localShelfFiles, setAppearance, updateState } from '../state.js?v=3';
 import { COLOR_PRESETS, CUSTOM_ACCENT_SWATCHES } from '../theme.js?v=3';
 
@@ -24,6 +25,12 @@ export function renderProfileView(root) {
 
   function paint() {
     const profile = getState().profile;
+    const rw = getRewardsSnapshot();
+    const rarityOrder = { Obsidian: 4, Gold: 3, Silver: 2, Bronze: 1 };
+    const showcased = rw.achievements
+      .filter((a) => a.unlocked)
+      .sort((a, b) => (rarityOrder[b.rarity] || 0) - (rarityOrder[a.rarity] || 0))
+      .slice(0, 3);
     root.innerHTML = `
       <div class="profile-screen">
         <h1 class="home-heading">Profile</h1>
@@ -36,6 +43,24 @@ export function renderProfileView(root) {
           </div>
           <button type="button" class="profile-action" id="prof-edit-btn">Edit</button>
         </div>
+        <section class="profile-rank-card">
+          <div class="profile-rank-top">
+            <span class="rank-level-pill">Lv ${rw.rank.level}</span>
+            <strong>${esc(rw.rank.title)}</strong>
+            <span class="profile-rank-xp">${rw.rank.xp} XP</span>
+          </div>
+          <div class="rank-xp-track"><div class="rank-xp-fill" style="width:${rw.rank.progressPct}%"></div></div>
+          <div class="profile-rank-meta">
+            <span>🔥 ${rw.streak}d streak</span>
+            <span>🛡️ ${rw.shields} shield${rw.shields === 1 ? '' : 's'}</span>
+            <a href="#/activity?tab=achievements">🏆 ${rw.unlockedCount}/${rw.totalAchievements} badges ›</a>
+          </div>
+          ${showcased.length ? `
+            <div class="profile-badges-row">
+              ${showcased.map((b) => `<a class="profile-badge-chip rarity-${b.rarity.toLowerCase()}" href="#/activity?tab=achievements">${b.secret ? '🗝️' : '🏆'} ${esc(b.title)}</a>`).join('')}
+            </div>
+          ` : ''}
+        </section>
         ${buckets.map(([bucket, title, icon]) => {
           const choices = localShelfFiles[bucket];
           const favorites = (profile.pins?.[bucket] || []).map((id) => choices.find((entry) => entry.id === id)).filter(Boolean);
@@ -202,7 +227,7 @@ export function renderSettingsView(root, onThemeChanged) {
       <div class="settings-sec">Custom Theme Studio</div>
       <div class="settings-row" style="flex-direction:column;align-items:stretch;gap:8px">
         <div class="settings-row-title">Custom Accent Color</div>
-        <div class="chips-row" style="margin:0;padding:0">
+        <div class="chips-row wrap-chips" style="margin:0;padding:0">
           ${CUSTOM_ACCENT_SWATCHES.map((sw) => `
             <button type="button" class="chip ${(s.customAccent || '').toUpperCase() === sw.hex.toUpperCase() ? 'active' : ''}" data-accent-hex="${sw.hex}">
               ${sw.hex ? `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${sw.hex};margin-right:5px;vertical-align:middle"></span>` : ''}${sw.label}
@@ -210,7 +235,7 @@ export function renderSettingsView(root, onThemeChanged) {
           `).join('')}
         </div>
         <div class="settings-row-title" style="margin-top:4px">Heading Typography</div>
-        <div class="chips-row" style="margin:0;padding:0">
+        <div class="chips-row wrap-chips" style="margin:0;padding:0">
           ${[['sans-serif-black', 'Bold Sans'], ['serif', 'Editorial Serif'], ['', 'Theme Default']].map(([val, lbl]) => `
             <button type="button" class="chip ${(s.customHeading || '') === val ? 'active' : ''}" data-head-face="${val}">${lbl}</button>
           `).join('')}

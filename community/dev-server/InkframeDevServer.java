@@ -41,6 +41,10 @@ public class InkframeDevServer {
     static final Map<Long, Set<String>> MY_EMOJIS = new ConcurrentHashMap<>();
     static final Map<Long, Map<String, Object>> POLLS = new ConcurrentHashMap<>();
     static final Map<Long, Map<String, Object>> BUDDY_READS = new ConcurrentHashMap<>();
+    static final List<Map<String, Object>> CHALLENGES = new CopyOnWriteArrayList<>();
+    static final Map<String, Map<String, Object>> CHALLENGES_BY_ID = new ConcurrentHashMap<>();
+    static final List<Map<String, Object>> LEADERBOARD = new CopyOnWriteArrayList<>();
+    static final Map<String, Object> DAILY_PROMPT = new ConcurrentHashMap<>();
     static final Map<String, Map<String, Object>> SYNC_PROGRESS = new ConcurrentHashMap<>();
     static final Map<String, String> KOSYNC_USERS = new ConcurrentHashMap<>();
     static final List<Map<String, Object>> INBOX = new CopyOnWriteArrayList<>();
@@ -284,6 +288,8 @@ public class InkframeDevServer {
         INBOX.add(inbox(903, "Started following you", "Sora Takahashi (@sora_t)", false, "2026-12-14 21:40:00", null, null));
         INBOX.add(inbox(904, "Liked your post", "Maya Lin reacted 🔥 to your discussion", true, "2026-12-14 20:10:00", 35L, null));
 
+        seedEngagementLoops();
+
         KOSYNC_USERS.put("alex_reader", "inkframe");
         putSync("demo-alice-epub-md5", "Alice in Wonderland", 0.42, "Chapter 5 · Advice from a Caterpillar", "Kobo Libra Colour (KOReader)", "kobo-libra-01");
         putSync("demo-planetes-cbz-md5", "Planetes Vol. 1", 0.50, "Chapter 6 · Page 112", "Boox Page E-Ink", "boox-page-01");
@@ -317,7 +323,90 @@ public class InkframeDevServer {
         br.put("joined", joined);
         br.put("myChapter", myChapter);
         br.put("milestoneNote", milestoneNote);
+        List<Map<String, Object>> notes = new CopyOnWriteArrayList<>();
+        notes.add(map("author", "Maya Lin", "handle", "maya_lin", "chapter", Math.max(1, targetChapter - 2),
+            "text", "Opening worldbuilding immediately hooked me — zero wasted panels!"));
+        notes.add(map("author", "Sora Takahashi", "handle", "sora_t", "chapter", targetChapter,
+            "text", milestoneNote));
+        notes.add(map("author", "Devon Brooks", "handle", "devon_b", "chapter", Math.min(totalChapters, targetChapter + 2),
+            "text", "Wait until you reach the twist in Ch. " + Math.min(totalChapters, targetChapter + 2) + " — totally reframes the first arc!"));
+        br.put("chapterNotes", notes);
         BUDDY_READS.put(postId, br);
+    }
+
+    static void seedEngagementLoops() {
+        String[][] prompts = {
+            {"What book, manga, essay, or podcast kept you hooked past midnight recently?", "Drop the title and what pulled you in — spoiler-free!", "2", "Sci-Fi & Fantasy Book Club"},
+            {"Which soundtrack, album, or ambient soundscape puts you in instant deep-focus mode?", "Share your favorite reading or study companion audio.", "4", "Vinyl & Music Lounge"},
+            {"What is one line, idea, or panel from this week that you saved to your notes?", "Short quotes and takeaways welcome!", "1", "Comics & Manga"},
+            {"Audiobook narrator or essayist who instantly elevates anything they touch?", "Tell the club who to listen to or read next.", "3", "Audiobook Listeners"},
+        };
+        int daySlot = (int) (Math.abs(System.currentTimeMillis() / 86_400_000L) % prompts.length);
+        String[] pick = prompts[daySlot];
+        DAILY_PROMPT.put("id", "prompt-" + (System.currentTimeMillis() / 86_400_000L));
+        DAILY_PROMPT.put("question", pick[0]);
+        DAILY_PROMPT.put("hint", pick[1]);
+        DAILY_PROMPT.put("clubId", Integer.parseInt(pick[2]));
+        DAILY_PROMPT.put("club", pick[3]);
+        DAILY_PROMPT.put("answersCount", 18);
+        DAILY_PROMPT.put("answeredByMe", false);
+        DAILY_PROMPT.put("xpReward", 40);
+
+        addChallenge("ch-streak-sprint", "7-Day Reading Sprint", "Log 15+ minutes of reading, listening, or focus each day this week.", "sessions", 412, 600, 1, 7, 64, true, 150, "Sprint Flame");
+        addChallenge("ch-daily-polymath", "Daily Reading Polymath", "Explore stories across Science, Ideas, Technology & World.", "stories", 184, 300, 1, 5, 43, true, 120, "Polymath");
+        addChallenge("ch-buddy-weekender", "Buddy Read & Club Weekender", "Advance a Buddy Read or drop a recommendation in any club.", "check-ins", 96, 150, 0, 3, 29, false, 100, "Club Spark");
+
+        LEADERBOARD.add(leaderRow(12L, "Sora Takahashi", "sora_t", "Lore Master", 7, 1420, 14, 11, false));
+        LEADERBOARD.add(leaderRow(10L, "Maya Lin", "maya_lin", "Polymath Curator", 6, 1185, 11, 9, false));
+        LEADERBOARD.add(leaderRow(14L, "Marcus Chen", "marcus_c", "Shelf Archivist", 5, 890, 8, 8, false));
+        LEADERBOARD.add(leaderRow(11L, "Devon Brooks", "devon_b", "Chapter Keeper", 4, 640, 6, 6, false));
+        LEADERBOARD.add(leaderRow(13L, "Elena Vance", "elena_v", "Ink Apprentice", 3, 410, 4, 5, false));
+        LEADERBOARD.add(leaderRow(1L, "Alex Reader", "alex_reader", "Page Explorer", 2, 220, 2, 3, true));
+    }
+
+    static void addChallenge(String id, String title, String subtitle, String unit, int communityProgress, int communityGoal, int myProgress, int myGoal, int participants, boolean joined, int xpReward, String badgeLabel) {
+        Map<String, Object> ch = new ConcurrentHashMap<>();
+        ch.put("id", id);
+        ch.put("title", title);
+        ch.put("subtitle", subtitle);
+        ch.put("unit", unit);
+        ch.put("communityProgress", communityProgress);
+        ch.put("communityGoal", communityGoal);
+        ch.put("myProgress", myProgress);
+        ch.put("myGoal", myGoal);
+        ch.put("participants", participants);
+        ch.put("joined", joined);
+        ch.put("xpReward", xpReward);
+        ch.put("badgeLabel", badgeLabel);
+        CHALLENGES.add(ch);
+        CHALLENGES_BY_ID.put(id, ch);
+    }
+
+    static Map<String, Object> leaderRow(long id, String name, String handle, String rankTitle, int level, int weeklyXp, int streakDays, int badgesCount, boolean isMe) {
+        Map<String, Object> r = new ConcurrentHashMap<>();
+        r.put("id", id);
+        r.put("name", name);
+        r.put("handle", handle);
+        r.put("rankTitle", rankTitle);
+        r.put("level", level);
+        r.put("weeklyXp", weeklyXp);
+        r.put("streakDays", streakDays);
+        r.put("badgesCount", badgesCount);
+        r.put("isMe", isMe);
+        return r;
+    }
+
+    static void addMeLeaderboardXp(int delta) {
+        if (delta <= 0) return;
+        for (Map<String, Object> row : LEADERBOARD) {
+            if (Boolean.TRUE.equals(row.get("isMe"))) {
+                synchronized (row) {
+                    int xp = ((Number) row.get("weeklyXp")).intValue() + delta;
+                    row.put("weeklyXp", xp);
+                }
+                break;
+            }
+        }
     }
 
     static void addPoll(long postId, String question, List<String> labels, int[] votes) {
@@ -737,6 +826,117 @@ public class InkframeDevServer {
             }
 
             // === WRITES (invalidate versioned read cache immediately) ===
+            if (path.endsWith("/inkframe/challenges/join") && "POST".equalsIgnoreCase(method)) {
+                String cid = form.getOrDefault("id", "");
+                Map<String, Object> ch = CHALLENGES_BY_ID.get(cid);
+                if (ch == null) { sendJsonRaw(ex, 404, map("error", "challenge-not-found"), false); return; }
+                boolean wantJoin = !"0".equals(form.get("join"));
+                synchronized (ch) {
+                    boolean wasJoined = Boolean.TRUE.equals(ch.get("joined"));
+                    if (wantJoin != wasJoined) {
+                        ch.put("joined", wantJoin);
+                        int p = ((Number) ch.get("participants")).intValue();
+                        ch.put("participants", Math.max(0, p + (wantJoin ? 1 : -1)));
+                    }
+                }
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map("version", 1, "challenge", ch), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/challenges/checkin") && "POST".equalsIgnoreCase(method)) {
+                String cid = form.getOrDefault("id", "");
+                Map<String, Object> ch = CHALLENGES_BY_ID.get(cid);
+                if (ch == null) { sendJsonRaw(ex, 404, map("error", "challenge-not-found"), false); return; }
+                boolean completedNow = false;
+                int xpAwarded = 35;
+                synchronized (ch) {
+                    if (!Boolean.TRUE.equals(ch.get("joined"))) {
+                        ch.put("joined", true);
+                        ch.put("participants", ((Number) ch.get("participants")).intValue() + 1);
+                    }
+                    int cur = ((Number) ch.get("myProgress")).intValue();
+                    int goal = ((Number) ch.get("myGoal")).intValue();
+                    if (cur < goal) {
+                        ch.put("myProgress", cur + 1);
+                        ch.put("communityProgress", ((Number) ch.get("communityProgress")).intValue() + 1);
+                        if (cur + 1 >= goal) {
+                            completedNow = true;
+                            xpAwarded = ((Number) ch.get("xpReward")).intValue();
+                        }
+                    } else {
+                        xpAwarded = 15;
+                    }
+                }
+                addMeLeaderboardXp(xpAwarded);
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map("version", 1, "challenge", ch, "completedNow", completedNow, "xpAwarded", xpAwarded), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/prompt/answer") && "POST".equalsIgnoreCase(method)) {
+                String text = form.getOrDefault("text", "").trim();
+                if (text.isEmpty()) { sendJsonRaw(ex, 400, map("error", "empty-answer"), false); return; }
+                int cid = safeInt(form.get("club"), ((Number) DAILY_PROMPT.getOrDefault("clubId", 2)).intValue());
+                String clubName = CLUBS.containsKey(cid) ? CLUBS.get(cid).get("name").toString() : String.valueOf(DAILY_PROMPT.getOrDefault("club", "Community"));
+                String authorName = form.getOrDefault("author", "Alex Reader").trim();
+                if (authorName.isEmpty()) authorName = "Alex Reader";
+                long pid = NEXT_POST_ID.incrementAndGet();
+                Map<String, Object> created = new ConcurrentHashMap<>();
+                created.put("id", pid); created.put("clubId", cid); created.put("club", clubName);
+                created.put("authorId", 1L); created.put("author", authorName); created.put("handle", "alex_reader");
+                created.put("flair", "Daily Prompt");
+                created.put("title", String.valueOf(DAILY_PROMPT.getOrDefault("question", "Today's Question")));
+                created.put("text", text);
+                created.put("likes", 1); created.put("score", 1); created.put("vote", 1); created.put("liked", true);
+                created.put("spoiler", false); created.put("membersOnly", false);
+                created.put("url", "/content/perma?id=" + pid);
+                POSTS_BY_ID.put(pid, created);
+                POSTS.add(0, created);
+                int answers;
+                synchronized (DAILY_PROMPT) {
+                    answers = ((Number) DAILY_PROMPT.getOrDefault("answersCount", 18)).intValue() + 1;
+                    DAILY_PROMPT.put("answersCount", answers);
+                    DAILY_PROMPT.put("answeredByMe", true);
+                }
+                addMeLeaderboardXp(40);
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map("version", 1, "created", true, "id", pid, "answersCount", answers, "xpAwarded", 40, "csrf", CSRF), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/leaderboard/sync") && "POST".equalsIgnoreCase(method)) {
+                String name = form.getOrDefault("name", "").trim();
+                String handle = form.getOrDefault("handle", "").trim();
+                String rankTitle = form.getOrDefault("rankTitle", "").trim();
+                int level = Math.max(1, Math.min(10, safeInt(form.get("level"), 1)));
+                int xp = Math.max(0, safeInt(form.get("xp"), 0));
+                int streakDays = Math.max(0, safeInt(form.get("streakDays"), 0));
+                int badges = Math.max(0, safeInt(form.get("badgesCount"), 0));
+                for (Map<String, Object> row : LEADERBOARD) {
+                    if (Boolean.TRUE.equals(row.get("isMe"))) {
+                        synchronized (row) {
+                            if (!name.isEmpty()) row.put("name", name.length() > 40 ? name.substring(0, 40) : name);
+                            if (!handle.isEmpty()) row.put("handle", handle.length() > 32 ? handle.substring(0, 32) : handle);
+                            if (!rankTitle.isEmpty()) row.put("rankTitle", rankTitle.length() > 40 ? rankTitle.substring(0, 40) : rankTitle);
+                            row.put("level", level);
+                            row.put("weeklyXp", Math.max(((Number) row.get("weeklyXp")).intValue(), xp));
+                            row.put("streakDays", streakDays);
+                            row.put("badgesCount", badges);
+                        }
+                        break;
+                    }
+                }
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map("version", 1, "synced", true), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/challenges")) {
+                serveCachedJson(ex, "challenges", () -> {
+                    List<Map<String, Object>> board = new ArrayList<>(LEADERBOARD);
+                    board.sort((a, b) -> Integer.compare(((Number) b.get("weeklyXp")).intValue(), ((Number) a.get("weeklyXp")).intValue()));
+                    return map("version", 1, "dailyPrompt", new LinkedHashMap<>(DAILY_PROMPT),
+                        "challenges", new ArrayList<>(CHALLENGES), "leaderboard", board, "csrf", CSRF);
+                });
+                return;
+            }
             if (path.endsWith("/inkframe/buddy-read")) {
                 long pid = safeLong(form.get("id"), 28L);
                 Map<String, Object> br = BUDDY_READS.get(pid);
@@ -755,6 +955,17 @@ public class InkframeDevServer {
                             int total = ((Number) br.get("totalChapters")).intValue();
                             int ch = Math.max(0, Math.min(total, safeInt(form.get("chapter"), 0)));
                             br.put("myChapter", ch);
+                        }
+                        String noteText = form.getOrDefault("note", "").trim();
+                        if (!noteText.isEmpty()) {
+                            int noteCh = Math.max(1, ((Number) br.get("myChapter")).intValue());
+                            @SuppressWarnings("unchecked")
+                            List<Map<String, Object>> notes = (List<Map<String, Object>>) br.get("chapterNotes");
+                            if (notes != null) {
+                                notes.add(0, map("author", "Alex Reader", "handle", "alex_reader", "chapter", noteCh,
+                                    "text", noteText.length() > 360 ? noteText.substring(0, 360) : noteText));
+                            }
+                            addMeLeaderboardXp(25);
                         }
                     }
                     invalidateReadCache();
@@ -840,9 +1051,13 @@ public class InkframeDevServer {
                 String clubName = CLUBS.containsKey(cid) ? CLUBS.get(cid).get("name").toString() : "Comics & Manga";
                 long pid = NEXT_POST_ID.incrementAndGet();
                 Map<String, Object> created = new ConcurrentHashMap<>();
+                String flair = form.getOrDefault("flair", "Community Post").trim();
+                if (flair.isEmpty() || flair.length() > 28) flair = "Community Post";
+                String authorName = form.getOrDefault("author", "Alex Reader").trim();
+                if (authorName.isEmpty() || authorName.length() > 40) authorName = "Alex Reader";
                 created.put("id", pid); created.put("clubId", cid); created.put("club", clubName);
-                created.put("authorId", 1L); created.put("author", "Alex Reader"); created.put("handle", "alex_reader");
-                created.put("flair", "Community Post"); created.put("title", title); created.put("text", msg);
+                created.put("authorId", 1L); created.put("author", authorName); created.put("handle", "alex_reader");
+                created.put("flair", flair); created.put("title", title); created.put("text", msg);
                 created.put("likes", 1); created.put("score", 1); created.put("vote", 0); created.put("liked", false);
                 created.put("spoiler", "1".equals(form.get("spoiler"))); created.put("membersOnly", "members".equals(form.get("audience")));
                 created.put("url", "/content/perma?id=" + pid);

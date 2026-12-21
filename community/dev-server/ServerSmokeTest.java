@@ -98,6 +98,23 @@ public class ServerSmokeTest {
         String metBody = readBody(met);
         check(met.getResponseCode() == 200 && metBody.contains("\"rssProxyHits\":") && !metBody.contains("\"rssProxyHits\":0"), "/metrics confirms RSS proxy cache hit >= 1");
 
+        // 8. Community Challenges, Daily Prompt & Leaderboard endpoints
+        HttpURLConnection chGet = req(base + "/inkframe/challenges", "GET", null, null);
+        String chBody = readBody(chGet);
+        check(chGet.getResponseCode() == 200 && chBody.contains("\"dailyPrompt\"") && chBody.contains("\"leaderboard\""), "/inkframe/challenges returns dailyPrompt, challenges & leaderboard");
+
+        HttpURLConnection chCheckin = req(base + "/inkframe/challenges/checkin", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        chCheckin.setDoOutput(true);
+        try (OutputStream os = chCheckin.getOutputStream()) { os.write("id=ch-streak-sprint".getBytes(StandardCharsets.UTF_8)); }
+        String ciBody = readBody(chCheckin);
+        check(chCheckin.getResponseCode() == 200 && ciBody.contains("\"xpAwarded\""), "POST /inkframe/challenges/checkin awards XP");
+
+        HttpURLConnection brNote = req(base + "/inkframe/buddy-read", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        brNote.setDoOutput(true);
+        try (OutputStream os = brNote.getOutputStream()) { os.write("id=28&chapter=6&note=That+EVA+sequence+was+incredible!".getBytes(StandardCharsets.UTF_8)); }
+        String brBody = readBody(brNote);
+        check(brNote.getResponseCode() == 200 && brBody.contains("\"chapterNotes\""), "POST /inkframe/buddy-read saves spoiler-locked chapter note");
+
         System.out.println("ALL_SERVER_SMOKE_TESTS_PASSED=" + passed);
     }
 }

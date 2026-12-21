@@ -78,6 +78,20 @@ internal class ProfileView(
             renderEditor()
         }, LinearLayout.LayoutParams(-2, context.dp(48)))
         content.addView(header, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(14) })
+        val (rank, shields) = InkRewardsEngine.quickSummaryForProfile(context)
+        val rankStrip = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(context.dp(12), context.dp(9), context.dp(12), context.dp(9))
+            background = context.surface(HomeStyle.surface, 10)
+            addView(context.homeText("Lv ${rank.current.level}", 12f, HomeStyle.onAccent, "sans-serif-medium").apply {
+                setPadding(context.dp(8), context.dp(2), context.dp(8), context.dp(2))
+                background = context.surface(HomeStyle.accent, 8)
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = context.dp(8) })
+            addView(context.homeText(rank.current.title, 14f, HomeStyle.ink, "sans-serif-medium"),
+                LinearLayout.LayoutParams(0, -2, 1f))
+            addView(context.homeText("${rank.xp} XP · 🛡️ $shields", 12f, HomeStyle.accent, "sans-serif-medium"))
+        }
+        content.addView(rankStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(10) })
         rule(14)
 
         fun readingShelf(title: String, key: String, choices: List<ShelfEntry>, square: Boolean = false) {

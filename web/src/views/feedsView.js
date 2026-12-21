@@ -38,6 +38,7 @@ import {
   updateFeedsPrefs,
 } from '../services/feedsEngine.js';
 import { addQuickNote } from '../state.js?v=3';
+import { recordRewardEvent } from '../services/rewardsEngine.js';
 
 const PAGE_SIZE = 25;
 const FONT_CYCLE = [16, 18, 21, 24];
@@ -315,6 +316,7 @@ export function renderFeedsView(root, params) {
   async function beginReadingArticle(article) {
     markArticleRead(article.id);
     await recordReadingHistory(article);
+    recordRewardEvent('feed_read');
     const full = (await findArticleById(article.id)) || article;
     openArticleHighlights = await loadArticleHighlights(full.id);
     openArticle = full;
@@ -966,6 +968,7 @@ export function renderFeedsView(root, params) {
       snap = await loadFeedSnapshot();
       openArticle = updated;
       setStatus('');
+      recordRewardEvent('open_full_text');
       toast(`Cached open full article (${extracted.wordCount} words)`);
       paint();
     } catch (err) {
@@ -1082,6 +1085,7 @@ export function renderFeedsView(root, params) {
           const art = visibleCards[Number(btn.dataset.saveArt)];
           const savedNow = await toggleBookmark(art);
           snap = await loadFeedSnapshot();
+          if (savedNow) recordRewardEvent('bookmark');
           toast(savedNow ? 'Saved to Bookmarks' : 'Removed from Bookmarks');
           paint();
         });
@@ -1290,6 +1294,7 @@ export function renderFeedsView(root, params) {
       root.querySelector('#fd-rd-bm')?.addEventListener('click', async () => {
         const savedNow = await toggleBookmark(art);
         snap = await loadFeedSnapshot();
+        if (savedNow) recordRewardEvent('bookmark');
         toast(savedNow ? 'Saved to Bookmarks' : 'Removed from Bookmarks');
         paint();
       });
@@ -1319,6 +1324,7 @@ export function renderFeedsView(root, params) {
       root.querySelector('#fd-rd-epub')?.addEventListener('click', async () => {
         try {
           await saveArticleToBooksShelf(art);
+          recordRewardEvent('save_epub');
           toast(`Saved “${art.title}” to Books shelf!`, 3200);
         } catch (err) {
           toast(err?.message || 'Could not save article to Books shelf.');
@@ -1354,6 +1360,7 @@ export function renderFeedsView(root, params) {
         if (!selectedQuote) return;
         openArticleHighlights = await addArticleHighlight(art.id, { quote: selectedQuote });
         window.getSelection()?.removeAllRanges();
+        recordRewardEvent('note');
         toast('Saved highlight');
         paint();
       });

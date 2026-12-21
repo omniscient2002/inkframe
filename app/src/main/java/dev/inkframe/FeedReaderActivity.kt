@@ -1002,6 +1002,7 @@ internal class FeedReaderActivity : Activity() {
 
     private fun openArticleItem(article: FeedArticle) {
         store.setRead(article.id, true)
+        InkRewardsEngine.recordEvent(this, "feed_read", 15)
         cachedReadIds = cachedReadIds + article.id
         readingStartMs = System.currentTimeMillis()
         if (article.contentHtml.isNotBlank()) {
@@ -1272,6 +1273,7 @@ internal class FeedReaderActivity : Activity() {
                                     isFullText = true,
                                     cachedOffline = true,
                                 )
+                                InkRewardsEngine.recordEvent(this@FeedReaderActivity, "open_full_text", 25)
                                 inkNotice("Cached open full article (${extracted.wordCount} words)", DialogPalette.Feeds)
                                 render()
                             }

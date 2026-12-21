@@ -2116,6 +2116,7 @@ internal class CommunityContentView(
                                 }
                                 currentPoll = currentPoll.copy(options = updatedOpts, myVote = if (prev == opt.id) 0 else opt.id)
                                 renderPoll()
+                                if (prev != opt.id) runCatching { InkRewardsEngine.recordEvent(activity, "community", 15) }
                                 val ep = CommunityLinks.poll(site).toASCIIString()
                                 val cookies = cookiesFor(ep).orEmpty()
                                 worker.submit {
@@ -2159,6 +2160,7 @@ internal class CommunityContentView(
                             val nextJoin = !br.joined
                             br = br.copy(joined = nextJoin, participants = (br.participants + if (nextJoin) 1 else -1).coerceAtLeast(0))
                             renderBuddy()
+                            if (nextJoin) runCatching { InkRewardsEngine.recordEvent(activity, "community", 20) }
                             syncBuddy("id=${post.id}&join=${if (nextJoin) 1 else 0}")
                         }.apply {
                             minHeight = activity.dp(34)
@@ -2185,6 +2187,7 @@ internal class CommunityContentView(
                                 if (br.myChapter < br.totalChapters) {
                                     br = br.copy(myChapter = br.myChapter + 1)
                                     renderBuddy()
+                                    runCatching { InkRewardsEngine.recordEvent(activity, "community", 15) }
                                     syncBuddy("id=${post.id}&chapter=${br.myChapter}")
                                 }
                             }.apply {
@@ -2257,6 +2260,7 @@ internal class CommunityContentView(
                                     counts[emoji] = (counts[emoji] ?: 0) + 1
                                 }
                                 renderEmojis()
+                                if (!wasActive) runCatching { InkRewardsEngine.recordEvent(activity, "community", 10) }
                                 val ep = CommunityLinks.emoji(site).toASCIIString()
                                 val cookies = cookiesFor(ep).orEmpty()
                                 worker.submit {
@@ -2628,6 +2632,7 @@ internal class CommunityContentView(
                 activity.runOnUiThread {
                     if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                     result.fold(onSuccess = {
+                        runCatching { InkRewardsEngine.recordEvent(activity, "community", 25) }
                         dialog.dismiss()
                         refresh()
                     }, onFailure = {
@@ -2821,6 +2826,7 @@ internal class CommunityContentView(
                         !up.isAttachedToWindow) return@runOnUiThread
                     result.fold(onSuccess = {
                         onChanged(it)
+                        if (value != 0) runCatching { InkRewardsEngine.recordEvent(activity, "community", 10) }
                         bindReaction(up, down, post, it, replyId, onChanged)
                     }, onFailure = {
                         if (it is SignInRequired || it is ClubUnavailable) refresh()
@@ -2930,6 +2936,7 @@ internal class CommunityContentView(
                 activity.runOnUiThread {
                     if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                     result.fold(onSuccess = {
+                        runCatching { InkRewardsEngine.recordEvent(activity, "community", 25) }
                         dialog.dismiss()
                         refresh()
                     }, onFailure = {

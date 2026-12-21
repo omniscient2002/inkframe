@@ -1,5 +1,6 @@
 // Draggable Floating Quick Notes Assistant — mirrors Android's StickyNotesAssistant.kt!
 import { esc, openModal, toast } from '../config.js';
+import { recordRewardEvent } from '../services/rewardsEngine.js';
 import { addQuickNote, deleteQuickNote, getState, updateState } from '../state.js?v=3';
 
 const POS_KEY = 'inkframe_sticky_fab_pos_v1';
@@ -142,7 +143,10 @@ export function openQuickNotesDrawer(contextLabel = 'Library') {
               if (note) note.text = val.trim();
             });
             editingId = null;
-          } else addQuickNote(val, contextLabel);
+          } else {
+            addQuickNote(val, contextLabel);
+            recordRewardEvent('note');
+          }
           toast('Note saved.');
           slot.innerHTML = renderHtml();
           bind();
