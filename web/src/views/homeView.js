@@ -2,6 +2,7 @@
 import { CATALOGS } from '../../data/catalogs.js';
 import { esc, openModal } from '../config.js';
 import { activitySummary } from '../services/activityClock.js';
+import { getFeedsSummary } from '../services/feedsEngine.js';
 import { openShelfEntry } from '../services/localReader.js?v=3';
 import { iconSvg } from '../icons.js?v=3';
 import { applyCurrentAppearance, getState, localShelfFiles } from '../state.js?v=3';
@@ -12,6 +13,7 @@ const WAVEFORM_SVG = `<svg viewBox="0 0 80 60" width="76" height="58" aria-hidde
 export function renderHomeView(root) {
   const s = getState();
   const { streak } = activitySummary();
+  const feedsSummary = getFeedsSummary();
   const palette = applyCurrentAppearance();
   const neutralTiles = palette.preset.id === 'MONOCHROME';
 
@@ -29,7 +31,7 @@ export function renderHomeView(root) {
     ],
     [
       { label: 'Radio', icon: 'radio', catIdx: 3, count: 0, route: '#/radio', artUrl: '' },
-      { label: 'Feeds', icon: 'feed', catIdx: 5, count: CATALOGS.feeds.length, route: '#/feeds', artUrl: '' },
+      { label: 'Feeds', icon: 'feed', catIdx: 5, count: feedsSummary.unreadCount > 0 ? feedsSummary.unreadCount : feedsSummary.sourceCount, route: '#/feeds', artUrl: '' },
     ],
   ];
 
@@ -60,7 +62,7 @@ export function renderHomeView(root) {
     <div class="ribbon-strip">
       ${streak > 0 ? `<a class="ribbon-pill highlight" href="#/activity">🔥 ${streak}d streak</a>` : ''}
       ${s.activity.focusMinutesToday > 0 ? `<a class="ribbon-pill" href="#/focus">⏱ ${s.activity.focusMinutesToday}m focused</a>` : ''}
-      <a class="ribbon-pill" href="#/feeds">📰 ${CATALOGS.feeds.length} feeds</a>
+      <a class="ribbon-pill" href="#/feeds">📰 ${feedsSummary.unreadCount > 0 ? `${feedsSummary.unreadCount} unread` : `${feedsSummary.sourceCount} feeds`}</a>
       ${s.notes.length > 0 ? `<button type="button" class="ribbon-pill" id="home-notes-pill">✎ ${s.notes.length} notes</button>` : ''}
     </div>
 

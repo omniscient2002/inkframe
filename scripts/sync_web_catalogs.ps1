@@ -156,20 +156,40 @@ $feedKt = Get-Content (Join-Path $ktDir "DailyReadingEngine.kt") -Raw -Encoding 
 $feeds = @()
 $seenFeeds = @{}
 foreach ($anchor in @("val preloadedSources", "val optionalDirectory")) {
+    $defaultPreloaded = ($anchor -eq "val preloadedSources")
     foreach ($blk in Extract-Calls (Extract-ListBlock $feedKt $anchor) "EssentialFeedPreset") {
         $pillarMatch = [regex]::Match($blk, 'FeedPillar\.(\w+)')
         $pillar = if ($pillarMatch.Success) { $pillarMatch.Groups[1].Value.ToLowerInvariant() } else { "world" }
+        $policyMatch = [regex]::Match($blk, 'FeedContentPolicy\.(\w+)')
+        $policy = if ($policyMatch.Success -and $policyMatch.Groups[1].Value -eq "OPEN_FULL_TEXT") { "open_full_text" } else { "publisher_excerpt" }
+        $weightMatch = [regex]::Match($blk, 'qualityWeight\s*=\s*([0-9]+(?:\.[0-9]+)?)')
+        $minMatch = [regex]::Match($blk, 'typicalReadMinutes\s*=\s*([0-9]+)')
         $a = Parse-NamedArgs $blk
         if ($a["feedUrl"]) {
             $t = $a["title"]; $u = $a["feedUrl"]; $site = $a["siteUrl"]; $note = $a["licenseNote"]
+            $weight = if ($weightMatch.Success) { [double]$weightMatch.Groups[1].Value } else { 1.0 }
+            $readMin = if ($minMatch.Success) { [int]$minMatch.Groups[1].Value } else { 5 }
         } else {
             $s = Parse-PositionalStrings $blk
             if ($s.Count -lt 3) { continue }
             $t = $s[0]; $u = $s[1]; $site = $s[2]; $note = if ($s.Count -ge 4) { $s[3] } else { "" }
+            $tailMatch = [regex]::Match($blk, ',\s*([0-9]+(?:\.[0-9]+)?)\s*,\s*([0-9]+)\s*,\s*(true|false)\s*$')
+            $weight = if ($tailMatch.Success) { [double]$tailMatch.Groups[1].Value } else { 1.0 }
+            $readMin = if ($tailMatch.Success) { [int]$tailMatch.Groups[2].Value } else { 5 }
         }
         if (-not $seenFeeds.ContainsKey($u)) {
             $seenFeeds[$u] = $true
-            $feeds += [ordered]@{ title = $t; feedUrl = $u; siteUrl = $site; pillar = $pillar; licenseNote = $note }
+            $feeds += [ordered]@{
+                title = $t
+                feedUrl = $u
+                siteUrl = $site
+                pillar = $pillar
+                contentPolicy = $policy
+                licenseNote = $note
+                qualityWeight = $weight
+                typicalReadMinutes = $readMin
+                preloadedByDefault = $defaultPreloaded
+            }
         }
     }
 }

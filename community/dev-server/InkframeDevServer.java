@@ -87,6 +87,16 @@ public class InkframeDevServer {
     static final ConcurrentHashMap<String, CachedRss> RSS_PROXY_CACHE = new ConcurrentHashMap<>();
     static final long RSS_CACHE_TTL_MS = 5L * 60_000L;
     static final int RSS_CACHE_MAX_ENTRIES = 256;
+    static final ConcurrentHashMap<String, CachedRss> ARTICLE_PROXY_CACHE = new ConcurrentHashMap<>();
+    static final long ARTICLE_CACHE_TTL_MS = 10L * 60_000L;
+    static final int ARTICLE_CACHE_MAX_ENTRIES = 64;
+    static final Set<String> RESTRICTED_FULL_TEXT_HOSTS = new HashSet<>(Arrays.asList(
+        "economist.com", "wired.com", "technologyreview.com", "nautil.us",
+        "sciencedaily.com", "bbc.co.uk", "bbc.com", "theguardian.com",
+        "spectrum.ieee.org", "nature.com", "newscientist.com", "arstechnica.com",
+        "nytimes.com", "wsj.com", "ft.com", "bloomberg.com",
+        "theatlantic.com", "newyorker.com"
+    ));
     static volatile String corsOrigin = "*";
     static volatile File webRootDir = null;
 
@@ -588,6 +598,12 @@ public class InkframeDevServer {
             // === SSRF-Hardened, Cached, Streaming RSS / Podcast / LibriVox Proxy for Web PWA ===
             if (path.endsWith("/inkframe/proxy/rss")) {
                 handleRssProxy(ex, q.get("url"));
+                return;
+            }
+
+            // === SSRF-Hardened, Publisher-Copyright-Respecting Open-Access Article Proxy ===
+            if (path.endsWith("/inkframe/proxy/article")) {
+                handleArticleProxy(ex, q.get("url"));
                 return;
             }
 
@@ -1394,6 +1410,10 @@ public class InkframeDevServer {
                     current = u.resolve(loc.trim()).toString();
                     continue;
                 }
+                if (code == 401 || code == 403) {
+                    sendJsonRaw(ex, 403, map("error", "publisher-restricted-rss", "upstreamStatus", code), false);
+                    return;
+                }
                 if (code < 200 || code >= 300) {
                     sendJsonRaw(ex, 502, map("error", "upstream-http-" + code), false);
                     return;
@@ -1459,6 +1479,134 @@ public class InkframeDevServer {
             return xml.substring(0, lastCloseEnd) + (atom ? "\n</feed>" : "\n</channel></rss>");
         }
         return xml;
+    }
+
+    static boolean isRestrictedFullTextHost(String host) {
+        if (host == null || host.isBlank()) return true;
+        String lower = host.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("www.")) lower = lower.substring(4);
+        for (String blocked : RESTRICTED_FULL_TEXT_HOSTS) {
+            if (lower.equals(blocked) || lower.endsWith("." + blocked)) return true;
+        }
+        return false;
+    }
+
+    static void handleArticleProxy(HttpExchange ex, String rawUrl) throws IOException {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            sendJsonRaw(ex, 400, map("error", "missing-url"), false);
+            return;
+        }
+        String cleanUrl = rawUrl.trim();
+        URI parsed;
+        try {
+            parsed = new URI(cleanUrl);
+        } catch (Exception e) {
+            sendJsonRaw(ex, 400, map("error", "invalid-url"), false);
+            return;
+        }
+        String scheme = parsed.getScheme();
+        if (scheme == null || (!scheme.equalsIgnoreCase("https") && !scheme.equalsIgnoreCase("http"))) {
+            sendJsonRaw(ex, 400, map("error", "invalid-scheme"), false);
+            return;
+        }
+        if (isRestrictedFullTextHost(parsed.getHost())) {
+            sendJsonRaw(ex, 403, map("error", "restricted-by-publisher"), false);
+            return;
+        }
+        if (!isSafePublicHost(parsed.getHost())) {
+            sendJsonRaw(ex, 403, map("error", "blocked-host"), false);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        CachedRss hit = ARTICLE_PROXY_CACHE.get(cleanUrl);
+        if (hit != null && hit.expiresAtMs > now) {
+            sendRssBytes(ex, hit);
+            return;
+        }
+
+        String current = cleanUrl;
+        HttpURLConnection conn = null;
+        try {
+            for (int hop = 0; hop < 5; hop++) {
+                URI u = new URI(current);
+                if (isRestrictedFullTextHost(u.getHost())) {
+                    sendJsonRaw(ex, 403, map("error", "restricted-by-publisher"), false);
+                    return;
+                }
+                if (!isSafePublicHost(u.getHost())) {
+                    sendJsonRaw(ex, 403, map("error", "blocked-redirect-host"), false);
+                    return;
+                }
+                conn = (HttpURLConnection) u.toURL().openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(12000);
+                conn.setRequestProperty("User-Agent", "InkFrameFeeds/1.0 (+https://inkframe.dev)");
+                conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5");
+                conn.setRequestProperty("Accept-Encoding", "gzip");
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (loc == null || loc.isBlank()) { sendJsonRaw(ex, 502, map("error", "bad-redirect"), false); return; }
+                    current = u.resolve(loc.trim()).toString();
+                    continue;
+                }
+                if (code < 200 || code >= 300) {
+                    sendJsonRaw(ex, 502, map("error", "upstream-http-" + code), false);
+                    return;
+                }
+                String cacheControl = conn.getHeaderField("Cache-Control");
+                String ccLower = cacheControl != null ? cacheControl.toLowerCase(Locale.ROOT) : "";
+                if (ccLower.contains("no-store") || ccLower.contains("private")) {
+                    sendJsonRaw(ex, 403, map("error", "restricted-by-publisher"), false);
+                    return;
+                }
+                String ct = conn.getContentType();
+                String ctLower = ct != null ? ct.toLowerCase(Locale.ROOT) : "";
+                if (!ctLower.isEmpty() && !ctLower.contains("html") && !ctLower.contains("xml") && !ctLower.contains("text/")) {
+                    sendJsonRaw(ex, 415, map("error", "unsupported-media-type"), false);
+                    return;
+                }
+                InputStream rawIn = conn.getInputStream();
+                boolean isGz = "gzip".equalsIgnoreCase(conn.getContentEncoding());
+                InputStream in = isGz ? new GZIPInputStream(rawIn) : rawIn;
+                ByteArrayOutputStream out = new ByteArrayOutputStream(32768);
+                byte[] buf = new byte[16384];
+                int total = 0;
+                int maxBytes = 1536 * 1024;
+                int n;
+                while ((n = in.read(buf)) >= 0) {
+                    int allowed = Math.min(n, maxBytes - total);
+                    if (allowed > 0) { out.write(buf, 0, allowed); total += allowed; }
+                    if (total >= maxBytes) break;
+                }
+                in.close();
+                String html = out.toString(StandardCharsets.UTF_8);
+                String prefixLower = html.substring(0, Math.min(16000, html.length())).toLowerCase(Locale.ROOT);
+                if (prefixLower.contains("noarchive")
+                    || prefixLower.contains("\"isaccessibleforfree\":false")
+                    || prefixLower.contains("\"isaccessibleforfree\": false")
+                    || prefixLower.contains("content=\"paywall\"")) {
+                    sendJsonRaw(ex, 403, map("error", "restricted-by-publisher"), false);
+                    return;
+                }
+                CachedRss cached = new CachedRss(html.getBytes(StandardCharsets.UTF_8), "text/html; charset=utf-8", ARTICLE_CACHE_TTL_MS);
+                if (ARTICLE_PROXY_CACHE.size() >= ARTICLE_CACHE_MAX_ENTRIES) {
+                    ARTICLE_PROXY_CACHE.entrySet().removeIf(e -> e.getValue().expiresAtMs <= now);
+                    if (ARTICLE_PROXY_CACHE.size() >= ARTICLE_CACHE_MAX_ENTRIES) ARTICLE_PROXY_CACHE.clear();
+                }
+                ARTICLE_PROXY_CACHE.put(cleanUrl, cached);
+                sendRssBytes(ex, cached);
+                return;
+            }
+            sendJsonRaw(ex, 502, map("error", "too-many-redirects"), false);
+        } catch (Exception e) {
+            sendJsonRaw(ex, 502, map("error", "article-fetch-failed"), false);
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     static void sendRssBytes(HttpExchange ex, CachedRss rss) throws IOException {

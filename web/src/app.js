@@ -15,7 +15,8 @@ import { renderCommunityView } from './views/communityView.js?v=3';
 import { renderFocusView } from './views/focusAndShelfView.js?v=3';
 import { renderFreeLibraryView } from './views/freeLibraryView.js?v=3';
 import { renderHomeView } from './views/homeView.js?v=3';
-import { renderFeedsView, renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=3';
+import { cleanupFeedsView, getFeedsContextLabel, renderFeedsView } from './views/feedsView.js';
+import { renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=3';
 import {
   renderAudiobooksShelf,
   renderBooksShelf,
@@ -123,7 +124,7 @@ function renderChrome() {
         <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library">${iconSvg('search', 22)}</button>
         <button type="button" class="ink-icon-btn surface" id="tb-import" aria-label="Import">${iconSvg('import', 22)}</button>
       `;
-    } else if (activeId === 'profile' || activeId === 'activity' || activeId === 'community' || activeId === 'videos' || activeId === 'music') {
+    } else if (activeId === 'profile' || activeId === 'activity' || activeId === 'community' || activeId === 'videos' || activeId === 'music' || activeId === 'feeds') {
       topbar.innerHTML = '';
     } else if (route.topLevel) {
       topbar.innerHTML = `
@@ -149,6 +150,7 @@ function renderChrome() {
   if (bottombar) {
     bottombar.classList.toggle('hidden', !route.topLevel);
     playerBar?.classList.toggle('no-bottom-bar', !route.topLevel);
+    document.getElementById('sticky-fab')?.classList.toggle('no-bottom-bar', !route.topLevel);
     const pillClass = presetId === 'COLLECTORS' ? 'pill-style' : '';
     bottombar.innerHTML = DESTINATIONS.map((d) => `
       <a class="dest-btn ${d.id === activeId ? `active ${pillClass}` : ''}" href="${d.hash}" style="text-decoration:none">
@@ -161,6 +163,7 @@ function renderChrome() {
 
 function navigate() {
   const { id, params } = parseHash();
+  if (activeId === 'feeds' && id !== 'feeds') cleanupFeedsView();
   activeId = id;
   renderChrome();
   const root = document.getElementById('view-root');
@@ -208,7 +211,7 @@ async function boot() {
   document.getElementById('global-folder-input').addEventListener('change', importSelection);
 
   initPlayerBar();
-  initStickyNotes(() => ROUTES[activeId]?.title || 'Library');
+  initStickyNotes(() => (activeId === 'feeds' ? getFeedsContextLabel() : (ROUTES[activeId]?.title || 'Library')));
 
   window.addEventListener('hashchange', navigate);
   navigate();

@@ -76,11 +76,15 @@ public class ServerSmokeTest {
         HttpURLConnection feed2 = req(base + "/inkframe/feed?sort=hot", "GET", "If-None-Match", etag);
         check(feed2.getResponseCode() == 304, "/inkframe/feed returns 304 Not Modified on matching ETag");
 
-        // 6. SSRF defense on RSS proxy
+        // 6. SSRF defense on RSS & open-article proxies
         HttpURLConnection ssrf1 = req(base + "/inkframe/proxy/rss?url=" + URLEncoder.encode("http://127.0.0.1:18766/health", "UTF-8"), "GET", null, null);
-        check(ssrf1.getResponseCode() == 403, "SSRF loopback blocked (403)");
+        check(ssrf1.getResponseCode() == 403, "SSRF loopback blocked on /proxy/rss (403)");
         HttpURLConnection ssrf2 = req(base + "/inkframe/proxy/rss?url=" + URLEncoder.encode("http://169.254.169.254/latest/meta-data/", "UTF-8"), "GET", null, null);
-        check(ssrf2.getResponseCode() == 403, "SSRF cloud metadata blocked (403)");
+        check(ssrf2.getResponseCode() == 403, "SSRF cloud metadata blocked on /proxy/rss (403)");
+        HttpURLConnection ssrf3 = req(base + "/inkframe/proxy/article?url=" + URLEncoder.encode("http://127.0.0.1:18766/health", "UTF-8"), "GET", null, null);
+        check(ssrf3.getResponseCode() == 403, "SSRF loopback blocked on /proxy/article (403)");
+        HttpURLConnection paywallBlock = req(base + "/inkframe/proxy/article?url=" + URLEncoder.encode("https://www.economist.com/leaders/test", "UTF-8"), "GET", null, null);
+        check(paywallBlock.getResponseCode() == 403 && readBody(paywallBlock).contains("restricted-by-publisher"), "Restricted publisher host blocked on /proxy/article (403)");
 
         // 7. Live RSS proxy + cache hit verification
         String rssUrl = base + "/inkframe/proxy/rss?url=" + URLEncoder.encode("https://feeds.npr.org/510318/podcast.xml", "UTF-8");

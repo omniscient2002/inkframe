@@ -166,8 +166,39 @@ export function tileStyleForCategory(palette, catIndex) {
   return { fill, fg, marker };
 }
 
+export function resolveAreaPalette(areaIndex, presetId, mode = 'system', oledBlack = false, customAccent = '', customHeading = '') {
+  const base = resolvePalette(presetId, mode, oledBlack, customAccent, customHeading);
+  const marker = base.preset.cats[areaIndex % base.preset.cats.length];
+  const isMono = base.preset.id === 'MONOCHROME';
+  const isColorBlock = base.preset.id === 'COLOR_BLOCK';
+
+  // Exact match to AppPalette.kt PaletteArea.accentFor / background / surface
+  let accent = marker;
+  const toward = base.light ? '#000000' : '#ffffff';
+  const contrastBase = base.light ? '#eceae5' : '#26292e';
+  let guard = 0;
+  while (contrastRatio(accent, contrastBase) < 5.0 && guard++ < 12) {
+    accent = blendHex(accent, toward, 0.16);
+  }
+  const onAccent = readableOn(accent);
+
+  let bg = base.bg;
+  if (!(base.dark && oledBlack) && !isMono) {
+    bg = blendHex(base.bg, marker, isColorBlock ? 0.12 : 0.065);
+  }
+  let surface = base.surface;
+  if (base.dark && oledBlack) {
+    surface = blendHex(base.surface, marker, 0.08);
+  } else if (!isMono) {
+    surface = blendHex(base.surface, marker, 0.10);
+  }
+  const rule = blendHex(bg, base.muted, 0.30);
+  return { ...base, bg, surface, accent, onAccent, rule, marker };
+}
+
 export function applyInkframePalette(presetId, mode = 'system', oledBlack = false, customAccent = '', customHeading = '') {
   const p = resolvePalette(presetId, mode, oledBlack, customAccent, customHeading);
+  const feeds = resolveAreaPalette(5, presetId, mode, oledBlack, customAccent, customHeading);
   const root = document.documentElement.style;
   root.setProperty('--bg', p.bg);
   root.setProperty('--home-tile-radius', (p.preset.tileRadius || 13) + 'px');
@@ -185,6 +216,11 @@ export function applyInkframePalette(presetId, mode = 'system', oledBlack = fals
   root.setProperty('--music', p.preset.cats[3]);
   root.setProperty('--video', p.preset.cats[4]);
   root.setProperty('--feeds', p.preset.cats[5]);
+  root.setProperty('--feeds-bg', feeds.bg);
+  root.setProperty('--feeds-surface', feeds.surface);
+  root.setProperty('--feeds-accent', feeds.accent);
+  root.setProperty('--feeds-on-accent', feeds.onAccent);
+  root.setProperty('--feeds-rule', feeds.rule);
   root.setProperty('--notes', p.preset.cats[6]);
   root.setProperty('--radio', p.preset.cats[3]);
 

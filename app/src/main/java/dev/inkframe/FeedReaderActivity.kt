@@ -1604,7 +1604,7 @@ internal class FeedReaderActivity : Activity() {
     @Suppress("DEPRECATION")
     private fun pickOpmlExport() {
         if (sources.isEmpty()) {
-            inkNotice("Subscribe to a feed before exporting OPML.", DialogPalette.Feeds)
+            inkNotice("Subscribe to a feed before exporting your feed list.", DialogPalette.Feeds)
             return
         }
         startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -1623,14 +1623,14 @@ internal class FeedReaderActivity : Activity() {
             val ok = runCatching {
                 contentResolver.openOutputStream(uri, "wt")?.use { it.write(FeedReaderEngine.exportOpml(sources).toByteArray()) }
             }.isSuccess
-            inkNotice(if (ok) "Exported ${sources.size} feeds to OPML!" else "Couldn’t write OPML.", DialogPalette.Feeds)
+            inkNotice(if (ok) "Exported ${sources.size} feeds to your feed list!" else "Couldn’t export feed list.", DialogPalette.Feeds)
         } else if (requestCode == REQ_IMPORT_OPML) {
-            setStatus("Importing OPML feeds…")
+            setStatus("Importing feed list…")
             worker.submit {
                 val res = runCatching {
                     val xml = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
                     val list = PodcastEngine.parseOpml(xml)
-                    require(list.isNotEmpty()) { "No RSS feeds found in OPML file." }
+                    require(list.isNotEmpty()) { "No feeds found in that file." }
                     var count = 0
                     for ((title, url) in list.take(30)) {
                         val loaded = runCatching { FeedReaderEngine.fetchFeed(url) }.getOrElse { FeedSource(url, title) }
@@ -1646,9 +1646,9 @@ internal class FeedReaderActivity : Activity() {
                         onSuccess = { (n, snap) ->
                             applySnapshot(snap)
                             render()
-                            inkNotice("Imported $n feeds from OPML!", DialogPalette.Feeds, long = true)
+                            inkNotice("Imported $n feeds from feed list!", DialogPalette.Feeds, long = true)
                         },
-                        onFailure = { e -> inkNotice(e.message ?: "OPML import failed", DialogPalette.Feeds, long = true) },
+                        onFailure = { e -> inkNotice(e.message ?: "Feed list import failed", DialogPalette.Feeds, long = true) },
                     )
                 }
             }

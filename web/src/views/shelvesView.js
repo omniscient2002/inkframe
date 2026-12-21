@@ -3,6 +3,7 @@ import { CATALOGS } from '../../data/catalogs.js';
 import { esc, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=3';
 import { openShelfEntry } from '../services/localReader.js?v=3';
+import { loadFeedSnapshot } from '../services/feedsEngine.js';
 import { getState, localShelfFiles, updateState } from '../state.js?v=3';
 
 import { renderReadingShelf, shelfTitle } from './readingShelf.js?v=3';
@@ -106,6 +107,8 @@ export function renderGlobalSearchModal() {
     onMount: (slot, close) => {
       const inp = slot.querySelector('#gs-input');
       const resBox = slot.querySelector('#gs-results');
+      let cachedFeedArticles = [];
+      loadFeedSnapshot().then((s) => { cachedFeedArticles = s.allArticles || []; }).catch(() => {});
       inp.addEventListener('input', () => {
         const q = inp.value.trim().toLowerCase();
         if (q.length < 2) {
@@ -121,8 +124,10 @@ export function renderGlobalSearchModal() {
           .forEach((p) => hits.push({ kind: 'Podcast', title: p.title, sub: p.author, route: '#/podcasts' }));
         CATALOGS.radios.filter((r) => `${r.name} ${r.genre} ${r.country}`.toLowerCase().includes(q)).slice(0, 4)
           .forEach((r) => hits.push({ kind: 'Live Radio', title: r.name, sub: `${r.genre} · ${r.country}`, route: '#/radio' }));
+        cachedFeedArticles.filter((a) => `${a.title} ${a.feedTitle}`.toLowerCase().includes(q)).slice(0, 4)
+          .forEach((a) => hits.push({ kind: 'Article', title: a.title, sub: a.feedTitle, route: `#/feeds?article=${encodeURIComponent(a.id)}` }));
         CATALOGS.feeds.filter((f) => `${f.title} ${f.pillar}`.toLowerCase().includes(q)).slice(0, 4)
-          .forEach((f) => hits.push({ kind: 'Feed', title: f.title, sub: f.pillar, route: '#/feeds' }));
+          .forEach((f) => hits.push({ kind: 'Feed', title: f.title, sub: f.pillar, route: `#/feeds?source=${encodeURIComponent(f.feedUrl)}` }));
         CATALOGS.storeTitles.filter((t) => `${t.title} ${t.author}`.toLowerCase().includes(q)).slice(0, 4)
           .forEach((t) => hits.push({ kind: 'Bookstore', title: t.title, sub: t.author, route: '#/bookstore' }));
 
