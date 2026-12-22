@@ -3,7 +3,7 @@ import { CATALOGS } from '../../data/catalogs.js';
 import { esc, initialsOf, openModal, toast } from '../config.js';
 import { buildDigitalOffers, fetchCreatorCatalog, searchStoreLive, trackReferralClick } from '../services/api.js?v=3';
 import { getGrowthSnapshot } from '../services/growthEngine.js';
-import { openCoinTopUpModal, openCreatorStudioModal, openIndieWorkReaderModal } from './proAndCreatorView.js?v=17';
+import { openCoinTopUpModal, openCreatorStudioModal, openIndieWorkReaderModal } from './proAndCreatorView.js?v=19';
 import { getState, isWishlisted, toggleWishlist, updateState } from '../state.js?v=3';
 
 let activeTab = 'book';
@@ -65,7 +65,6 @@ export function renderBookstoreView(root, params) {
           <button type="button" class="btn btn-primary btn-sm" id="bs-coins-btn">🪙 ${growth.coins} Coins</button>
           <button type="button" class="btn btn-secondary btn-sm" id="bs-studio-btn">✍️ Creator Studio</button>
           <button type="button" class="btn btn-secondary btn-sm" id="bs-region-toggle">${s.region === 'IN' ? 'US' : 'India'}</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="bs-partners-btn">Partners</button>
           <a class="btn btn-secondary btn-sm" href="#/free-library">Free Library</a>
         </div>
       </div>
@@ -82,10 +81,10 @@ export function renderBookstoreView(root, params) {
         <div class="pro-hero-card" style="margin-bottom:12px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
             <div>
-              <div class="pro-eyebrow">CREATOR-FIRST · 80% TO AUTHORS · 90% ON TIPS</div>
-              <div style="font-size:13px;color:var(--muted);margin-top:4px">Read Chapter 1 free. Unlock early-access chapters with earned Coins or publish your own series!</div>
+              <div class="pro-eyebrow">INDIE ORIGINALS · SUPPORT INDEPENDENT AUTHORS</div>
+              <div style="font-size:13px;color:var(--muted);margin-top:4px">Chapter 1 is always free. Unlock new chapters with Coins or publish your own story.</div>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" id="bs-orig-publish">+ Publish Yours</button>
+            <button type="button" class="btn btn-primary btn-sm" id="bs-orig-publish">+ Publish</button>
           </div>
         </div>
         <div class="cards-stack">
@@ -167,7 +166,6 @@ export function renderBookstoreView(root, params) {
       updateState((st) => { st.region = st.region === 'IN' ? 'US' : 'IN'; });
       paint();
     });
-    root.querySelector('#bs-partners-btn')?.addEventListener('click', openPartnerModal);
     root.querySelectorAll('[data-bs-tab]').forEach((b) => {
       b.onclick = () => { activeTab = b.getAttribute('data-bs-tab'); activeCategory = 'All'; liveResults = null; searchQuery = ''; paint(); };
     });
@@ -215,36 +213,6 @@ export function renderBookstoreView(root, params) {
       onMount: (slot) => {
         slot.querySelectorAll('[data-ref-partner]').forEach((a) => {
           a.addEventListener('click', () => trackReferralClick(a.getAttribute('data-ref-partner')));
-        });
-      },
-    });
-  }
-
-  function openPartnerModal() {
-    const p = getState().partners;
-    openModal({
-      title: 'Digital Partner Commission Setup',
-      bodyHtml: `
-        <p style="margin:0 0 10px;font-size:12.5px;color:var(--muted)">Set your digital affiliate IDs here for testing, or in Render environment variables so every Web &amp; Android user gets them automatically.</p>
-        <form id="partner-form" style="display:flex;flex-direction:column;gap:8px">
-          <label style="font-size:12px;font-weight:700">Bookshop.org eBooks Affiliate ID (10% commission)<input class="input" name="bookshopAffiliateId" value="${esc(p.bookshopAffiliateId || '')}" /></label>
-          <label style="font-size:12px;font-weight:700">Libro.fm Affiliate ID (10%–30% / $15 annual)<input class="input" name="libroFmAffiliateId" value="${esc(p.libroFmAffiliateId)}" /></label>
-          <label style="font-size:12px;font-weight:700">Google Play Books Partner Token (~7%)<input class="input" name="playBooksPartnerToken" value="${esc(p.playBooksPartnerToken)}" /></label>
-          <label style="font-size:12px;font-weight:700">Rakuten Kobo Code (5%–6%)<input class="input" name="koboAffiliateCode" value="${esc(p.koboAffiliateCode)}" /></label>
-          <label style="font-size:12px;font-weight:700">DriveThruComics Affiliate ID (5%–15%)<input class="input" name="driveThruAffiliateId" value="${esc(p.driveThruAffiliateId)}" /></label>
-          <label style="font-size:12px;font-weight:700">Amazon India Tag (Audible &amp; Prime bounties; Kindle eBooks = 0%)<input class="input" name="amazonInTag" value="${esc(p.amazonInTag)}" /></label>
-          <label style="font-size:12px;font-weight:700">Amazon US Tag<input class="input" name="amazonUsTag" value="${esc(p.amazonUsTag)}" /></label>
-          <button type="submit" class="btn btn-primary" style="margin-top:6px">Save IDs</button>
-        </form>
-      `,
-      onMount: (slot, close) => {
-        slot.querySelector('#partner-form')?.addEventListener('submit', (e) => {
-          e.preventDefault();
-          const fd = new FormData(e.target);
-          updateState((st) => { for (const [k, v] of fd.entries()) st.partners[k] = String(v).trim(); });
-          toast('Partner IDs saved.');
-          close();
-          paint();
         });
       },
     });

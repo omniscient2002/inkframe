@@ -7,6 +7,8 @@ import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 import java.util.*;
 import java.util.List;
 import java.util.concurrent.*;
@@ -54,6 +56,19 @@ public class InkframeDevServer {
     static final Map<String, String> KOSYNC_USERS = new ConcurrentHashMap<>();
     static final List<Map<String, Object>> INBOX = new CopyOnWriteArrayList<>();
     static final Set<Long> SAVED = ConcurrentHashMap.newKeySet();
+    static final Set<Long> LIKED_POSTS = ConcurrentHashMap.newKeySet();
+    static final Set<Long> MY_FOLLOWERS = ConcurrentHashMap.newKeySet();
+    static final Map<Long, List<Map<String, Object>>> DIRECT_MESSAGES = new ConcurrentHashMap<>();
+    static final Map<Long, AtomicInteger> DM_UNREAD = new ConcurrentHashMap<>();
+    static final AtomicLong NEXT_DM_ID = new AtomicLong(1000);
+    // Real Accounts, PBKDF2 Salted Passwords, Cryptographic Sessions, Magic Email Codes & OAuth2 SSO
+    static final Map<Long, Map<String, Object>> USERS_BY_ID = new ConcurrentHashMap<>();
+    static final Map<String, Long> USERS_BY_EMAIL = new ConcurrentHashMap<>();
+    static final Map<String, Long> USERS_BY_HANDLE = new ConcurrentHashMap<>();
+    static final Map<String, Long> SESSIONS = new ConcurrentHashMap<>();
+    static final Map<String, String> OAUTH_STATES = new ConcurrentHashMap<>();
+    static final Map<String, String> MAGIC_CODES = new ConcurrentHashMap<>();
+    static final AtomicLong NEXT_USER_ID = new AtomicLong(100);
     static final Set<Long> BLOCKED = ConcurrentHashMap.newKeySet();
     static final Set<Long> WATCHING_POSTS = ConcurrentHashMap.newKeySet();
     static final Set<String> SELECTED_TOPICS = ConcurrentHashMap.newKeySet();
@@ -99,6 +114,12 @@ public class InkframeDevServer {
     // High-throughput response & media caches (versioned; invalidated atomically on writes)
     static final AtomicLong DATA_VERSION = new AtomicLong(1);
     static final ConcurrentHashMap<Integer, CachedPayload> ARTWORK_CACHE = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, CachedPayload> AVATAR_CACHE = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, Map<String, String>> AVATAR_SPECS = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, byte[]> AVATAR_CUSTOM_BYTES = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, String> AVATAR_CUSTOM_MIME = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, AtomicInteger> AVATAR_VERSIONS = new ConcurrentHashMap<>();
+    static final int MAX_AVATAR_BYTES = 512 * 1024;
     static final ConcurrentHashMap<String, CachedPayload> READ_CACHE = new ConcurrentHashMap<>();
     static volatile long cachedDataVersion = 1;
 
@@ -194,6 +215,19 @@ public class InkframeDevServer {
         addClub(3, "Audiobook Listeners", "Best narrators, full-cast productions, and long-commute listening picks.", true, "Audiobooks");
         addClub(4, "Vinyl & Music Lounge", "Album of the week, soundtrack appreciation, and hi-fi listening setups.", true, "Music");
         addClub(5, "Indie Graphic Novels", "Hidden gems, small-press zines, and creator-owned art showcases.", false, "Comics");
+
+        setDefaultAvatarSpec("club:1", "crimson", "comic", "none", "gold", "CM");
+        setDefaultAvatarSpec("club:2", "indigo", "planet", "stars", "neon", "SF");
+        setDefaultAvatarSpec("club:3", "violet", "headphones", "none", "prism", "AL");
+        setDefaultAvatarSpec("club:4", "kintsugi", "vinyl", "none", "gold", "VM");
+        setDefaultAvatarSpec("club:5", "emerald", "palette", "none", "minimal", "IG");
+
+        setDefaultAvatarSpec("person:1", "amber", "reader", "glasses", "gold", "AR");
+        setDefaultAvatarSpec("person:10", "rose", "artist", "glasses", "gold", "ML");
+        setDefaultAvatarSpec("person:11", "emerald", "audiophile", "headphones", "minimal", "DB");
+        setDefaultAvatarSpec("person:12", "ocean", "astronaut", "stars", "neon", "ST");
+        setDefaultAvatarSpec("person:13", "violet", "scholar", "glasses", "double", "EV");
+        setDefaultAvatarSpec("person:14", "kintsugi", "fox", "beret", "gold", "MC");
 
         addPerson(10, "Maya Lin", "maya_lin", "Graphic novel collector, sci-fi reader, and late-night manga binge reader.", true, 142, 38, 4, 3, Arrays.asList("Manga", "Sci-Fi", "Comics"));
         addPerson(11, "Devon Brooks", "devon_b", "Audiobook narrator enthusiast and fantasy worldbuilding nerd.", true, 89, 51, 4, 3, Arrays.asList("Audiobooks", "Fantasy", "Sci-Fi"));
@@ -329,6 +363,8 @@ public class InkframeDevServer {
         INBOX.add(inbox(904, "Liked your post", "Maya Lin reacted 🔥 to your discussion", true, "2026-12-14 20:10:00", 35L, null));
 
         seedEngagementLoops();
+        seedSocialProfileAndDms();
+        seedAuthAccounts();
         seedCreatorMarketplace();
         seedEreaderHub();
 
@@ -1443,6 +1479,263 @@ public class InkframeDevServer {
         LEADERBOARD.add(leaderRow(1L, "Alex Reader", "alex_reader", "Page Explorer", 2, 220, 2, 3, true));
     }
 
+    static void seedSocialProfileAndDms() {
+        MY_FOLLOWERS.addAll(Arrays.asList(10L, 11L, 12L, 14L));
+        SAVED.add(35L);
+        SAVED.add(28L);
+        LIKED_POSTS.add(33L);
+        LIKED_POSTS.add(27L);
+        Map<String, Object> p33 = POSTS_BY_ID.get(33L);
+        if (p33 != null) { p33.put("vote", 1); p33.put("liked", true); }
+        Map<String, Object> p27 = POSTS_BY_ID.get(27L);
+        if (p27 != null) { p27.put("vote", 1); p27.put("liked", true); }
+        addPost(19L, 2, "Sci-Fi & Fantasy Book Club", 1L, "Alex Reader", "alex_reader", "Micro-Review",
+            "Late-night reading setup: warm lamp + Focus Studio rain 🌧️📖",
+            "Finally switched my evening scrolling into 30 quiet minutes of reading before bed. Drop your favorite cozy sci-fi novellas!",
+            14, false, null, null, null);
+
+        List<Map<String, Object>> mayaThread = new CopyOnWriteArrayList<>();
+        mayaThread.add(dmMessage(NEXT_DM_ID.incrementAndGet(), 10L, "Maya Lin", "maya_lin",
+            "Hey! Welcome to Comics & Manga — loved seeing you join the Planetes buddy read.", "2026-12-21 19:15:00"));
+        mayaThread.add(dmMessage(NEXT_DM_ID.incrementAndGet(), 1L, "Alex Reader", "alex_reader",
+            "Thanks Maya! Just finished Chapter 3 — the orbital debris artwork is incredible.", "2026-12-21 19:22:00"));
+        mayaThread.add(dmMessage(NEXT_DM_ID.incrementAndGet(), 10L, "Maya Lin", "maya_lin",
+            "Wait till Chapter 6! Let me know when you get there so we can compare notes 🚀", "2026-12-22 10:08:00"));
+        DIRECT_MESSAGES.put(10L, mayaThread);
+        DM_UNREAD.put(10L, new AtomicInteger(1));
+
+        List<Map<String, Object>> soraThread = new CopyOnWriteArrayList<>();
+        soraThread.add(dmMessage(NEXT_DM_ID.incrementAndGet(), 12L, "Sora Takahashi", "sora_t",
+            "Saw you climbing the Weekly Reader Circle! What soundtrack are you pairing with your books this week?", "2026-12-22 08:45:00"));
+        DIRECT_MESSAGES.put(12L, soraThread);
+        DM_UNREAD.put(12L, new AtomicInteger(1));
+    }
+
+    static void seedAuthAccounts() {
+        createUserRecord(1L, "Alex Reader", "alex_reader", "alex@inkframe.app", "inkframe123", "email", "Building my calm digital library on Inkframe.");
+    }
+
+    static Map<String, Object> createUserRecord(long id, String name, String handle, String email, String rawPassword, String provider, String bio) {
+        String cleanEmail = email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+        String cleanHandle = handle == null ? "" : handle.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9._-]", "");
+        if (cleanHandle.isEmpty()) cleanHandle = "reader_" + id;
+        Map<String, Object> u = new ConcurrentHashMap<>();
+        u.put("id", id);
+        u.put("name", name != null && !name.isBlank() ? name.trim() : "Inkframe Reader");
+        u.put("handle", cleanHandle);
+        u.put("email", cleanEmail);
+        u.put("bio", bio != null ? bio.trim() : "");
+        u.put("provider", provider != null ? provider : "email");
+        u.put("createdAt", nowIso());
+        if (rawPassword != null && !rawPassword.isEmpty()) {
+            byte[] salt = new byte[16];
+            SECURE_RANDOM.nextBytes(salt);
+            String saltHex = bytesToHex(salt);
+            u.put("salt", saltHex);
+            u.put("pwHash", hashPassword(rawPassword, salt));
+        }
+        USERS_BY_ID.put(id, u);
+        if (!cleanEmail.isEmpty()) USERS_BY_EMAIL.put(cleanEmail, id);
+        USERS_BY_HANDLE.put(cleanHandle, id);
+        return u;
+    }
+
+    static String bytesToHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) sb.append(String.format("%02x", b));
+        return sb.toString();
+    }
+
+    static byte[] hexToBytes(String hex) {
+        int len = hex.length();
+        byte[] out = new byte[len / 2];
+        for (int i = 0; i < len; i += 2) {
+            out[i / 2] = (byte) ((Character.digit(hex.charAt(i), 16) << 4) + Character.digit(hex.charAt(i + 1), 16));
+        }
+        return out;
+    }
+
+    static String hashPassword(String password, byte[] salt) {
+        try {
+            PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, 65536, 256);
+            byte[] key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
+            return bytesToHex(key);
+        } catch (Exception e) {
+            return sha256Hex((bytesToHex(salt) + ":" + password).getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    static boolean verifyPassword(Map<String, Object> user, String candidate) {
+        if (user == null || candidate == null) return false;
+        String saltHex = String.valueOf(user.getOrDefault("salt", ""));
+        String expected = String.valueOf(user.getOrDefault("pwHash", ""));
+        if (saltHex.isEmpty() || expected.isEmpty()) return false;
+        String actual = hashPassword(candidate, hexToBytes(saltHex));
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), actual.getBytes(StandardCharsets.UTF_8));
+    }
+
+    static String generateSecureToken(int numBytes) {
+        byte[] b = new byte[numBytes];
+        SECURE_RANDOM.nextBytes(b);
+        return bytesToHex(b);
+    }
+
+    static String extractSessionToken(HttpExchange ex) {
+        String auth = ex.getRequestHeaders().getFirst("Authorization");
+        if (auth != null && auth.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            String tok = auth.substring(7).trim();
+            if (!tok.isEmpty()) return tok;
+        }
+        String cookie = ex.getRequestHeaders().getFirst("Cookie");
+        if (cookie != null) {
+            for (String part : cookie.split(";")) {
+                String p = part.trim();
+                if (p.startsWith("inkframe_session=")) {
+                    String tok = p.substring("inkframe_session=".length()).trim();
+                    if (!tok.isEmpty()) return tok;
+                }
+            }
+        }
+        return null;
+    }
+
+    static Long authenticatedUserId(HttpExchange ex) {
+        String tok = extractSessionToken(ex);
+        return tok != null ? SESSIONS.get(tok) : null;
+    }
+
+    static long activeUserId(HttpExchange ex) {
+        Long uid = authenticatedUserId(ex);
+        return uid != null ? uid : 1L;
+    }
+
+    static void setSessionCookie(HttpExchange ex, String token) {
+        boolean secure = "https".equalsIgnoreCase(ex.getRequestHeaders().getFirst("X-Forwarded-Proto"));
+        ex.getResponseHeaders().add("Set-Cookie", "inkframe_session=" + token + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000" + (secure ? "; Secure" : ""));
+    }
+
+    static void clearSessionCookie(HttpExchange ex) {
+        ex.getResponseHeaders().add("Set-Cookie", "inkframe_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
+    }
+
+    static Map<String, Object> publicUserJson(Map<String, Object> u) {
+        if (u == null) return null;
+        long uid = ((Number) u.get("id")).longValue();
+        return map(
+            "id", uid,
+            "name", u.get("name"),
+            "handle", u.get("handle"),
+            "email", u.get("email"),
+            "bio", u.getOrDefault("bio", ""),
+            "provider", u.getOrDefault("provider", "email"),
+            "avatarUrl", personAvatarUrl(uid),
+            "createdAt", u.getOrDefault("createdAt", "")
+        );
+    }
+
+    static Map<String, Object> findOrCreateSsoUser(String provider, String email, String name) {
+        String cleanEmail = email.trim().toLowerCase(Locale.ROOT);
+        Long existingId = USERS_BY_EMAIL.get(cleanEmail);
+        if (existingId != null && USERS_BY_ID.containsKey(existingId)) {
+            return USERS_BY_ID.get(existingId);
+        }
+        long id = NEXT_USER_ID.incrementAndGet();
+        String display = (name != null && !name.isBlank()) ? name.trim() : cleanEmail.split("@")[0].replaceAll("[._-]+", " ");
+        String baseHandle = cleanEmail.split("@")[0].toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]", "");
+        if (baseHandle.length() < 3) baseHandle = "reader" + id;
+        String handle = USERS_BY_HANDLE.containsKey(baseHandle) ? baseHandle + "_" + id : baseHandle;
+        Map<String, Object> created = createUserRecord(id, display, handle, cleanEmail, null, provider, "Joined via " + provider.substring(0, 1).toUpperCase(Locale.ROOT) + provider.substring(1) + ".");
+        String[] bgs = {"indigo", "emerald", "rose", "violet", "ocean", "amber", "aurora"};
+        setDefaultAvatarSpec("person:" + id, bgs[(int) (id % bgs.length)], "reader", "none", "gold", initialsOf(display));
+        addPerson(id, display, handle, String.valueOf(created.get("bio")), false, 1, 0, 1, 0, Arrays.asList("Books", "Ideas"));
+        return created;
+    }
+
+    static String httpFormPost(String targetUrl, String formBody, String accept) throws IOException {
+        HttpURLConnection conn = (HttpURLConnection) new URL(targetUrl).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(10000);
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+        conn.setRequestProperty("Accept", accept != null ? accept : "application/json");
+        try (OutputStream os = conn.getOutputStream()) { os.write(formBody.getBytes(StandardCharsets.UTF_8)); }
+        InputStream in = conn.getResponseCode() >= 400 ? conn.getErrorStream() : conn.getInputStream();
+        if (in == null) return "";
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = r.readLine()) != null) sb.append(line);
+            return sb.toString();
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    static String httpBearerGet(String targetUrl, String accessToken) throws IOException {
+        HttpURLConnection conn = (HttpURLConnection) new URL(targetUrl).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(10000);
+        conn.setRequestProperty("Authorization", "Bearer " + accessToken);
+        conn.setRequestProperty("Accept", "application/json");
+        conn.setRequestProperty("User-Agent", "InkframeAuth/1.0");
+        InputStream in = conn.getResponseCode() >= 400 ? conn.getErrorStream() : conn.getInputStream();
+        if (in == null) return "";
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = r.readLine()) != null) sb.append(line);
+            return sb.toString();
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    static Map<String, Object> dmMessage(long id, long fromId, String fromName, String fromHandle, String text, String createdAt) {
+        Map<String, Object> m = new ConcurrentHashMap<>();
+        m.put("id", id);
+        m.put("fromId", fromId);
+        m.put("fromName", fromName);
+        m.put("fromHandle", fromHandle);
+        m.put("text", text);
+        m.put("createdAt", createdAt);
+        return m;
+    }
+
+    static int totalUnreadDms() {
+        int sum = 0;
+        for (AtomicInteger c : DM_UNREAD.values()) sum += Math.max(0, c.get());
+        return sum;
+    }
+
+    static List<Map<String, Object>> buildDmThreadList() {
+        List<Map<String, Object>> threads = new ArrayList<>();
+        for (Map.Entry<Long, List<Map<String, Object>>> entry : DIRECT_MESSAGES.entrySet()) {
+            long peerId = entry.getKey();
+            if (BLOCKED.contains(peerId)) continue;
+            List<Map<String, Object>> msgs = entry.getValue();
+            if (msgs == null || msgs.isEmpty()) continue;
+            Map<String, Object> peer = PEOPLE.get(peerId);
+            String peerName = peer != null ? String.valueOf(peer.get("name")) : "Reader";
+            String peerHandle = peer != null ? String.valueOf(peer.get("handle")) : "reader";
+            Map<String, Object> last = msgs.get(msgs.size() - 1);
+            threads.add(map(
+                "peerId", peerId,
+                "peerName", peerName,
+                "peerHandle", peerHandle,
+                "peerAvatarUrl", personAvatarUrl(peerId),
+                "lastMessage", last.get("text"),
+                "lastFromMe", Objects.equals(last.get("fromId"), 1L),
+                "lastAt", last.get("createdAt"),
+                "unreadCount", DM_UNREAD.getOrDefault(peerId, new AtomicInteger(0)).get(),
+                "messagesCount", msgs.size()
+            ));
+        }
+        threads.sort((a, b) -> String.valueOf(b.get("lastAt")).compareTo(String.valueOf(a.get("lastAt"))));
+        return threads;
+    }
+
     static Map<String, Object> creatorChapter(String id, int number, String title, int coinCost, int waitFreeHours, String teaser, String content) {
         Map<String, Object> ch = new LinkedHashMap<>();
         ch.put("id", id);
@@ -2337,6 +2630,431 @@ public class InkframeDevServer {
                 return;
             }
 
+            // === Customizable Avatars, Club Pics & People Pics ===
+            if (path.endsWith("/inkframe/avatar")) {
+                String kind = "club".equalsIgnoreCase(q.get("kind")) ? "club" : "person";
+                String idStr = q.getOrDefault("id", "1").replaceAll("[^a-zA-Z0-9_-]", "");
+                if (idStr.isEmpty()) idStr = "1";
+                CachedPayload imgPayload = getOrRenderAvatar(kind, idStr);
+                ex.getResponseHeaders().set("Cache-Control", "public, max-age=86400");
+                sendCachedPayload(ex, imgPayload, false);
+                return;
+            }
+            // === Authentication: Sign Up, Login, Magic Email Code, Google/GitHub/Apple SSO & Sessions ===
+            if (path.endsWith("/inkframe/auth/providers")) {
+                boolean googleLive = !envOrEmpty("INKFRAME_GOOGLE_CLIENT_ID").isEmpty() && !envOrEmpty("INKFRAME_GOOGLE_CLIENT_SECRET").isEmpty();
+                boolean githubLive = !envOrEmpty("INKFRAME_GITHUB_CLIENT_ID").isEmpty() && !envOrEmpty("INKFRAME_GITHUB_CLIENT_SECRET").isEmpty();
+                boolean appleLive = !envOrEmpty("INKFRAME_APPLE_CLIENT_ID").isEmpty();
+                sendJsonRaw(ex, 200, map(
+                    "version", 1,
+                    "emailPassword", true,
+                    "magicCode", true,
+                    "google", map("enabled", true, "oauthLive", googleLive, "startUrl", "/inkframe/auth/oauth/google"),
+                    "apple", map("enabled", true, "oauthLive", appleLive, "startUrl", "/inkframe/auth/sso"),
+                    "github", map("enabled", true, "oauthLive", githubLive, "startUrl", "/inkframe/auth/oauth/github")
+                ), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/me")) {
+                Long uid = authenticatedUserId(ex);
+                if (uid == null || !USERS_BY_ID.containsKey(uid)) {
+                    sendJsonRaw(ex, 200, map("version", 1, "authenticated", false, "user", null, "csrf", CSRF), acceptsGzip(ex));
+                    return;
+                }
+                sendJsonRaw(ex, 200, map("version", 1, "authenticated", true, "user", publicUserJson(USERS_BY_ID.get(uid)), "csrf", CSRF), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/signup") && "POST".equalsIgnoreCase(method)) {
+                String name = form.getOrDefault("name", "").trim();
+                String email = form.getOrDefault("email", "").trim().toLowerCase(Locale.ROOT);
+                String handle = form.getOrDefault("handle", "").trim().replaceFirst("^@", "").toLowerCase(Locale.ROOT);
+                String password = form.getOrDefault("password", "");
+                if (name.length() < 2) { sendJsonRaw(ex, 400, map("error", "Enter your name (at least 2 characters)."), false); return; }
+                if (!email.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) { sendJsonRaw(ex, 400, map("error", "Enter a valid email address."), false); return; }
+                if (password.length() < 8) { sendJsonRaw(ex, 400, map("error", "Password must be at least 8 characters."), false); return; }
+                if (USERS_BY_EMAIL.containsKey(email)) { sendJsonRaw(ex, 409, map("error", "An account with this email already exists. Try logging in."), false); return; }
+                if (handle.isEmpty()) {
+                    handle = name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]+", "_").replaceAll("^_|_$", "");
+                    if (handle.length() < 3) handle = email.split("@")[0].replaceAll("[^a-z0-9_]", "");
+                }
+                if (!handle.matches("^[a-z0-9._-]{2,32}$")) { sendJsonRaw(ex, 400, map("error", "Handle can use letters, numbers, dots, dashes, or underscores."), false); return; }
+                if (USERS_BY_HANDLE.containsKey(handle)) { sendJsonRaw(ex, 409, map("error", "That @handle is already taken."), false); return; }
+                long uid = NEXT_USER_ID.incrementAndGet();
+                Map<String, Object> user = createUserRecord(uid, name, handle, email, password, "email", "");
+                String[] bgs = {"amber", "indigo", "emerald", "rose", "violet", "ocean", "aurora"};
+                setDefaultAvatarSpec("person:" + uid, bgs[(int) (uid % bgs.length)], "reader", "none", "gold", initialsOf(name));
+                String token = generateSecureToken(32);
+                SESSIONS.put(token, uid);
+                setSessionCookie(ex, token);
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map("version", 1, "authenticated", true, "created", true, "token", token, "user", publicUserJson(user), "csrf", CSRF), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/login") && "POST".equalsIgnoreCase(method)) {
+                String ident = form.getOrDefault("identifier", form.getOrDefault("email", "")).trim().toLowerCase(Locale.ROOT).replaceFirst("^@", "");
+                String password = form.getOrDefault("password", "");
+                if (ident.isEmpty() || password.isEmpty()) { sendJsonRaw(ex, 400, map("error", "Enter your email (or @handle) and password."), false); return; }
+                Long uid = ident.contains("@") ? USERS_BY_EMAIL.get(ident) : USERS_BY_HANDLE.get(ident);
+                Map<String, Object> user = uid != null ? USERS_BY_ID.get(uid) : null;
+                if (user == null || !verifyPassword(user, password)) {
+                    sendJsonRaw(ex, 401, map("error", "Incorrect email/handle or password."), false);
+                    return;
+                }
+                String token = generateSecureToken(32);
+                SESSIONS.put(token, uid);
+                setSessionCookie(ex, token);
+                sendJsonRaw(ex, 200, map("version", 1, "authenticated", true, "token", token, "user", publicUserJson(user), "csrf", CSRF), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/magic/request") && "POST".equalsIgnoreCase(method)) {
+                String email = form.getOrDefault("email", "").trim().toLowerCase(Locale.ROOT);
+                if (!email.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) { sendJsonRaw(ex, 400, map("error", "Enter a valid email address."), false); return; }
+                String code = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
+                MAGIC_CODES.put(email, code + "|" + (System.currentTimeMillis() + 10 * 60_000L));
+                boolean deliveredByEmail = false;
+                if (isEmailRelayConfigured()) {
+                    // Best-effort email send via Resend when configured
+                    final String fEmail = email, fCode = code;
+                    executor.execute(() -> {
+                        try {
+                            String apiKey = envOrEmpty("INKFRAME_RESEND_API_KEY");
+                            String from = envOrEmpty("INKFRAME_FROM_EMAIL");
+                            if (from.isEmpty()) from = "Inkframe <login@inkframe.app>";
+                            String json = "{\"from\":\"" + from + "\",\"to\":[\"" + fEmail + "\"],\"subject\":\"Your Inkframe sign-in code: " + fCode + "\",\"text\":\"Your 6-digit Inkframe sign-in code is: " + fCode + " (expires in 10 minutes).\"}";
+                            HttpURLConnection c = (HttpURLConnection) new URL("https://api.resend.com/emails").openConnection();
+                            c.setRequestMethod("POST"); c.setDoOutput(true);
+                            c.setRequestProperty("Authorization", "Bearer " + apiKey);
+                            c.setRequestProperty("Content-Type", "application/json");
+                            try (OutputStream os = c.getOutputStream()) { os.write(json.getBytes(StandardCharsets.UTF_8)); }
+                            c.getResponseCode();
+                            c.disconnect();
+                        } catch (Exception ignored) {}
+                    });
+                    deliveredByEmail = true;
+                }
+                Map<String, Object> resp = map("version", 1, "sent", true, "email", email, "deliveredByEmail", deliveredByEmail);
+                if (!deliveredByEmail) resp.put("previewCode", code);
+                sendJsonRaw(ex, 200, resp, acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/magic/verify") && "POST".equalsIgnoreCase(method)) {
+                String email = form.getOrDefault("email", "").trim().toLowerCase(Locale.ROOT);
+                String code = form.getOrDefault("code", "").trim();
+                String stored = MAGIC_CODES.get(email);
+                if (stored == null) { sendJsonRaw(ex, 400, map("error", "Request a sign-in code first."), false); return; }
+                String[] parts = stored.split("\\|");
+                long exp = parts.length > 1 ? safeLong(parts[1], 0L) : 0L;
+                if (System.currentTimeMillis() > exp || !parts[0].equals(code)) {
+                    sendJsonRaw(ex, 401, map("error", "Invalid or expired 6-digit code."), false);
+                    return;
+                }
+                MAGIC_CODES.remove(email);
+                Map<String, Object> user = findOrCreateSsoUser("email", email, form.getOrDefault("name", ""));
+                long uid = ((Number) user.get("id")).longValue();
+                String token = generateSecureToken(32);
+                SESSIONS.put(token, uid);
+                setSessionCookie(ex, token);
+                sendJsonRaw(ex, 200, map("version", 1, "authenticated", true, "token", token, "user", publicUserJson(user), "csrf", CSRF), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/sso") && "POST".equalsIgnoreCase(method)) {
+                String provider = cleanToken(form.get("provider"), "google");
+                if (!Arrays.asList("google", "apple", "github").contains(provider)) provider = "google";
+                String email = form.getOrDefault("email", "").trim().toLowerCase(Locale.ROOT);
+                String name = form.getOrDefault("name", "").trim();
+                if (!email.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
+                    sendJsonRaw(ex, 400, map("error", "Enter your " + provider + " email to continue."), false);
+                    return;
+                }
+                Map<String, Object> user = findOrCreateSsoUser(provider, email, name);
+                long uid = ((Number) user.get("id")).longValue();
+                String token = generateSecureToken(32);
+                SESSIONS.put(token, uid);
+                setSessionCookie(ex, token);
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map("version", 1, "authenticated", true, "provider", provider, "token", token, "user", publicUserJson(user), "csrf", CSRF), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/oauth/google")) {
+                String clientId = envOrEmpty("INKFRAME_GOOGLE_CLIENT_ID");
+                if (clientId.isEmpty()) { sendJsonRaw(ex, 501, map("error", "Google OAuth keys not configured yet."), false); return; }
+                String state = generateSecureToken(16);
+                OAUTH_STATES.put(state, "google");
+                String redirect = publicBaseUrl(ex) + "/inkframe/auth/oauth/google/callback";
+                String authUrl = "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&scope=openid%20email%20profile"
+                    + "&client_id=" + URLEncoder.encode(clientId, StandardCharsets.UTF_8)
+                    + "&redirect_uri=" + URLEncoder.encode(redirect, StandardCharsets.UTF_8)
+                    + "&state=" + URLEncoder.encode(state, StandardCharsets.UTF_8);
+                ex.getResponseHeaders().set("Location", authUrl);
+                ex.sendResponseHeaders(302, -1);
+                ex.close();
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/oauth/google/callback")) {
+                String state = q.getOrDefault("state", "");
+                String code = q.getOrDefault("code", "");
+                if (!"google".equals(OAUTH_STATES.remove(state)) || code.isEmpty()) {
+                    ex.getResponseHeaders().set("Location", "/#/profile?auth_error=google_state");
+                    ex.sendResponseHeaders(302, -1); ex.close(); return;
+                }
+                String redirect = publicBaseUrl(ex) + "/inkframe/auth/oauth/google/callback";
+                String tokJson = httpFormPost("https://oauth2.googleapis.com/token",
+                    "grant_type=authorization_code&code=" + URLEncoder.encode(code, StandardCharsets.UTF_8)
+                        + "&client_id=" + URLEncoder.encode(envOrEmpty("INKFRAME_GOOGLE_CLIENT_ID"), StandardCharsets.UTF_8)
+                        + "&client_secret=" + URLEncoder.encode(envOrEmpty("INKFRAME_GOOGLE_CLIENT_SECRET"), StandardCharsets.UTF_8)
+                        + "&redirect_uri=" + URLEncoder.encode(redirect, StandardCharsets.UTF_8),
+                    "application/json");
+                String accessToken = jsonStr(tokJson, "access_token");
+                String infoJson = accessToken != null ? httpBearerGet("https://www.googleapis.com/oauth2/v3/userinfo", accessToken) : "";
+                String email = jsonStr(infoJson, "email");
+                String name = jsonStr(infoJson, "name");
+                if (email == null || email.isEmpty()) {
+                    ex.getResponseHeaders().set("Location", "/#/profile?auth_error=google_profile");
+                    ex.sendResponseHeaders(302, -1); ex.close(); return;
+                }
+                Map<String, Object> user = findOrCreateSsoUser("google", email, name);
+                String token = generateSecureToken(32);
+                SESSIONS.put(token, ((Number) user.get("id")).longValue());
+                setSessionCookie(ex, token);
+                ex.getResponseHeaders().set("Location", "/#/profile?signed_in=google");
+                ex.sendResponseHeaders(302, -1); ex.close();
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/oauth/github")) {
+                String clientId = envOrEmpty("INKFRAME_GITHUB_CLIENT_ID");
+                if (clientId.isEmpty()) { sendJsonRaw(ex, 501, map("error", "GitHub OAuth keys not configured yet."), false); return; }
+                String state = generateSecureToken(16);
+                OAUTH_STATES.put(state, "github");
+                String redirect = publicBaseUrl(ex) + "/inkframe/auth/oauth/github/callback";
+                String authUrl = "https://github.com/login/oauth/authorize?scope=read:user%20user:email"
+                    + "&client_id=" + URLEncoder.encode(clientId, StandardCharsets.UTF_8)
+                    + "&redirect_uri=" + URLEncoder.encode(redirect, StandardCharsets.UTF_8)
+                    + "&state=" + URLEncoder.encode(state, StandardCharsets.UTF_8);
+                ex.getResponseHeaders().set("Location", authUrl);
+                ex.sendResponseHeaders(302, -1); ex.close();
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/oauth/github/callback")) {
+                String state = q.getOrDefault("state", "");
+                String code = q.getOrDefault("code", "");
+                if (!"github".equals(OAUTH_STATES.remove(state)) || code.isEmpty()) {
+                    ex.getResponseHeaders().set("Location", "/#/profile?auth_error=github_state");
+                    ex.sendResponseHeaders(302, -1); ex.close(); return;
+                }
+                String tokJson = httpFormPost("https://github.com/login/oauth/access_token",
+                    "code=" + URLEncoder.encode(code, StandardCharsets.UTF_8)
+                        + "&client_id=" + URLEncoder.encode(envOrEmpty("INKFRAME_GITHUB_CLIENT_ID"), StandardCharsets.UTF_8)
+                        + "&client_secret=" + URLEncoder.encode(envOrEmpty("INKFRAME_GITHUB_CLIENT_SECRET"), StandardCharsets.UTF_8),
+                    "application/json");
+                String accessToken = jsonStr(tokJson, "access_token");
+                String infoJson = accessToken != null ? httpBearerGet("https://api.github.com/user", accessToken) : "";
+                String login = jsonStr(infoJson, "login");
+                String email = jsonStr(infoJson, "email");
+                String name = jsonStr(infoJson, "name");
+                if (email == null || email.isEmpty()) email = (login != null ? login : "reader") + "@users.noreply.github.com";
+                Map<String, Object> user = findOrCreateSsoUser("github", email, name != null ? name : login);
+                String token = generateSecureToken(32);
+                SESSIONS.put(token, ((Number) user.get("id")).longValue());
+                setSessionCookie(ex, token);
+                ex.getResponseHeaders().set("Location", "/#/profile?signed_in=github");
+                ex.sendResponseHeaders(302, -1); ex.close();
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/logout") && "POST".equalsIgnoreCase(method)) {
+                String tok = extractSessionToken(ex);
+                if (tok != null) SESSIONS.remove(tok);
+                clearSessionCookie(ex);
+                sendJsonRaw(ex, 200, map("version", 1, "loggedOut", true), acceptsGzip(ex));
+                return;
+            }
+
+            // === Instagram-Style Community Profile & Direct Messages ===
+            if (path.endsWith("/inkframe/profile/me")) {
+                serveCachedJson(ex, "profile-me", () -> {
+                    List<Map<String, Object>> myPosts = new ArrayList<>();
+                    List<Map<String, Object>> liked = new ArrayList<>();
+                    List<Map<String, Object>> saved = new ArrayList<>();
+                    for (Map<String, Object> p : POSTS) {
+                        long pid = ((Number) p.get("id")).longValue();
+                        long aid = ((Number) p.getOrDefault("authorId", 0L)).longValue();
+                        if (aid == 1L && myPosts.size() < 30) myPosts.add(postCard(p));
+                        if ((LIKED_POSTS.contains(pid) || Integer.valueOf(1).equals(p.get("vote"))) && liked.size() < 30) liked.add(postCard(p));
+                        if (SAVED.contains(pid) && saved.size() < 30) saved.add(postCard(p));
+                    }
+                    List<Map<String, Object>> followers = new ArrayList<>();
+                    List<Map<String, Object>> following = new ArrayList<>();
+                    for (Map<String, Object> p : PEOPLE.values()) {
+                        long id = ((Number) p.get("id")).longValue();
+                        if (BLOCKED.contains(id)) continue;
+                        if (MY_FOLLOWERS.contains(id)) followers.add(personRow(p));
+                        if (Boolean.TRUE.equals(p.get("following"))) following.add(personRow(p));
+                    }
+                    List<Map<String, Object>> myClubs = new ArrayList<>();
+                    for (Map<String, Object> c : CLUBS.values()) {
+                        if (Boolean.TRUE.equals(c.get("member"))) myClubs.add(clubSummary(c));
+                    }
+                    return map(
+                        "version", 1,
+                        "id", 1L,
+                        "avatarUrl", personAvatarUrl(1L),
+                        "postsCount", myPosts.size(),
+                        "followersCount", followers.size(),
+                        "followingCount", following.size(),
+                        "likedCount", liked.size(),
+                        "savedCount", saved.size(),
+                        "clubsCount", myClubs.size(),
+                        "unreadMessagesCount", totalUnreadDms(),
+                        "followers", followers,
+                        "following", following,
+                        "clubs", myClubs,
+                        "posts", myPosts,
+                        "likedPosts", liked,
+                        "savedPosts", saved,
+                        "csrf", CSRF
+                    );
+                });
+                return;
+            }
+            if (path.endsWith("/inkframe/messages/send") && "POST".equalsIgnoreCase(method)) {
+                long peerId = safeLong(form.get("peerId"), -1L);
+                String text = form.getOrDefault("text", "").trim();
+                if (peerId <= 0 || !PEOPLE.containsKey(peerId)) {
+                    sendJsonRaw(ex, 404, map("error", "recipient-not-found"), false);
+                    return;
+                }
+                if (text.isEmpty()) {
+                    sendJsonRaw(ex, 400, map("error", "Write a message first."), false);
+                    return;
+                }
+                if (text.length() > 1000) text = text.substring(0, 1000);
+                String authorName = form.getOrDefault("author", "Alex Reader").trim();
+                if (authorName.isEmpty() || authorName.length() > 40) authorName = "Alex Reader";
+                String authorHandle = form.getOrDefault("handle", "alex_reader").trim();
+                if (authorHandle.isEmpty()) authorHandle = "alex_reader";
+                Map<String, Object> msg = dmMessage(NEXT_DM_ID.incrementAndGet(), 1L, authorName, authorHandle, text, nowIso());
+                DIRECT_MESSAGES.computeIfAbsent(peerId, k -> new CopyOnWriteArrayList<>()).add(msg);
+                DM_UNREAD.computeIfAbsent(peerId, k -> new AtomicInteger(0)).set(0);
+                addMeLeaderboardXp(10);
+                invalidateReadCache();
+                Map<String, Object> enriched = new LinkedHashMap<>(msg);
+                enriched.put("isMe", true);
+                enriched.put("fromAvatarUrl", personAvatarUrl(1L));
+                sendJsonRaw(ex, 200, map("version", 1, "sent", true, "message", enriched, "unreadMessagesCount", totalUnreadDms(), "csrf", CSRF), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/messages/thread")) {
+                long peerId = safeLong(q.get("peerId"), 10L);
+                Map<String, Object> peer = PEOPLE.get(peerId);
+                if (peer == null) { sendJsonRaw(ex, 404, map("error", "reader-not-found"), false); return; }
+                AtomicInteger unread = DM_UNREAD.get(peerId);
+                if (unread != null && unread.getAndSet(0) > 0) invalidateReadCache();
+                List<Map<String, Object>> rawMsgs = DIRECT_MESSAGES.getOrDefault(peerId, Collections.emptyList());
+                List<Map<String, Object>> outMsgs = new ArrayList<>();
+                for (Map<String, Object> m : rawMsgs) {
+                    long fid = ((Number) m.getOrDefault("fromId", 1L)).longValue();
+                    Map<String, Object> copy = new LinkedHashMap<>(m);
+                    copy.put("isMe", fid == 1L);
+                    copy.put("fromAvatarUrl", personAvatarUrl(fid));
+                    outMsgs.add(copy);
+                }
+                sendJsonRaw(ex, 200, map(
+                    "version", 1,
+                    "peer", personRow(peer),
+                    "messages", outMsgs,
+                    "unreadMessagesCount", totalUnreadDms(),
+                    "csrf", CSRF
+                ), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/messages")) {
+                serveCachedJson(ex, "dm-inbox", () -> {
+                    List<Map<String, Object>> peopleList = new ArrayList<>();
+                    for (Map<String, Object> p : PEOPLE.values()) {
+                        long pid = ((Number) p.get("id")).longValue();
+                        if (!BLOCKED.contains(pid)) peopleList.add(personRow(p));
+                    }
+                    return map(
+                        "version", 1,
+                        "threads", buildDmThreadList(),
+                        "people", peopleList,
+                        "unreadCount", totalUnreadDms(),
+                        "csrf", CSRF
+                    );
+                });
+                return;
+            }
+
+            if (path.endsWith("/inkframe/profile/avatar")) {
+                String key = "person:1";
+                if ("POST".equalsIgnoreCase(method)) {
+                    String mode = form.getOrDefault("mode", "studio").trim().toLowerCase(Locale.ROOT);
+                    if ("reset".equals(mode)) {
+                        AVATAR_CUSTOM_BYTES.remove(key);
+                        AVATAR_CUSTOM_MIME.remove(key);
+                        setDefaultAvatarSpec(key, "amber", "reader", "glasses", "gold", "AR");
+                    } else {
+                        String bg = cleanToken(form.get("bg"), "amber");
+                        String style = cleanToken(form.get("style"), "reader");
+                        String accessory = cleanToken(form.get("accessory"), "none");
+                        String ring = cleanToken(form.get("ring"), "gold");
+                        String initials = cleanInitials(form.get("initials"), "AR");
+                        setDefaultAvatarSpec(key, bg, style, accessory, ring, initials);
+                        String photoData = form.getOrDefault("photoData", "").trim();
+                        if (!photoData.isEmpty()) {
+                            byte[] decoded = parseDataUrlImage(photoData);
+                            if (decoded == null) {
+                                sendJsonRaw(ex, 400, map("error", "Invalid or oversized avatar image (PNG/JPEG up to 512 KB)."), false);
+                                return;
+                            }
+                            AVATAR_CUSTOM_BYTES.put(key, decoded);
+                            AVATAR_CUSTOM_MIME.put(key, isPngBytes(decoded) ? "image/png" : "image/jpeg");
+                        } else if ("studio".equals(mode)) {
+                            AVATAR_CUSTOM_BYTES.remove(key);
+                            AVATAR_CUSTOM_MIME.remove(key);
+                        }
+                    }
+                    AVATAR_CACHE.remove(key);
+                    int ver = bumpAvatarVersion(key);
+                    invalidateReadCache();
+                    sendJsonRaw(ex, 200, map("version", 1, "saved", true, "avatarVersion", ver,
+                        "avatarUrl", personAvatarUrl(1L), "spec", AVATAR_SPECS.get(key), "csrf", CSRF), acceptsGzip(ex));
+                    return;
+                }
+                sendJsonRaw(ex, 200, map("version", 1, "avatarUrl", personAvatarUrl(1L),
+                    "hasCustomImage", AVATAR_CUSTOM_BYTES.containsKey(key),
+                    "spec", AVATAR_SPECS.getOrDefault(key, mapStr("bg", "amber", "style", "reader", "accessory", "glasses", "ring", "gold", "initials", "AR"))), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/clubs/avatar") && "POST".equalsIgnoreCase(method)) {
+                int cid = safeInt(form.getOrDefault("clubId", form.get("id")), -1);
+                Map<String, Object> club = CLUBS.get(cid);
+                if (club == null) { sendJsonRaw(ex, 404, map("error", "club-not-found"), false); return; }
+                String key = "club:" + cid;
+                String bg = cleanToken(form.get("bg"), "indigo");
+                String icon = cleanToken(form.get("icon"), "book");
+                String ring = cleanToken(form.get("ring"), "minimal");
+                String initials = cleanInitials(form.get("initials"), initialsOf(String.valueOf(club.get("name"))));
+                setDefaultAvatarSpec(key, bg, icon, "none", ring, initials);
+                String photoData = form.getOrDefault("photoData", "").trim();
+                if (!photoData.isEmpty()) {
+                    byte[] decoded = parseDataUrlImage(photoData);
+                    if (decoded == null) {
+                        sendJsonRaw(ex, 400, map("error", "Invalid or oversized club image (PNG/JPEG up to 512 KB)."), false);
+                        return;
+                    }
+                    AVATAR_CUSTOM_BYTES.put(key, decoded);
+                    AVATAR_CUSTOM_MIME.put(key, isPngBytes(decoded) ? "image/png" : "image/jpeg");
+                } else if ("studio".equalsIgnoreCase(form.getOrDefault("mode", "studio"))) {
+                    AVATAR_CUSTOM_BYTES.remove(key);
+                    AVATAR_CUSTOM_MIME.remove(key);
+                }
+                AVATAR_CACHE.remove(key);
+                bumpAvatarVersion(key);
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map("version", 1, "saved", true, "club", clubSummary(club), "csrf", CSRF), acceptsGzip(ex));
+                return;
+            }
+
             // === PROTOCOL 1: KOReader KoSync v1 ===
             if (path.equals("/users/create") || path.endsWith("/kosync/users/create")) {
                 String u = jsonStr(rawBody, "username");
@@ -2706,7 +3424,15 @@ public class InkframeDevServer {
             }
             if (path.endsWith("/inkframe/challenges")) {
                 serveCachedJson(ex, "challenges", () -> {
-                    List<Map<String, Object>> board = new ArrayList<>(LEADERBOARD);
+                    List<Map<String, Object>> board = new ArrayList<>();
+                    for (Map<String, Object> raw : LEADERBOARD) {
+                        Map<String, Object> row = new LinkedHashMap<>(raw);
+                        long pid = ((Number) row.getOrDefault("id", 1L)).longValue();
+                        row.put("avatarUrl", personAvatarUrl(pid));
+                        row.put("isCurrentUser", Boolean.TRUE.equals(row.get("isMe")));
+                        row.put("xp", row.get("weeklyXp"));
+                        board.add(row);
+                    }
                     board.sort((a, b) -> Integer.compare(((Number) b.get("weeklyXp")).intValue(), ((Number) a.get("weeklyXp")).intValue()));
                     return map("version", 1, "dailyPrompt", new LinkedHashMap<>(DAILY_PROMPT),
                         "challenges", new ArrayList<>(CHALLENGES), "leaderboard", board, "csrf", CSRF);
@@ -3023,6 +3749,7 @@ public class InkframeDevServer {
                 if (p != null) {
                     int base = ((Number) p.get("likes")).intValue();
                     p.put("vote", dir); p.put("liked", dir == 1); p.put("score", base + dir);
+                    if (dir == 1) LIKED_POSTS.add(pid); else LIKED_POSTS.remove(pid);
                     invalidateReadCache();
                     sendJsonRaw(ex, 200, map("version", 1, "likes", base + (dir == 1 ? 1 : 0), "score", base + dir, "vote", dir, "liked", dir == 1), acceptsGzip(ex));
                     return;
@@ -3159,14 +3886,20 @@ public class InkframeDevServer {
                     List<Map<String, Object>> ppl = new ArrayList<>();
                     for (Map<String, Object> p : PEOPLE.values()) {
                         if (!Boolean.TRUE.equals(p.get("following"))) {
-                            ppl.add(map("id", p.get("id"), "name", p.get("name"), "description", p.get("bio"),
+                            long pid = ((Number) p.get("id")).longValue();
+                            ppl.add(map("id", pid, "name", p.get("name"), "handle", p.get("handle"),
+                                "avatarUrl", personAvatarUrl(pid), "description", p.get("bio"),
                                 "reason", "Shares your interests & " + p.get("mutualClubsCount") + " mutual clubs", "url", p.get("url")));
                         }
                     }
                     List<Map<String, Object>> clb = new ArrayList<>();
                     for (Map<String, Object> c : CLUBS.values()) {
                         if (!Boolean.TRUE.equals(c.get("member"))) {
-                            clb.add(map("id", c.get("id"), "name", c.get("name"), "description", c.get("description"),
+                            int cid = ((Number) c.get("id")).intValue();
+                            clb.add(map("id", cid, "name", c.get("name"), "description", c.get("description"),
+                                "tag", c.get("tag"), "inviteOnly", c.get("inviteOnly"),
+                                "membersCount", CLUB_MEMBER_IDS.getOrDefault(cid, Collections.emptySet()).size(),
+                                "avatarUrl", clubAvatarUrl(cid),
                                 "reason", "Active community in " + c.get("tag"), "action", "Join", "url", c.get("url")));
                         }
                     }
@@ -3213,6 +3946,7 @@ public class InkframeDevServer {
                     List<Map<String, Object>> list = new ArrayList<>();
                     if (memIds.contains(1L)) {
                         list.add(map("id", 1L, "name", "Alex Reader (You)", "handle", "alex_reader", "url", "/u/alex_reader",
+                            "avatarUrl", personAvatarUrl(1L),
                             "following", false, "mutualClubs", CLUBS.size(), "canBlock", false, "canFollow", false,
                             "role", isOwner ? "Owner" : "Member"));
                     }
@@ -3226,8 +3960,8 @@ public class InkframeDevServer {
                     }
                     List<Map<String, Object>> androidMembers = new ArrayList<>();
                     for (Map<String, Object> p : list) {
-                        androidMembers.add(map("author", p.get("name"),
-                            "authorProfile", map("id", p.get("id"), "url", p.get("url"))));
+                        androidMembers.add(map("author", p.get("name"), "avatarUrl", p.get("avatarUrl"),
+                            "authorProfile", map("id", p.get("id"), "url", p.get("url"), "avatarUrl", p.get("avatarUrl"))));
                     }
                     return map("version", 1, "people", list, "members", androidMembers,
                         "inviteCode", club != null ? club.get("inviteCode") : "", "next", null, "csrf", CSRF);
@@ -3246,6 +3980,20 @@ public class InkframeDevServer {
                     if (desc.length() > 280) desc = desc.substring(0, 280);
                     int cid = NEXT_CLUB_ID.incrementAndGet();
                     addClub(cid, name, desc, true, inviteOnly, true, tag);
+                    String cKey = "club:" + cid;
+                    String avatarBg = cleanToken(form.get("avatarBg"), defaultBgForTag(tag));
+                    String avatarIcon = cleanToken(form.get("avatarIcon"), defaultIconForTag(tag));
+                    setDefaultAvatarSpec(cKey, avatarBg, avatarIcon, "none", "gold", initialsOf(name));
+                    String clubPhoto = form.getOrDefault("photoData", "").trim();
+                    if (!clubPhoto.isEmpty()) {
+                        byte[] decoded = parseDataUrlImage(clubPhoto);
+                        if (decoded != null) {
+                            AVATAR_CUSTOM_BYTES.put(cKey, decoded);
+                            AVATAR_CUSTOM_MIME.put(cKey, isPngBytes(decoded) ? "image/png" : "image/jpeg");
+                        }
+                    }
+                    AVATAR_CACHE.remove(cKey);
+                    bumpAvatarVersion(cKey);
                     Map<String, Object> club = CLUBS.get(cid);
                     // Seed an optional starter pending application on invite-only clubs? No — keep it real (0 fake requests)!
                     INBOX.add(0, inbox(NEXT_INBOX_ID.incrementAndGet(),
@@ -3279,12 +4027,20 @@ public class InkframeDevServer {
                 serveCachedJson(ex, "person:" + pid, () -> {
                     Map<String, Object> p = PEOPLE.getOrDefault(pid, PEOPLE.get(10L));
                     List<Map<String, Object>> posts = new ArrayList<>();
-                    for (Map<String, Object> post : POSTS) if (Objects.equals(post.get("authorId"), pid) && posts.size() < 10) posts.add(postCard(post));
-                    return map("version", 1, "name", p.get("name"), "bio", p.get("bio"),
+                    for (Map<String, Object> post : POSTS) if (Objects.equals(post.get("authorId"), pid) && posts.size() < 20) posts.add(postCard(post));
+                    List<Map<String, Object>> personClubs = new ArrayList<>();
+                    for (Map<String, Object> c : CLUBS.values()) {
+                        int cid = ((Number) c.get("id")).intValue();
+                        if (CLUB_MEMBER_IDS.getOrDefault(cid, Collections.emptySet()).contains(pid)) personClubs.add(clubSummary(c));
+                    }
+                    return map("version", 1, "id", pid, "name", p.get("name"), "handle", p.get("handle"), "bio", p.get("bio"),
+                        "avatarUrl", personAvatarUrl(pid),
+                        "postsCount", posts.size(),
                         "followersCount", p.get("followersCount"), "followingCount", p.get("followingCount"),
-                        "clubsCount", p.get("clubsCount"), "mutualClubsCount", p.get("mutualClubsCount"),
+                        "clubsCount", personClubs.size(), "mutualClubsCount", p.get("mutualClubsCount"),
+                        "clubs", personClubs,
                         "interests", p.get("interests"), "following", p.get("following"),
-                        "canFollow", true, "canBlock", true, "csrf", CSRF, "posts", posts,
+                        "canFollow", true, "canBlock", true, "canMessage", true, "csrf", CSRF, "posts", posts,
                         "canBrowseReplies", true, "replies", Collections.emptyList());
                 });
                 return;
@@ -3366,7 +4122,15 @@ public class InkframeDevServer {
                 final Long fParent = (parentParam != null && parentParam > 0) ? parentParam : null;
                 serveCachedJson(ex, "disc:" + pid + ":" + fParent, () -> {
                     Map<String, Object> post = POSTS_BY_ID.getOrDefault(pid, POSTS.get(0));
-                    List<Map<String, Object>> reps = REPLIES.getOrDefault(pid, Collections.emptyList());
+                    List<Map<String, Object>> reps = new ArrayList<>();
+                    for (Map<String, Object> rawRep : REPLIES.getOrDefault(pid, Collections.emptyList())) {
+                        Map<String, Object> rc = new LinkedHashMap<>(rawRep);
+                        long rAid = ((Number) rc.getOrDefault("authorId", 1L)).longValue();
+                        String rAv = personAvatarUrl(rAid);
+                        rc.put("authorAvatarUrl", rAv);
+                        rc.put("authorProfile", map("id", rAid, "url", "/u/" + rc.get("handle"), "avatarUrl", rAv));
+                        reps.add(rc);
+                    }
                     Map<String, Object> parentReply = null;
                     if (fParent != null) {
                         for (Map<String, Object> r : reps) if (Objects.equals(r.get("id"), fParent)) { parentReply = r; break; }
@@ -3718,6 +4482,531 @@ public class InkframeDevServer {
         return created;
     }
 
+    static void setDefaultAvatarSpec(String key, String bg, String style, String accessory, String ring, String initials) {
+        Map<String, String> spec = new ConcurrentHashMap<>();
+        spec.put("bg", bg);
+        spec.put("style", style);
+        spec.put("accessory", accessory);
+        spec.put("ring", ring);
+        spec.put("initials", initials);
+        AVATAR_SPECS.put(key, spec);
+    }
+
+    static int avatarVersion(String key) {
+        return AVATAR_VERSIONS.computeIfAbsent(key, k -> new AtomicInteger(1)).get();
+    }
+
+    static int bumpAvatarVersion(String key) {
+        return AVATAR_VERSIONS.computeIfAbsent(key, k -> new AtomicInteger(1)).incrementAndGet();
+    }
+
+    static String clubAvatarUrl(int clubId) {
+        return "/inkframe/avatar?kind=club&id=" + clubId + "&v=" + avatarVersion("club:" + clubId);
+    }
+
+    static String personAvatarUrl(long personId) {
+        long safeId = personId > 0 ? personId : 1L;
+        return "/inkframe/avatar?kind=person&id=" + safeId + "&v=" + avatarVersion("person:" + safeId);
+    }
+
+    static String cleanToken(String raw, String fallback) {
+        if (raw == null) return fallback;
+        String t = raw.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "");
+        return t.isEmpty() ? fallback : (t.length() > 24 ? t.substring(0, 24) : t);
+    }
+
+    static String cleanInitials(String raw, String fallback) {
+        if (raw == null) return fallback;
+        String t = raw.trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+        if (t.isEmpty()) return fallback;
+        return t.length() > 2 ? t.substring(0, 2) : t;
+    }
+
+    static String initialsOf(String name) {
+        if (name == null || name.isBlank()) return "IF";
+        String[] parts = name.trim().split("\\s+");
+        StringBuilder sb = new StringBuilder();
+        for (String part : parts) {
+            if (!part.isEmpty() && Character.isLetterOrDigit(part.charAt(0))) {
+                sb.append(Character.toUpperCase(part.charAt(0)));
+                if (sb.length() == 2) break;
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : "IF";
+    }
+
+    static String defaultBgForTag(String tag) {
+        String t = (tag == null ? "" : tag).toLowerCase(Locale.ROOT);
+        if (t.contains("manga") || t.contains("comic")) return "crimson";
+        if (t.contains("sci") || t.contains("space")) return "indigo";
+        if (t.contains("fantasy")) return "violet";
+        if (t.contains("audio")) return "ocean";
+        if (t.contains("music") || t.contains("vinyl")) return "kintsugi";
+        if (t.contains("cinema") || t.contains("film")) return "sunset";
+        if (t.contains("idea")) return "emerald";
+        return "amber";
+    }
+
+    static String defaultIconForTag(String tag) {
+        String t = (tag == null ? "" : tag).toLowerCase(Locale.ROOT);
+        if (t.contains("manga") || t.contains("comic")) return "comic";
+        if (t.contains("sci") || t.contains("space")) return "planet";
+        if (t.contains("fantasy")) return "sparkles";
+        if (t.contains("audio")) return "headphones";
+        if (t.contains("music") || t.contains("vinyl")) return "vinyl";
+        if (t.contains("cinema") || t.contains("film")) return "film";
+        if (t.contains("idea")) return "quill";
+        return "book";
+    }
+
+    static boolean isPngBytes(byte[] b) {
+        return b != null && b.length > 8 && (b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G';
+    }
+
+    static boolean isJpegBytes(byte[] b) {
+        return b != null && b.length > 4 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF;
+    }
+
+    static byte[] parseDataUrlImage(String dataUrl) {
+        if (dataUrl == null || !dataUrl.startsWith("data:image/")) return null;
+        int comma = dataUrl.indexOf(',');
+        if (comma < 0 || !dataUrl.substring(0, comma).contains(";base64")) return null;
+        String b64 = dataUrl.substring(comma + 1).trim();
+        if (b64.length() > (MAX_AVATAR_BYTES * 4 / 3) + 64) return null;
+        try {
+            byte[] bytes = Base64.getDecoder().decode(b64);
+            if (bytes.length < 32 || bytes.length > MAX_AVATAR_BYTES) return null;
+            if (!isPngBytes(bytes) && !isJpegBytes(bytes)) return null;
+            return bytes;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static Color[] avatarPaletteColors(String bg) {
+        switch (bg == null ? "amber" : bg) {
+            case "indigo": return new Color[]{new Color(23, 37, 84), new Color(59, 130, 246), new Color(147, 197, 253)};
+            case "emerald": return new Color[]{new Color(6, 78, 59), new Color(16, 185, 129), new Color(167, 243, 208)};
+            case "rose": return new Color[]{new Color(136, 19, 55), new Color(244, 63, 94), new Color(254, 205, 211)};
+            case "violet": return new Color[]{new Color(59, 7, 100), new Color(139, 92, 246), new Color(221, 214, 254)};
+            case "ocean": return new Color[]{new Color(12, 74, 110), new Color(6, 182, 212), new Color(165, 243, 252)};
+            case "kintsugi": return new Color[]{new Color(24, 24, 27), new Color(180, 130, 40), new Color(253, 230, 138)};
+            case "sunset": return new Color[]{new Color(124, 45, 18), new Color(249, 115, 22), new Color(254, 215, 170)};
+            case "sage": return new Color[]{new Color(38, 66, 51), new Color(110, 155, 116), new Color(220, 238, 222)};
+            case "midnight": return new Color[]{new Color(15, 23, 42), new Color(56, 189, 248), new Color(186, 230, 253)};
+            case "crimson": return new Color[]{new Color(127, 29, 29), new Color(220, 38, 38), new Color(254, 202, 202)};
+            case "aurora": return new Color[]{new Color(49, 46, 129), new Color(16, 185, 129), new Color(196, 181, 253)};
+            case "amber":
+            default: return new Color[]{new Color(120, 53, 15), new Color(217, 119, 6), new Color(253, 230, 138)};
+        }
+    }
+
+    static CachedPayload getOrRenderAvatar(String kind, String idStr) throws IOException {
+        String key = kind + ":" + idStr;
+        CachedPayload cached = AVATAR_CACHE.get(key);
+        if (cached != null) return cached;
+
+        byte[] custom = AVATAR_CUSTOM_BYTES.get(key);
+        if (custom != null && custom.length > 32) {
+            CachedPayload cp = new CachedPayload(custom, AVATAR_CUSTOM_MIME.getOrDefault(key, "image/png"));
+            AVATAR_CACHE.put(key, cp);
+            return cp;
+        }
+
+        Map<String, String> spec = AVATAR_SPECS.get(key);
+        if (spec == null) {
+            int hash = Math.abs(key.hashCode());
+            String[] bgs = {"amber", "indigo", "emerald", "rose", "violet", "ocean", "kintsugi", "sunset", "crimson", "aurora"};
+            String bg = bgs[hash % bgs.length];
+            String style;
+            String initials = "IF";
+            if ("club".equals(kind)) {
+                int cid = safeInt(idStr, 1);
+                Map<String, Object> club = CLUBS.get(cid);
+                String tag = club != null ? String.valueOf(club.getOrDefault("tag", "")) : "";
+                bg = defaultBgForTag(tag);
+                style = defaultIconForTag(tag);
+                initials = club != null ? initialsOf(String.valueOf(club.get("name"))) : "CL";
+            } else {
+                String[] pStyles = {"reader", "scholar", "astronaut", "artist", "audiophile", "cat", "owl", "fox"};
+                style = pStyles[hash % pStyles.length];
+                long pid = safeLong(idStr, 1L);
+                Map<String, Object> p = PEOPLE.get(pid);
+                initials = p != null ? initialsOf(String.valueOf(p.get("name"))) : "AR";
+            }
+            spec = mapStr("bg", bg, "style", style, "accessory", "none", "ring", "minimal", "initials", initials);
+        }
+
+        BufferedImage img = new BufferedImage(256, 256, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+
+        Color[] pal = avatarPaletteColors(spec.get("bg"));
+        g.setPaint(new GradientPaint(0, 0, pal[0], 256, 256, pal[1]));
+        g.fillRect(0, 0, 256, 256);
+
+        // Soft studio glow orbs
+        g.setColor(new Color(255, 255, 255, 34));
+        g.fillOval(138, -42, 168, 168);
+        g.setColor(new Color(0, 0, 0, 32));
+        g.fillOval(-56, 162, 180, 180);
+        g.setColor(new Color(pal[2].getRed(), pal[2].getGreen(), pal[2].getBlue(), 44));
+        g.fillOval(22, 22, 212, 212);
+
+        if ("club".equals(kind)) {
+            drawClubEmblem(g, spec.getOrDefault("style", "book"), pal, spec.getOrDefault("initials", "CL"));
+        } else {
+            drawPersonIllustration(g, spec.getOrDefault("style", "reader"), spec.getOrDefault("accessory", "none"), pal, spec.getOrDefault("initials", "AR"));
+        }
+
+        drawAvatarRing(g, spec.getOrDefault("ring", "minimal"), pal, "club".equals(kind));
+        g.dispose();
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(12288);
+        ImageIO.write(img, "png", baos);
+        CachedPayload created = new CachedPayload(baos.toByteArray(), "image/png");
+        if (AVATAR_CACHE.size() > 256) AVATAR_CACHE.clear();
+        AVATAR_CACHE.put(key, created);
+        return created;
+    }
+
+    static void drawAvatarRing(Graphics2D g, String ring, Color[] pal, boolean squareFrame) {
+        if ("none".equals(ring)) return;
+        Stroke prev = g.getStroke();
+        if ("gold".equals(ring)) {
+            g.setPaint(new GradientPaint(0, 0, new Color(253, 230, 138), 256, 256, new Color(217, 119, 6)));
+            g.setStroke(new BasicStroke(10f));
+        } else if ("neon".equals(ring)) {
+            g.setPaint(new GradientPaint(0, 0, new Color(56, 189, 248), 256, 256, new Color(192, 132, 252)));
+            g.setStroke(new BasicStroke(10f));
+        } else if ("prism".equals(ring)) {
+            g.setPaint(new GradientPaint(0, 0, new Color(244, 114, 182), 256, 256, new Color(52, 211, 153)));
+            g.setStroke(new BasicStroke(10f));
+        } else if ("double".equals(ring)) {
+            g.setColor(new Color(255, 255, 255, 190));
+            g.setStroke(new BasicStroke(5f));
+            if (squareFrame) {
+                g.drawRoundRect(10, 10, 236, 236, 46, 46);
+                g.drawRoundRect(22, 22, 212, 212, 36, 36);
+            } else {
+                g.drawOval(10, 10, 236, 236);
+                g.drawOval(22, 22, 212, 212);
+            }
+            g.setStroke(prev);
+            return;
+        } else {
+            g.setColor(new Color(255, 255, 255, 120));
+            g.setStroke(new BasicStroke(6f));
+        }
+        if (squareFrame) g.drawRoundRect(9, 9, 238, 238, 48, 48);
+        else g.drawOval(9, 9, 238, 238);
+        g.setStroke(prev);
+    }
+
+    static void drawPersonIllustration(Graphics2D g, String style, String accessory, Color[] pal, String initials) {
+        if ("monogram".equals(style)) {
+            g.setColor(new Color(255, 255, 255, 245));
+            g.setFont(new Font("Serif", Font.BOLD, 96));
+            FontMetrics fm = g.getFontMetrics();
+            int x = (256 - fm.stringWidth(initials)) / 2;
+            int y = (256 - fm.getHeight()) / 2 + fm.getAscent();
+            g.drawString(initials, x, y);
+            return;
+        }
+        if ("spark".equals(style) || "lotus".equals(style)) {
+            g.setColor(new Color(255, 255, 255, 235));
+            if ("spark".equals(style)) {
+                int[] xs = {128, 150, 214, 150, 128, 106, 42, 106};
+                int[] ys = {42, 106, 128, 150, 214, 150, 128, 106};
+                g.fillPolygon(xs, ys, 8);
+                g.setColor(pal[2]);
+                g.fillOval(112, 112, 32, 32);
+            } else {
+                g.fillOval(102, 54, 52, 118);
+                g.setColor(new Color(255, 255, 255, 190));
+                g.fillOval(58, 92, 68, 92);
+                g.fillOval(130, 92, 68, 92);
+                g.setColor(pal[2]);
+                g.fillOval(92, 146, 72, 42);
+            }
+            return;
+        }
+        if ("cat".equals(style) || "owl".equals(style) || "fox".equals(style)) {
+            Color fur = "fox".equals(style) ? new Color(249, 115, 22) : ("owl".equals(style) ? new Color(226, 200, 168) : new Color(245, 241, 235));
+            Color dark = new Color(28, 25, 35);
+            // Ears
+            if ("cat".equals(style) || "fox".equals(style)) {
+                g.setColor(fur);
+                g.fillPolygon(new int[]{62, 82, 116}, new int[]{118, 50, 92}, 3);
+                g.fillPolygon(new int[]{194, 174, 140}, new int[]{118, 50, 92}, 3);
+                g.setColor(new Color(251, 182, 206));
+                g.fillPolygon(new int[]{74, 86, 106}, new int[]{108, 66, 94}, 3);
+                g.fillPolygon(new int[]{182, 170, 150}, new int[]{108, 66, 94}, 3);
+            } else {
+                g.setColor(new Color(168, 134, 96));
+                g.fillPolygon(new int[]{68, 80, 112}, new int[]{106, 56, 86}, 3);
+                g.fillPolygon(new int[]{188, 176, 144}, new int[]{106, 56, 86}, 3);
+            }
+            // Body shoulders
+            g.setColor(new Color(255, 255, 255, 50));
+            g.fillOval(42, 184, 172, 116);
+            // Face
+            g.setColor(fur);
+            g.fillOval(62, 78, 132, 122);
+            if ("fox".equals(style)) {
+                g.setColor(Color.WHITE);
+                g.fillArc(66, 124, 124, 76, 180, 180);
+            }
+            // Eyes
+            if ("owl".equals(style)) {
+                g.setColor(Color.WHITE);
+                g.fillOval(80, 108, 44, 44);
+                g.fillOval(132, 108, 44, 44);
+                g.setColor(dark);
+                g.fillOval(94, 120, 18, 18);
+                g.fillOval(146, 120, 18, 18);
+                g.setColor(new Color(245, 158, 11));
+                g.fillPolygon(new int[]{118, 138, 128}, new int[]{148, 148, 170}, 3);
+            } else {
+                g.setColor(dark);
+                g.fillOval(94, 124, 16, 18);
+                g.fillOval(146, 124, 16, 18);
+                g.setColor(Color.WHITE);
+                g.fillOval(98, 127, 6, 6);
+                g.fillOval(150, 127, 6, 6);
+                g.setColor(dark);
+                g.fillPolygon(new int[]{120, 136, 128}, new int[]{152, 152, 162}, 3);
+            }
+            drawPersonAccessory(g, accessory, pal);
+            return;
+        }
+        if ("bot".equals(style)) {
+            g.setColor(new Color(241, 245, 249));
+            g.fillRoundRect(64, 78, 128, 110, 34, 34);
+            g.fillRoundRect(52, 194, 152, 82, 36, 36);
+            g.setColor(new Color(15, 23, 42));
+            g.fillRoundRect(82, 106, 92, 46, 20, 20);
+            g.setColor(pal[2]);
+            g.fillOval(96, 118, 20, 20);
+            g.fillOval(140, 118, 20, 20);
+            g.setStroke(new BasicStroke(6f));
+            g.drawLine(128, 78, 128, 48);
+            g.fillOval(118, 38, 20, 20);
+            return;
+        }
+
+        // Stylized illustrated human reader portrait (reader, scholar, astronaut, artist, audiophile)
+        Color skin = "artist".equals(style) ? new Color(248, 214, 188)
+            : "audiophile".equals(style) ? new Color(198, 134, 92)
+            : "astronaut".equals(style) ? new Color(244, 210, 184)
+            : "scholar".equals(style) ? new Color(235, 190, 156)
+            : new Color(242, 200, 168);
+        Color hair = "astronaut".equals(style) ? new Color(226, 232, 240)
+            : "artist".equals(style) ? new Color(30, 27, 46)
+            : "scholar".equals(style) ? new Color(74, 38, 28)
+            : "audiophile".equals(style) ? new Color(28, 25, 23)
+            : new Color(41, 37, 36);
+        Color shirt = "astronaut".equals(style) ? new Color(241, 245, 249)
+            : new Color(Math.max(0, pal[0].getRed() + 18), Math.max(0, pal[0].getGreen() + 18), Math.max(0, pal[0].getBlue() + 24));
+
+        // Shoulders & shirt
+        g.setColor(shirt);
+        g.fillOval(38, 178, 180, 126);
+        g.setColor(pal[2]);
+        g.fillPolygon(new int[]{106, 128, 150}, new int[]{182, 212, 182}, 3);
+
+        // Back hair for artist/scholar
+        g.setColor(hair);
+        if ("artist".equals(style) || "scholar".equals(style)) {
+            g.fillRoundRect(68, 72, 120, 118, 52, 52);
+        }
+
+        // Neck & head
+        g.setColor(skin.darker());
+        g.fillRoundRect(114, 160, 28, 34, 12, 12);
+        g.setColor(skin);
+        g.fillOval(78, 72, 100, 108);
+
+        // Top hair
+        g.setColor(hair);
+        g.fillArc(74, 62, 108, 74, 0, 180);
+        if ("reader".equals(style)) {
+            g.fillOval(82, 66, 56, 36);
+        } else if ("audiophile".equals(style)) {
+            g.fillArc(84, 134, 88, 48, 195, 150); // neat beard
+        }
+
+        // Eyes & warm smile
+        g.setColor(new Color(28, 25, 35));
+        g.fillOval(102, 116, 12, 14);
+        g.fillOval(142, 116, 12, 14);
+        g.setColor(Color.WHITE);
+        g.fillOval(105, 118, 4, 4);
+        g.fillOval(145, 118, 4, 4);
+        g.setColor(new Color(148, 78, 68));
+        g.setStroke(new BasicStroke(4.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.drawArc(112, 136, 32, 20, 200, 140);
+
+        // Astronaut visor rim
+        if ("astronaut".equals(style)) {
+            g.setColor(new Color(255, 255, 255, 120));
+            g.setStroke(new BasicStroke(5f));
+            g.drawOval(62, 56, 132, 132);
+        }
+
+        drawPersonAccessory(g, accessory, pal);
+    }
+
+    static void drawPersonAccessory(Graphics2D g, String accessory, Color[] pal) {
+        if ("glasses".equals(accessory)) {
+            g.setColor(new Color(255, 255, 255, 235));
+            g.setStroke(new BasicStroke(4.5f));
+            g.drawOval(90, 108, 34, 28);
+            g.drawOval(132, 108, 34, 28);
+            g.drawLine(124, 122, 132, 122);
+        } else if ("headphones".equals(accessory)) {
+            g.setColor(new Color(250, 204, 21));
+            g.setStroke(new BasicStroke(8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.drawArc(64, 54, 128, 128, 0, 180);
+            g.setColor(new Color(30, 41, 59));
+            g.fillRoundRect(56, 104, 22, 46, 12, 12);
+            g.fillRoundRect(178, 104, 22, 46, 12, 12);
+        } else if ("crown".equals(accessory)) {
+            g.setColor(new Color(250, 204, 21));
+            g.fillPolygon(new int[]{88, 96, 112, 128, 144, 160, 168}, new int[]{72, 42, 60, 34, 60, 42, 72}, 7);
+        } else if ("beret".equals(accessory)) {
+            g.setColor(pal[2]);
+            g.fillOval(72, 46, 114, 42);
+            g.fillOval(122, 38, 14, 14);
+        } else if ("stars".equals(accessory)) {
+            g.setColor(new Color(254, 240, 138));
+            g.fillOval(42, 54, 12, 12);
+            g.fillOval(196, 62, 14, 14);
+            g.fillOval(188, 182, 10, 10);
+            g.fillOval(50, 166, 9, 9);
+        }
+    }
+
+    static void drawClubEmblem(Graphics2D g, String icon, Color[] pal, String initials) {
+        g.setColor(new Color(255, 255, 255, 242));
+        Stroke prev = g.getStroke();
+        switch (icon == null ? "book" : icon) {
+            case "comic": {
+                // Manga 2x2 panels + speech burst
+                g.setStroke(new BasicStroke(6f));
+                g.drawRoundRect(52, 52, 70, 68, 10, 10);
+                g.drawRoundRect(134, 52, 70, 68, 10, 10);
+                g.drawRoundRect(52, 132, 152, 70, 10, 10);
+                g.setColor(pal[2]);
+                g.fillPolygon(new int[]{128, 142, 174, 148, 160, 128, 96, 108, 82, 114},
+                    new int[]{80, 106, 102, 124, 154, 138, 154, 124, 102, 106}, 10);
+                break;
+            }
+            case "planet": {
+                // Ringed Sci-Fi Saturn planet + stars
+                g.fillOval(78, 78, 100, 100);
+                g.setColor(pal[0]);
+                g.fillOval(100, 96, 22, 22);
+                g.setColor(pal[2]);
+                g.setStroke(new BasicStroke(10f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.drawArc(34, 104, 188, 52, -25, 230);
+                g.setColor(Color.WHITE);
+                g.fillOval(56, 56, 12, 12);
+                g.fillOval(192, 66, 10, 10);
+                g.fillOval(182, 186, 12, 12);
+                break;
+            }
+            case "headphones": {
+                g.setStroke(new BasicStroke(14f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.drawArc(58, 56, 140, 134, 0, 180);
+                g.fillRoundRect(48, 116, 34, 72, 18, 18);
+                g.fillRoundRect(174, 116, 34, 72, 18, 18);
+                g.setColor(pal[2]);
+                g.setStroke(new BasicStroke(7f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.drawLine(108, 154, 108, 132);
+                g.drawLine(128, 166, 128, 118);
+                g.drawLine(148, 154, 148, 132);
+                break;
+            }
+            case "vinyl": {
+                g.setColor(new Color(20, 20, 24));
+                g.fillOval(44, 44, 168, 168);
+                g.setColor(new Color(255, 255, 255, 70));
+                g.setStroke(new BasicStroke(3f));
+                g.drawOval(62, 62, 132, 132);
+                g.drawOval(78, 78, 100, 100);
+                g.setColor(pal[2]);
+                g.fillOval(94, 94, 68, 68);
+                g.setColor(new Color(20, 20, 24));
+                g.fillOval(120, 120, 16, 16);
+                break;
+            }
+            case "palette": {
+                g.fillOval(50, 62, 156, 136);
+                g.setColor(pal[0]);
+                g.fillOval(146, 142, 34, 34);
+                g.setColor(new Color(244, 63, 94)); g.fillOval(82, 92, 22, 22);
+                g.setColor(new Color(250, 204, 21)); g.fillOval(118, 78, 22, 22);
+                g.setColor(new Color(56, 189, 248)); g.fillOval(154, 94, 22, 22);
+                g.setColor(new Color(52, 211, 153)); g.fillOval(76, 134, 22, 22);
+                break;
+            }
+            case "coffee": {
+                g.fillRoundRect(68, 96, 104, 96, 22, 22);
+                g.setStroke(new BasicStroke(12f));
+                g.drawArc(152, 110, 44, 54, -90, 180);
+                g.setColor(pal[2]);
+                g.setStroke(new BasicStroke(7f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.drawLine(98, 76, 98, 54);
+                g.drawLine(122, 76, 122, 48);
+                g.drawLine(146, 76, 146, 54);
+                break;
+            }
+            case "sparkles": {
+                int[] xs = {128, 148, 206, 148, 128, 108, 50, 108};
+                int[] ys = {46, 108, 128, 148, 210, 148, 128, 108};
+                g.fillPolygon(xs, ys, 8);
+                g.setColor(pal[2]);
+                g.fillOval(176, 54, 24, 24);
+                g.fillOval(56, 174, 20, 20);
+                break;
+            }
+            case "film": {
+                g.setStroke(new BasicStroke(8f));
+                g.drawRoundRect(50, 68, 156, 120, 18, 18);
+                g.fillRect(50, 68, 156, 30);
+                g.setColor(pal[2]);
+                g.fillPolygon(new int[]{114, 156, 114}, new int[]{114, 138, 162}, 3);
+                break;
+            }
+            case "quill": {
+                g.fillPolygon(new int[]{188, 146, 80, 68, 116, 174}, new int[]{56, 72, 144, 198, 176, 104}, 6);
+                g.setColor(pal[0]);
+                g.setStroke(new BasicStroke(6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.drawLine(72, 194, 168, 78);
+                break;
+            }
+            case "book":
+            default: {
+                // Crisp open book emblem
+                g.fillRoundRect(48, 72, 74, 112, 14, 14);
+                g.fillRoundRect(134, 72, 74, 112, 14, 14);
+                g.setColor(pal[0]);
+                g.setStroke(new BasicStroke(6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.drawLine(64, 102, 106, 102);
+                g.drawLine(64, 126, 106, 126);
+                g.drawLine(64, 150, 96, 150);
+                g.drawLine(150, 102, 192, 102);
+                g.drawLine(150, 126, 192, 126);
+                g.drawLine(150, 150, 182, 150);
+                break;
+            }
+        }
+        g.setStroke(prev);
+    }
+
     static byte[] gzipBytes(byte[] raw) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream(raw.length / 2);
         try (GZIPOutputStream gz = new GZIPOutputStream(baos)) { gz.write(raw); }
@@ -3752,11 +5041,19 @@ public class InkframeDevServer {
         Map<String, Object> out = new LinkedHashMap<>(c);
         out.put("membersCount", CLUB_MEMBER_IDS.getOrDefault(cid, Collections.emptySet()).size());
         out.put("pendingApplicationsCount", CLUB_APPLICATIONS.getOrDefault(cid, Collections.emptyList()).size());
+        out.put("avatarUrl", clubAvatarUrl(cid));
+        Map<String, String> spec = AVATAR_SPECS.get("club:" + cid);
+        if (spec != null) {
+            out.put("avatarBg", spec.getOrDefault("bg", "indigo"));
+            out.put("avatarIcon", spec.getOrDefault("style", "book"));
+        }
         return out;
     }
 
     static Map<String, Object> personRow(Map<String, Object> p) {
-        return map("id", p.get("id"), "name", p.get("name"), "handle", p.get("handle"), "url", p.get("url"),
+        long pid = ((Number) p.get("id")).longValue();
+        return map("id", pid, "name", p.get("name"), "handle", p.get("handle"), "url", p.get("url"),
+            "avatarUrl", personAvatarUrl(pid),
             "bio", p.get("bio"), "following", p.get("following"), "mutualClubs", p.get("mutualClubsCount"),
             "canBlock", true, "canFollow", true);
     }
@@ -3764,6 +5061,9 @@ public class InkframeDevServer {
     static Map<String, Object> postCard(Map<String, Object> p) {
         long id = ((Number) p.get("id")).longValue();
         long authorId = ((Number) p.getOrDefault("authorId", 0L)).longValue();
+        int clubId = ((Number) p.getOrDefault("clubId", 1)).intValue();
+        String authorAv = personAvatarUrl(authorId > 0 ? authorId : 1L);
+        String clubAv = clubAvatarUrl(clubId);
         Map<String, Object> c = new LinkedHashMap<>(p);
         c.put("saved", SAVED.contains(id));
         c.put("canDelete", authorId == 1L);
@@ -3772,7 +5072,9 @@ public class InkframeDevServer {
         c.put("myEmojis", new ArrayList<>(MY_EMOJIS.getOrDefault(id, Collections.emptySet())));
         if (POLLS.containsKey(id)) c.put("poll", POLLS.get(id));
         if (BUDDY_READS.containsKey(id)) c.put("buddyRead", BUDDY_READS.get(id));
-        c.put("authorProfile", map("id", authorId, "url", "/u/" + p.get("handle")));
+        c.put("clubAvatarUrl", clubAv);
+        c.put("authorAvatarUrl", authorAv);
+        c.put("authorProfile", map("id", authorId, "url", "/u/" + p.get("handle"), "avatarUrl", authorAv));
         c.put("labels", p.get("flair") != null ? Collections.singletonList(p.get("flair")) : Collections.emptyList());
         c.put("reportReasons", Arrays.asList("Spam or off-topic", "Unmarked spoilers", "Harassment"));
         c.put("reported", false);

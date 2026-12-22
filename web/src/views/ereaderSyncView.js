@@ -21,17 +21,17 @@ import { recordRewardEvent } from '../services/rewardsEngine.js';
 import { deleteLocalFile, registerLocalFile } from '../state.js?v=3';
 
 const DEVICE_GUIDES = [
-  { id: 'kobo-clara-bw', label: 'Kobo (Clara BW & All)', badge: 'Full Wi-Fi Sync' },
-  { id: 'kindle', label: 'Kindle', badge: 'Email + Browser' },
-  { id: 'pocketbook', label: 'PocketBook', badge: 'Email + OPDS' },
-  { id: 'koreader-boox', label: 'KOReader & Boox', badge: 'OPDS + KoSync' },
-  { id: 'other', label: 'Any eReader', badge: 'No-USB Inbox' },
+  { id: 'kobo-clara-bw', label: 'Kobo' },
+  { id: 'kindle', label: 'Kindle' },
+  { id: 'pocketbook', label: 'PocketBook' },
+  { id: 'koreader-boox', label: 'KOReader / Boox' },
+  { id: 'other', label: 'Browser' },
 ];
 
 const SYNC_MODES = [
-  { id: 'new_only', label: 'New Books Only', desc: 'Auto-syncs ONLY newly added books. Previous books are never double-synced.' },
-  { id: 'all', label: 'All Offline Books', desc: 'Automatically mirrors all non-skipped offline books on this device.' },
-  { id: 'manual', label: 'Manual Only', desc: 'Nothing auto-syncs — send only the exact book(s) you tap.' },
+  { id: 'new_only', label: 'New Only', desc: 'Only newly added books sync automatically.' },
+  { id: 'all', label: 'All Books', desc: 'Syncs all offline books on this device.' },
+  { id: 'manual', label: 'Manual', desc: 'Sync only the books you send yourself.' },
 ];
 
 function copyText(text, label) {
@@ -108,38 +108,24 @@ export function renderEreaderSyncView(root) {
     if (selectedDevice === 'kobo-clara-bw') {
       return `
         <div class="ereader-guide-card">
-          <div class="ereader-guide-head">
-            <strong>Kobo Clara BW &amp; All Kobo eReaders</strong>
-            <span class="ereader-pill-ok">Free · No Kobo Plus Required</span>
-          </div>
-          <p class="ereader-note">
-            Two wireless ways to sync your chosen offline books (EPUB, PDF, CBZ, FB2, DOCX, HTML, RTF, TXT, MD — PDFs &amp; docs auto-convert to crisp Kobo EPUB3) onto your <strong>Kobo Clara BW</strong>:
-          </p>
-
           <div class="ereader-method">
-            <div class="ereader-method-title">Method 1 · Automatic Wi-Fi Sync (Books, Covers &amp; Two-Way Progress)</div>
-            <ol class="ereader-steps">
-              <li>Connect your Kobo Clara BW via USB once and open <code>.kobo/Kobo/Kobo eReader.conf</code>.</li>
-              <li>Under <code>[OneStoreServices]</code>, set <code>api_endpoint</code> to the line below, save, and safely eject:</li>
-            </ol>
+            <div class="ereader-method-title">Wi-Fi Sync (One-time USB setup)</div>
+            <p class="ereader-tiny">In <code>.kobo/Kobo/Kobo eReader.conf</code>, paste under <code>[OneStoreServices]</code>:</p>
             <pre class="ereader-code" id="er-kobo-conf">${esc(koboConf)}</pre>
             <div class="card-actions">
-              <button type="button" class="btn btn-primary btn-sm" id="er-copy-kobo">Copy Kobo Config</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="er-copy-opds-inline">Copy OPDS (KOReader)</button>
+              <button type="button" class="btn btn-primary btn-sm" id="er-copy-kobo">Copy Config</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="er-copy-opds-inline">Copy OPDS</button>
             </div>
-            <p class="ereader-tiny">Tip: Tap <strong>Clear Queue</strong> before adding a single new book if you only want that one book in the active sync queue (already-downloaded books on your Kobo stay safe!).</p>
           </div>
-
           <div class="ereader-method">
-            <div class="ereader-method-title">Method 2 · Zero-USB Wireless Browser (Works Right Now!)</div>
-            <p class="ereader-tiny">On your Kobo Clara BW, open <strong>More → Beta Features → Web Browser</strong> and visit:</p>
+            <div class="ereader-method-title">No-USB Browser Download</div>
             <div class="ereader-url-row">
               <code>${esc(inboxUrl)}</code>
               <span class="ereader-code-badge">Code: ${esc(pairCode)}</span>
             </div>
-            <div class="card-actions" style="margin-top:8px">
-              <button type="button" class="btn btn-secondary btn-sm" id="er-copy-inbox">Copy Inbox URL</button>
-              <a class="btn btn-secondary btn-sm" href="${esc(inboxUrl)}" target="_blank" rel="noopener">Preview E-Ink Inbox ›</a>
+            <div class="card-actions" style="margin-top:6px">
+              <button type="button" class="btn btn-secondary btn-sm" id="er-copy-inbox">Copy URL</button>
+              <a class="btn btn-secondary btn-sm" href="${esc(inboxUrl)}" target="_blank" rel="noopener">Open Inbox ›</a>
               <button type="button" class="btn btn-secondary btn-sm" id="er-regen-code">New Code</button>
             </div>
           </div>
@@ -150,25 +136,18 @@ export function renderEreaderSyncView(root) {
     if (selectedDevice === 'kindle') {
       return `
         <div class="ereader-guide-card">
-          <div class="ereader-guide-head">
-            <strong>Amazon Kindle (All Paperwhite, Scribe, Colorsoft &amp; Apps)</strong>
-            <span class="ereader-pill-ok">${st?.emailRelayConfigured ? 'Auto-Relay Active' : 'Email + Browser Ready'}</span>
-          </div>
-          <form class="cm-form" id="er-kindle-form" style="margin:8px 0 10px">
-            <label>Your Send-to-Kindle Email Address
+          <form class="cm-form" id="er-kindle-form" style="margin:0 0 8px">
+            <label>Kindle Email
               <div style="display:flex;gap:8px;margin-top:4px">
                 <input class="input" type="email" name="kindleEmail" value="${esc(st?.kindleEmail || '')}" placeholder="yourname@kindle.com" />
                 <button type="submit" class="btn btn-primary btn-sm">Save</button>
               </div>
             </label>
           </form>
-          <ol class="ereader-steps">
-            <li>In Amazon’s <strong>Manage Your Content &amp; Devices → Preferences → Personal Document Settings</strong>, add <code>${esc(sender)}</code> to your <em>Approved Personal Document E-mail List</em>.</li>
-            <li>Send any queued offline book up to <strong>50 MB</strong> directly over Wi-Fi, or open <code>${esc(inboxUrl)}</code> in Kindle’s Web Browser (Code: <strong>${esc(pairCode)}</strong>).</li>
-          </ol>
+          <p class="ereader-tiny">Approve <code>${esc(sender)}</code> in Amazon Personal Document Settings, or use the browser link below.</p>
           <div class="card-actions">
-            <button type="button" class="btn btn-secondary btn-sm" id="er-copy-sender">Copy ${esc(sender)}</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="er-copy-inbox">Copy Inbox URL</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="er-copy-sender">Copy Sender</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="er-copy-inbox">Copy Browser URL</button>
           </div>
         </div>
       `;
@@ -177,23 +156,18 @@ export function renderEreaderSyncView(root) {
     if (selectedDevice === 'pocketbook') {
       return `
         <div class="ereader-guide-card">
-          <div class="ereader-guide-head">
-            <strong>PocketBook eReaders (Era, Verse, InkPad &amp; All Models)</strong>
-            <span class="ereader-pill-ok">Email + OPDS + Browser</span>
-          </div>
-          <form class="cm-form" id="er-pb-form" style="margin:8px 0 10px">
-            <label>Your Send-to-PocketBook Email Address
+          <form class="cm-form" id="er-pb-form" style="margin:0 0 8px">
+            <label>PocketBook Email
               <div style="display:flex;gap:8px;margin-top:4px">
                 <input class="input" type="email" name="pocketbookEmail" value="${esc(st?.pocketbookEmail || '')}" placeholder="yourname@pbsync.com" />
                 <button type="submit" class="btn btn-primary btn-sm">Save</button>
               </div>
             </label>
           </form>
-          <p class="ereader-tiny">Approve <code>${esc(sender)}</code> once when PocketBook confirms, OR add Inkframe’s OPDS catalog inside PocketBook Reader:</p>
           <div class="ereader-url-row"><code>${esc(opdsUrl)}</code></div>
-          <div class="card-actions" style="margin-top:8px">
-            <button type="button" class="btn btn-primary btn-sm" id="er-copy-opds-inline">Copy OPDS URL</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="er-copy-inbox">Copy Inbox URL</button>
+          <div class="card-actions" style="margin-top:6px">
+            <button type="button" class="btn btn-primary btn-sm" id="er-copy-opds-inline">Copy Catalog URL</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="er-copy-inbox">Copy Browser URL</button>
           </div>
         </div>
       `;
@@ -202,26 +176,18 @@ export function renderEreaderSyncView(root) {
     if (selectedDevice === 'koreader-boox') {
       return `
         <div class="ereader-guide-card">
-          <div class="ereader-guide-head">
-            <strong>KOReader, Onyx Boox, Meebook, Moon+ &amp; Open eReaders</strong>
-            <span class="ereader-pill-ok">OPDS 1.2 + KoSync</span>
-          </div>
-          <p class="ereader-note">
-            <strong>Onyx Boox / Meebook / Bigme (Android E-Ink):</strong> Install Inkframe Android directly, OR browse your eReader sync queue via OPDS in NeoReader / KOReader / Moon+!
-          </p>
           <div class="ereader-method">
-            <div class="ereader-method-title">1. OPDS 1.2 Book Catalog</div>
+            <div class="ereader-method-title">Book Catalog (OPDS)</div>
             <div class="ereader-url-row"><code>${esc(opdsUrl)}</code></div>
             <div class="card-actions" style="margin-top:6px">
-              <button type="button" class="btn btn-primary btn-sm" id="er-copy-opds-inline">Copy OPDS URL</button>
-              <a class="btn btn-secondary btn-sm" href="${esc(opdsUrl)}" target="_blank" rel="noopener">Inspect XML ›</a>
+              <button type="button" class="btn btn-primary btn-sm" id="er-copy-opds-inline">Copy Catalog URL</button>
             </div>
           </div>
           <div class="ereader-method">
-            <div class="ereader-method-title">2. KoSync Server (Two-Way Progress)</div>
+            <div class="ereader-method-title">Progress Sync</div>
             <div class="ereader-url-row"><code>${esc(kosyncUrl)}</code></div>
             <div class="card-actions" style="margin-top:6px">
-              <button type="button" class="btn btn-secondary btn-sm" id="er-copy-kosync">Copy KoSync URL</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="er-copy-kosync">Copy Sync URL</button>
             </div>
           </div>
         </div>
@@ -230,21 +196,14 @@ export function renderEreaderSyncView(root) {
 
     return `
       <div class="ereader-guide-card">
-        <div class="ereader-guide-head">
-          <strong>reMarkable, Tolino, Apple Books, Nook &amp; Any Wi-Fi eReader</strong>
-          <span class="ereader-pill-ok">Universal Zero-Cable Delivery</span>
-        </div>
-        <p class="ereader-note">
-          Works on <strong>every eReader or tablet with a web browser</strong> — high-contrast black-on-white e-ink layout with direct DRM-free EPUB &amp; PDF downloads up to 50 MB.
-        </p>
+        <p class="ereader-tiny">Open this link in any eReader browser:</p>
         <div class="ereader-url-row">
           <code>${esc(inboxUrl)}</code>
           <span class="ereader-code-badge">Code: ${esc(pairCode)}</span>
         </div>
-        <div class="card-actions" style="margin-top:10px">
-          <button type="button" class="btn btn-primary btn-sm" id="er-copy-inbox">Copy Inbox URL</button>
-          <a class="btn btn-secondary btn-sm" href="${esc(inboxUrl)}" target="_blank" rel="noopener">Open E-Ink Inbox ›</a>
-          <button type="button" class="btn btn-secondary btn-sm" id="er-copy-opds-inline">Copy OPDS URL</button>
+        <div class="card-actions" style="margin-top:8px">
+          <button type="button" class="btn btn-primary btn-sm" id="er-copy-inbox">Copy URL</button>
+          <a class="btn btn-secondary btn-sm" href="${esc(inboxUrl)}" target="_blank" rel="noopener">Open Inbox ›</a>
         </div>
       </div>
     `;
@@ -265,17 +224,18 @@ export function renderEreaderSyncView(root) {
     root.innerHTML = `
       <div class="detail-page">
         <div class="tabs-row" style="margin-bottom:12px">
-          <button type="button" class="tab-btn ${activeTab === 'devices' ? 'active' : ''}" data-er-tab="devices">eReader Sync Queue (${books.length})</button>
-          <button type="button" class="tab-btn ${activeTab === 'progress' ? 'active' : ''}" data-er-tab="progress">Reading Progress</button>
+          <button type="button" class="tab-btn ${activeTab === 'devices' ? 'active' : ''}" data-er-tab="devices">Sync Queue (${books.length})</button>
+          <button type="button" class="tab-btn ${activeTab === 'progress' ? 'active' : ''}" data-er-tab="progress">Progress</button>
         </div>
 
         ${activeTab === 'devices' ? `
           <section class="ereader-hero">
             <div class="ereader-hero-row">
               <div>
-                <div class="ereader-hero-title">Manage eReader Book Sync</div>
+                <div class="ereader-hero-title">eReader Sync</div>
                 <div class="ereader-hero-sub">${esc(modeInfo.desc)}</div>
               </div>
+              <span class="ereader-code-badge">Code: ${esc(pairCode)}</span>
             </div>
             <div class="chips-row wrap-chips" style="margin:0;padding:0">
               ${SYNC_MODES.map((m) => `
@@ -284,30 +244,21 @@ export function renderEreaderSyncView(root) {
                 </button>
               `).join('')}
             </div>
-            <div class="ereader-stats-strip">
-              <span>📚 ${books.length} in active sync queue</span>
-              <span>💾 ${offlineEntries.length} offline on device</span>
-              <span>🔑 Code: <strong>${esc(pairCode)}</strong></span>
-              <span>📦 Up to ${status?.maxUploadMb || 50} MB/book</span>
-            </div>
           </section>
 
           <section class="ereader-guide-card" style="margin-bottom:14px">
             <div class="ereader-guide-head">
-              <strong>Active eReader Sync Queue (${books.length})</strong>
+              <strong>Sync Queue (${books.length})</strong>
               <div style="display:flex;gap:6px;flex-wrap:wrap">
-                <button type="button" class="btn btn-primary btn-sm" id="er-upload-btn">+ Sync New Book</button>
+                <button type="button" class="btn btn-primary btn-sm" id="er-upload-btn">+ Add Book</button>
                 ${books.length ? `<button type="button" class="btn btn-secondary btn-sm" id="er-clear-queue">Clear Queue</button>` : ''}
               </div>
             </div>
-            <p class="ereader-tiny">
-              Only the books listed below sync when you tap <strong>Sync (↻)</strong> on your Kobo Clara BW (or open OPDS / Inbox). Removing a book from the queue stops it from double-syncing while <strong>keeping your downloaded copy safe on your Kobo</strong>.
-            </p>
             <input type="file" id="er-upload-input" accept="${EREADER_ACCEPT_ATTR}" multiple hidden />
 
-            ${loadError && !status ? `<div class="loading-shell">Could not reach Inkframe sync server (${esc(loadError)}).</div>` : ''}
-            ${!status && !loadError ? '<div class="loading-shell">Loading your active eReader queue…</div>' : ''}
-            ${status && books.length === 0 ? '<div class="loading-shell">Sync queue is clean! Tap <strong>+ Sync New Book</strong> above (or <strong>Send Only This</strong> on any offline book below) to sync just that single book.</div>' : ''}
+            ${loadError && !status ? `<div class="loading-shell">Couldn’t load sync queue. Try again shortly.</div>` : ''}
+            ${!status && !loadError ? '<div class="loading-shell">Loading…</div>' : ''}
+            ${status && books.length === 0 ? '<div class="loading-shell">Queue is empty. Tap <strong>+ Add Book</strong> to sync a single book.</div>' : ''}
             <div class="cards-stack">
               ${books.map((b) => `
                 <article class="media-card">
@@ -317,17 +268,17 @@ export function renderEreaderSyncView(root) {
                   </div>
                   <div class="card-body">
                     <h3 class="card-title">${esc(b.title)}</h3>
-                    <div class="card-author">${esc(b.author || 'Inkframe Library')}</div>
+                    <div class="card-author">${esc(b.author || 'Inkframe')}</div>
                     <div class="card-meta">
-                      ${esc((b.format || 'epub').toUpperCase())}${b.sizeBytes ? ` · ${formatBytes(b.sizeBytes)}` : ''}${b.koboReady ? ' · ✓ Kobo Wi-Fi Ready' : ''}
+                      ${esc((b.format || 'epub').toUpperCase())}${b.sizeBytes ? ` · ${formatBytes(b.sizeBytes)}` : ''}${b.koboReady ? ' · Ready' : ''}
                     </div>
                     <div class="card-actions">
-                      <button type="button" class="btn btn-secondary btn-sm" data-er-rm="${esc(b.uuid)}" data-er-rm-mode="queue" title="Remove from sync queue — keeps downloaded book on Kobo">Remove from Queue</button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-er-rm="${esc(b.uuid)}" data-er-rm-mode="queue">Remove</button>
                       <a class="btn btn-primary btn-sm" href="${esc(b.downloadUrl)}" download>Download</a>
                       ${((b.format || 'epub') === 'epub' || b.koboReady) ? `<a class="btn btn-secondary btn-sm" href="${esc(b.kepubDownloadUrl)}" download>KEPUB</a>` : ''}
-                      ${status?.kindleEmail ? `<button type="button" class="btn btn-secondary btn-sm" data-er-email="${esc(b.uuid)}" data-er-target="kindle">📧 Kindle</button>` : ''}
-                      ${status?.pocketbookEmail ? `<button type="button" class="btn btn-secondary btn-sm" data-er-email="${esc(b.uuid)}" data-er-target="pocketbook">📧 PocketBook</button>` : ''}
-                      <button type="button" class="btn btn-secondary btn-sm" data-er-rm="${esc(b.uuid)}" data-er-rm-mode="device" title="Also remove this book from your Kobo on next sync">Delete from Kobo</button>
+                      ${status?.kindleEmail ? `<button type="button" class="btn btn-secondary btn-sm" data-er-email="${esc(b.uuid)}" data-er-target="kindle">Kindle</button>` : ''}
+                      ${status?.pocketbookEmail ? `<button type="button" class="btn btn-secondary btn-sm" data-er-email="${esc(b.uuid)}" data-er-target="pocketbook">PocketBook</button>` : ''}
+                      <button type="button" class="btn btn-secondary btn-sm" data-er-rm="${esc(b.uuid)}" data-er-rm-mode="device">Delete on Kobo</button>
                     </div>
                   </div>
                 </article>
@@ -337,15 +288,12 @@ export function renderEreaderSyncView(root) {
 
           <section class="ereader-guide-card" style="margin-bottom:14px">
             <div class="ereader-guide-head">
-              <strong>Your Offline Books on This Device (${offlineEntries.length})</strong>
+              <strong>On This Device (${offlineEntries.length})</strong>
               <div style="display:flex;gap:6px;flex-wrap:wrap">
-                ${pendingUnsynced > 0 ? `<button type="button" class="btn btn-primary btn-sm" id="er-sync-pending" ${syncingAllLabel ? 'disabled' : ''}>${esc(syncingAllLabel || `Sync ${pendingUnsynced} Pending`)}</button>` : ''}
-                <a class="btn btn-secondary btn-sm" href="#/free-library?tab=books">+ Free Classics</a>
+                ${pendingUnsynced > 0 ? `<button type="button" class="btn btn-primary btn-sm" id="er-sync-pending" ${syncingAllLabel ? 'disabled' : ''}>${esc(syncingAllLabel || `Sync ${pendingUnsynced}`)}</button>` : ''}
+                <a class="btn btn-secondary btn-sm" href="#/free-library?tab=books">Free Library</a>
               </div>
             </div>
-            <p class="ereader-tiny">
-              Pick any single book to send by itself, mark old books as <strong>Skipped</strong> so they never double-sync, or <strong>Delete</strong> local copies you no longer need.
-            </p>
             ${offlineEntries.length ? `
               <div class="cards-stack" style="margin-top:4px">
                 ${offlineEntries.map((item, idx) => `
@@ -354,37 +302,38 @@ export function renderEreaderSyncView(root) {
                       <div class="settings-row-title">${esc(item.title)}</div>
                       <div class="settings-row-sub">
                         ${esc((item.entry.ext || 'book').toUpperCase())} · ${formatBytes(item.entry.size || item.entry.file?.size || 0)}
-                        · ${item.synced ? '✓ In Sync Queue' : (item.skipped ? '⊘ Skipped (won’t re-sync)' : 'Offline on device')}
+                        · ${item.synced ? 'In Queue' : (item.skipped ? 'Skipped' : 'Offline')}
                       </div>
                     </div>
                     <div class="card-actions" style="margin:0">
                       <button type="button" class="btn ${item.synced ? 'btn-secondary' : 'btn-primary'} btn-sm" data-er-push-offline="${idx}">
-                        ${item.synced ? 'Send Again' : 'Send Only This'}
+                        ${item.synced ? 'Send Again' : 'Send'}
                       </button>
                       <button type="button" class="btn btn-secondary btn-sm" data-er-skip-offline="${idx}">
-                        ${item.skipped ? 'Include in Sync' : 'Skip Auto-Sync'}
+                        ${item.skipped ? 'Unskip' : 'Skip'}
                       </button>
                       <button type="button" class="btn btn-secondary btn-sm" data-er-del-local="${idx}">Delete</button>
                     </div>
                   </div>
                 `).join('')}
               </div>
-            ` : `<p class="ereader-tiny" style="opacity:0.85">No offline books saved on this device yet. Tap <strong>+ Sync New Book</strong> above to pick any offline book!</p>`}
+            ` : `<p class="ereader-tiny">No offline books on this device yet.</p>`}
           </section>
 
-          <div class="settings-sec">eReader Setup Guides</div>
-          <div class="chips-row wrap-chips" style="margin:0 0 10px">
-            ${DEVICE_GUIDES.map((d) => `
-              <button type="button" class="chip ${selectedDevice === d.id ? 'active' : ''}" data-er-dev="${d.id}">
-                ${esc(d.label)}
-              </button>
-            `).join('')}
-          </div>
-
-          ${renderDeviceInstructions(status)}
+          <details class="ereader-guide-card ereader-setup-details">
+            <summary class="ereader-setup-summary"><strong>Device Setup Guide</strong><span class="muted-note">Kobo, Kindle, PocketBook &amp; more ›</span></summary>
+            <div class="chips-row wrap-chips" style="margin:10px 0 8px">
+              ${DEVICE_GUIDES.map((d) => `
+                <button type="button" class="chip ${selectedDevice === d.id ? 'active' : ''}" data-er-dev="${d.id}">
+                  ${esc(d.label)}
+                </button>
+              `).join('')}
+            </div>
+            ${renderDeviceInstructions(status)}
+          </details>
         ` : `
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
-            <p style="margin:0;font-size:13px;color:var(--muted)">Two-way reading progress synced across Inkframe Web, Android, Kobo Clara BW &amp; KOReader.</p>
+            <p style="margin:0;font-size:13px;color:var(--muted)">Reading progress across your devices.</p>
             <button type="button" class="btn btn-primary btn-sm" id="er-log-prog-btn">+ Log Progress</button>
           </div>
           <div class="cards-stack">

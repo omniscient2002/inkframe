@@ -315,12 +315,12 @@ export function renderProView(root) {
       <div class="pro-screen">
         <div class="pro-hero-card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <span class="pro-eyebrow">INKFRAME PRO · WEB DIRECT</span>
+            <span class="pro-eyebrow">INKFRAME PRO</span>
             <button type="button" class="btn btn-secondary btn-sm" id="pro-region-btn">${snap.region === 'IN' ? 'India (₹)' : 'Global ($)'} ⇄</button>
           </div>
-          <h1 style="margin:8px 0 6px;font-size:26px;font-family:var(--font-heading)">Read Deeper. Sync Everywhere. Support Indie Creators.</h1>
-          <p style="margin:0 0 12px;font-size:14px;color:var(--muted)">
-            Inkframe’s core reader, Free Library, Daily Reading, Podcasts &amp; Community are free forever. Pro funds independent development with zero ads and zero data brokers.
+          <h1 style="margin:8px 0 6px;font-size:25px;font-family:var(--font-heading)">Read deeper. Sync everywhere.</h1>
+          <p style="margin:0 0 12px;font-size:13.5px;color:var(--muted)">
+            Your library, Free Classics, Daily Reading &amp; Community are always free. Pro unlocks cloud sync, bonus coins, and studio perks.
           </p>
           ${snap.proActive ? `
             <div class="pro-active-banner">
@@ -340,11 +340,11 @@ export function renderProView(root) {
         <h2 style="margin:16px 0 8px;font-size:18px">What’s Included in Pro</h2>
         <div class="cards-stack">
           ${[
-            ['☁️ Unlimited Multi-Device Sync', 'Instant KOReader KoSync + Kobo + Web + Android cloud shelf & highlights backup.'],
-            ['🪙 +50 Monthly Creator Coins', 'Unlock indie serialized chapters & tip creators directly (80–90% goes to authors).'],
-            ['🛡️ Unlimited Streak Shields', 'Never lose reading momentum on busy travel days — calm habit protection.'],
-            ['🎨 Full Studio Customization', 'All 5 award-winning themes, custom accents, OLED black, Bionic reading & HD 9:16 Quote Cards.'],
-            ['📰 Unlimited Daily Reading Archive', 'Full offline EPUB3 article packer + Readwise-style Daily Spark vault.'],
+            ['☁️ Multi-Device Sync', 'Sync books, highlights & reading progress across Web, Android, Kobo & eReaders.'],
+            ['🪙 +50 Monthly Coins', 'Unlock indie chapters & tip independent authors directly.'],
+            ['🛡️ Streak Shields', 'Protect your reading streak automatically on busy days.'],
+            ['🎨 Studio Customization', 'All 5 studio themes, custom accents, OLED black & HD Quote Cards.'],
+            ['📰 Reading Archive', 'Save articles offline and revisit your Daily Highlights anytime.'],
           ].map(([t, s]) => `
             <div class="settings-row">
               <div><div class="settings-row-title">${t}</div><div class="settings-row-sub">${s}</div></div>

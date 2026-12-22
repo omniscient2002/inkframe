@@ -2,8 +2,16 @@
 // Create Clubs (Public & Invite-Only), Invite Members & Shareable Invite Codes,
 // Join by Code, Membership Applications, User-Created Polls & Spoiler-Locked Buddy Reads,
 // User-Created Weekly Challenges, Daily Prompt, Reader Circle, Reply Upvotes, Watch, Delete & Report.
-import { esc, getApiBaseUrl, openModal, setApiBaseUrl, toast } from '../config.js';
+import { esc, getApiBaseUrl, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=3';
+import {
+  AVATAR_PALETTES,
+  CLUB_ICONS,
+  buildClubSvgDataUrl,
+  openClubPicStudio,
+  syncMyAvatarToServer,
+} from '../components/avatarStudio.js?v=19';
+import { openDirectChat, openMessagesInbox } from '../components/messagesModal.js?v=19';
 import { communityRequest as request } from '../services/api.js?v=3';
 import { getRewardsSnapshot, recordRewardEvent, syncLeaderboardQuietly } from '../services/rewardsEngine.js';
 import { getState } from '../state.js?v=3';
@@ -17,6 +25,7 @@ let mode = 'Following';
 let promptBoxOpen = false;
 let challengesCache = null;
 let unreadInboxCount = 0;
+let unreadDmCount = 0;
 let scrollHandler = null;
 let clubSearchTerm = '';
 let peopleSearchTerm = '';
@@ -34,12 +43,34 @@ function iconButton(icon, label, action, surface = false, badge = 0) {
 }
 
 function imageUrl(value) {
+  if (!value) return '';
+  if (String(value).startsWith('data:image/')) return String(value);
   try {
     const url = new URL(value, getApiBaseUrl() + '/');
     return ['https:', 'http:'].includes(url.protocol) ? url.href : '';
   } catch {
     return '';
   }
+}
+
+function resolveAvatarSrc(url, kind, id, isMe = false) {
+  if (isMe) {
+    const localPhoto = getState().profile?.photo;
+    if (localPhoto && String(localPhoto).startsWith('data:image/')) return localPhoto;
+  }
+  const direct = imageUrl(url);
+  if (direct) return direct;
+  if (id != null && String(id) !== '') {
+    return `${getApiBaseUrl()}/inkframe/avatar?kind=${kind === 'club' ? 'club' : 'person'}&id=${encodeURIComponent(id)}`;
+  }
+  return '';
+}
+
+function avatarHtml({ url, kind = 'person', id = '', name = '', size = 'md', isMe = false }) {
+  const src = resolveAvatarSrc(url, kind, id, isMe);
+  const shape = kind === 'club' ? 'cm-avatar-club' : 'cm-avatar-person';
+  const alt = name ? `${name} ${kind === 'club' ? 'club' : 'profile'} picture` : '';
+  return `<span class="cm-avatar ${shape} cm-avatar-${size}" aria-hidden="${alt ? 'false' : 'true'}"><img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" /></span>`;
 }
 
 function copyText(text, okMsg = 'Copied to clipboard!') {
@@ -115,10 +146,24 @@ function postCard(post) {
   const emojis = post.emojis || {};
   const myEmojis = new Set(post.myEmojis || []);
 
+  const authorId = post.authorId ?? post.authorProfile?.id;
+  const isMe = Number(authorId) === 1;
   return `<article class="post-card cm-post" data-post="${esc(post.id)}">
     <div class="cm-byline">
-      <button type="button" class="cm-inline-link" data-open-club-id="${esc(post.clubId || '')}" data-open-club-name="${esc(post.club || 'Community')}"><b>c/${esc(post.club || 'Community')}</b></button>
-      · <span>u/${esc(post.author || 'Reader')}</span>
+      <button type="button" class="cm-inline-link cm-byline-entity" data-open-club-id="${esc(post.clubId || '')}" data-open-club-name="${esc(post.club || 'Community')}">
+        ${avatarHtml({ url: post.clubAvatarUrl, kind: 'club', id: post.clubId || 1, name: post.club || 'Club', size: 'sm' })}
+        <b>c/${esc(post.club || 'Community')}</b>
+      </button>
+      <span class="cm-byline-dot">·</span>
+      ${authorId && !isMe
+        ? `<button type="button" class="cm-inline-link cm-byline-entity" data-open-person-id="${esc(authorId)}" data-open-person-name="${esc(post.author || 'Reader')}">
+            ${avatarHtml({ url: post.authorAvatarUrl || post.authorProfile?.avatarUrl, kind: 'person', id: authorId, name: post.author || 'Reader', size: 'xs' })}
+            <span>u/${esc(post.author || 'Reader')}</span>
+          </button>`
+        : `<span class="cm-byline-entity">
+            ${avatarHtml({ url: post.authorAvatarUrl || post.authorProfile?.avatarUrl, kind: 'person', id: authorId || 1, name: post.author || 'Reader', size: 'xs', isMe })}
+            <span>u/${esc(post.author || 'Reader')}</span>
+          </span>`}
     </div>
     ${post.flair ? `<div class="cm-flair-pill">${esc(post.flair)}</div>` : ''}
     ${post.recommendationReason ? `<p class="cm-reason">${esc(post.recommendationReason)}</p>` : ''}
@@ -230,8 +275,9 @@ function challengesAndCircleHtml(data) {
       <div class="post-card cm-board-card">
         <p class="cm-ch-sub" style="margin-top:0">Friendly weekly momentum across your reading circle — every quiet session counts.</p>
         ${board.map((row, idx) => `
-          <div class="cm-leader-row ${row.isMe ? 'is-me' : ''}">
+          <div class="cm-leader-row ${row.isMe ? 'is-me' : ''}" ${!row.isMe && row.id ? `data-leader-person="${esc(row.id)}" data-leader-name="${esc(row.name)}"` : ''}>
             <span class="cm-leader-pos">${idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`}</span>
+            ${avatarHtml({ url: row.avatarUrl, kind: 'person', id: row.id || (row.isMe ? 1 : 10), name: row.name, size: 'sm', isMe: Boolean(row.isMe) })}
             <div class="cm-leader-copy">
               <strong>${esc(row.name)}${row.isMe ? ' (You)' : ''}</strong>
               <small>Lv ${row.level} ${esc(row.rankTitle)} · 🔥 ${row.streakDays}d · 🏆 ${row.badgesCount}</small>
@@ -253,6 +299,7 @@ export function renderCommunityView(root, params) {
   root.innerHTML = `<div class="community-screen">
     <header class="cm-header" id="cm-sticky-header">
       <div class="cm-heading"><h1>Community</h1>
+        <button type="button" class="ink-icon-btn surface cm-icon-wrap" data-action="messages" aria-label="Direct messages" title="Messages">💬${unreadDmCount > 0 ? `<span class="cm-badge" aria-hidden="true">${unreadDmCount > 99 ? '99+' : unreadDmCount}</span>` : ''}</button>
         ${iconButton('inbox', 'Inbox', 'inbox', true, unreadInboxCount)}
         ${iconButton('folder', 'Saved', 'saved', true)}
         ${iconButton('more', 'Community options', 'options', true)}
@@ -291,6 +338,7 @@ export function renderCommunityView(root, params) {
   window.addEventListener('scroll', scrollHandler, { passive: true });
 
   syncLeaderboardQuietly();
+  syncMyAvatarToServer(getState().profile).catch(() => {});
   function syncInboxBadge() {
     request('inbox').then((d) => {
       const nextUnread = Number(d?.unreadCount) || 0;
@@ -310,7 +358,27 @@ export function renderCommunityView(root, params) {
       }
     }).catch(() => {});
   }
+  function syncDmBadge() {
+    request('messages').then((d) => {
+      const next = Number(d?.unreadCount) || 0;
+      if (next !== unreadDmCount && screen.isConnected) {
+        unreadDmCount = next;
+        const btn = screen.querySelector('[data-action="messages"]');
+        if (btn) {
+          btn.querySelector('.cm-badge')?.remove();
+          if (unreadDmCount > 0) {
+            const sp = document.createElement('span');
+            sp.className = 'cm-badge';
+            sp.setAttribute('aria-hidden', 'true');
+            sp.textContent = unreadDmCount > 99 ? '99+' : String(unreadDmCount);
+            btn.appendChild(sp);
+          }
+        }
+      }
+    }).catch(() => {});
+  }
   syncInboxBadge();
+  syncDmBadge();
 
   function refresh() {
     if (screen.isConnected) renderCommunityView(root);
@@ -318,10 +386,8 @@ export function renderCommunityView(root, params) {
 
   function recover(slot, error, retry) {
     slot.innerHTML = `<div class="cm-unavailable"><p>${esc(error.message)}</p>
-      <button type="button" class="text-link-btn" data-retry>Try again</button>
-      <button type="button" class="text-link-btn" data-server>Change server</button></div>`;
+      <button type="button" class="text-link-btn" data-retry>Try again</button></div>`;
     slot.querySelector('[data-retry]').onclick = retry;
-    slot.querySelector('[data-server]').onclick = changeServer;
   }
 
   async function mutate(button, task) {
@@ -338,10 +404,26 @@ export function renderCommunityView(root, params) {
 
   // === REAL FLOW: CREATE CLUB ===
   function openCreateClub() {
+    let selectedBg = 'indigo';
+    let selectedIcon = 'book';
+    let clubPhotoData = '';
     openModal({
       title: 'Create a Reading Club',
       bodyHtml: `
         <form class="cm-form" id="cm-create-club-form">
+          <div class="cm-club-pic-picker">
+            <img id="cc-pic-preview" class="av-preview-square av-preview-sm" src="${buildClubSvgDataUrl(selectedBg, selectedIcon, 'gold', 'Club')}" alt="Club picture preview" />
+            <div style="flex:1;min-width:0;display:grid;gap:6px">
+              <div class="av-swatch-row compact">
+                ${AVATAR_PALETTES.slice(0, 8).map((p) => `<button type="button" class="av-swatch sm ${p.id === selectedBg ? 'active' : ''}" data-cc-bg="${p.id}" title="${esc(p.label)}" style="background:linear-gradient(135deg,${p.c1},${p.c2})"></button>`).join('')}
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                ${CLUB_ICONS.slice(0, 6).map((ic) => `<button type="button" class="chip ${ic.id === selectedIcon ? 'active' : ''}" data-cc-icon="${ic.id}">${esc(ic.label)}</button>`).join('')}
+                <button type="button" class="btn btn-secondary btn-sm" id="cc-upload-photo">📷 Photo</button>
+                <input type="file" id="cc-photo-input" accept="image/*" hidden />
+              </div>
+            </div>
+          </div>
           <label>Club name
             <input name="name" maxlength="60" required placeholder="e.g. Late-Night Sci-Fi Readers" />
           </label>
@@ -362,22 +444,68 @@ export function renderCommunityView(root, params) {
         </form>
       `,
       onMount(slot, close) {
+        const preview = slot.querySelector('#cc-pic-preview');
+        const photoInput = slot.querySelector('#cc-photo-input');
+        const updatePic = () => {
+          preview.src = clubPhotoData || buildClubSvgDataUrl(selectedBg, selectedIcon, 'gold', 'Club');
+          slot.querySelectorAll('[data-cc-bg]').forEach((b) => b.classList.toggle('active', !clubPhotoData && b.dataset.ccBg === selectedBg));
+          slot.querySelectorAll('[data-cc-icon]').forEach((b) => b.classList.toggle('active', !clubPhotoData && b.dataset.ccIcon === selectedIcon));
+        };
+        slot.querySelectorAll('[data-cc-bg]').forEach((b) => { b.onclick = () => { selectedBg = b.dataset.ccBg; clubPhotoData = ''; updatePic(); }; });
+        slot.querySelectorAll('[data-cc-icon]').forEach((b) => { b.onclick = () => { selectedIcon = b.dataset.ccIcon; clubPhotoData = ''; updatePic(); }; });
+        slot.querySelector('#cc-upload-photo').onclick = () => photoInput.click();
+        photoInput.onchange = async () => {
+          const f = photoInput.files?.[0];
+          if (!f) return;
+          try {
+            const bmp = await createImageBitmap(f);
+            const c = document.createElement('canvas');
+            c.width = c.height = 256;
+            const e = Math.min(bmp.width, bmp.height);
+            c.getContext('2d').drawImage(bmp, (bmp.width - e) / 2, (bmp.height - e) / 2, e, e, 0, 0, 256, 256);
+            bmp.close();
+            clubPhotoData = c.toDataURL('image/jpeg', 0.85);
+            updatePic();
+          } catch { toast('Could not load club image.'); }
+        };
         slot.querySelector('#cc-cancel').onclick = close;
         slot.querySelector('#cm-create-club-form').onsubmit = (e) => {
           e.preventDefault();
           const btn = slot.querySelector('#cc-submit');
           mutate(btn, async () => {
             const fd = new FormData(e.target);
-            const res = await request('clubs', {
-              form: {
-                name: fd.get('name'),
-                description: fd.get('description'),
-                tag: fd.get('tag'),
-                inviteOnly: fd.get('inviteOnly') ? '1' : '0',
-              },
-            });
+            const form = {
+              name: fd.get('name'),
+              description: fd.get('description'),
+              tag: fd.get('tag'),
+              inviteOnly: fd.get('inviteOnly') ? '1' : '0',
+              avatarBg: selectedBg,
+              avatarIcon: selectedIcon,
+            };
+            if (clubPhotoData) form.photoData = clubPhotoData;
+            const res = await request('clubs', { form });
             recordRewardEvent('community_action', { xpOverride: 40 });
-            syncInboxBadge();
+            function syncDmBadge() {
+    request('messages').then((d) => {
+      const next = Number(d?.unreadCount) || 0;
+      if (next !== unreadDmCount && screen.isConnected) {
+        unreadDmCount = next;
+        const btn = screen.querySelector('[data-action="messages"]');
+        if (btn) {
+          btn.querySelector('.cm-badge')?.remove();
+          if (unreadDmCount > 0) {
+            const sp = document.createElement('span');
+            sp.className = 'cm-badge';
+            sp.setAttribute('aria-hidden', 'true');
+            sp.textContent = unreadDmCount > 99 ? '99+' : String(unreadDmCount);
+            btn.appendChild(sp);
+          }
+        }
+      }
+    }).catch(() => {});
+  }
+  syncInboxBadge();
+  syncDmBadge();
             toast(`Created c/${res.club.name}! Invite code: ${res.club.inviteCode}`);
             close();
             if (section === 'Clubs') showDirectory();
@@ -454,9 +582,12 @@ export function renderCommunityView(root, params) {
         <div class="cards-stack">
           ${(peopleData.people || []).map((p) => `
             <div class="settings-row cm-dir-item">
-              <div>
-                <div class="settings-row-title">${esc(p.name)}</div>
-                <div class="settings-row-sub">@${esc(p.handle)}</div>
+              <div class="cm-member-ident">
+                ${avatarHtml({ url: p.avatarUrl, kind: 'person', id: p.id, name: p.name, size: 'md' })}
+                <div>
+                  <div class="settings-row-title">${esc(p.name)}</div>
+                  <div class="settings-row-sub">@${esc(p.handle)}</div>
+                </div>
               </div>
               <button type="button" class="btn btn-secondary btn-sm" data-inv-person="${esc(p.id)}" data-inv-name="${esc(p.name)}">Invite</button>
             </div>
@@ -473,7 +604,27 @@ export function renderCommunityView(root, params) {
           if (!recipient) return;
           await request('clubs/invite', { form: { clubId: club.id, recipient, inviter: iden.author } });
           recordRewardEvent('community_action', { xpOverride: 15 });
-          syncInboxBadge();
+          function syncDmBadge() {
+    request('messages').then((d) => {
+      const next = Number(d?.unreadCount) || 0;
+      if (next !== unreadDmCount && screen.isConnected) {
+        unreadDmCount = next;
+        const btn = screen.querySelector('[data-action="messages"]');
+        if (btn) {
+          btn.querySelector('.cm-badge')?.remove();
+          if (unreadDmCount > 0) {
+            const sp = document.createElement('span');
+            sp.className = 'cm-badge';
+            sp.setAttribute('aria-hidden', 'true');
+            sp.textContent = unreadDmCount > 99 ? '99+' : String(unreadDmCount);
+            btn.appendChild(sp);
+          }
+        }
+      }
+    }).catch(() => {});
+  }
+  syncInboxBadge();
+  syncDmBadge();
           e.target.reset();
           toast(`Invited ${recipient} to c/${club.name}!`);
         });
@@ -484,7 +635,27 @@ export function renderCommunityView(root, params) {
             form: { clubId: club.id, personId: btn.dataset.invPerson, inviter: iden.author },
           });
           recordRewardEvent('community_action', { xpOverride: 15 });
-          syncInboxBadge();
+          function syncDmBadge() {
+    request('messages').then((d) => {
+      const next = Number(d?.unreadCount) || 0;
+      if (next !== unreadDmCount && screen.isConnected) {
+        unreadDmCount = next;
+        const btn = screen.querySelector('[data-action="messages"]');
+        if (btn) {
+          btn.querySelector('.cm-badge')?.remove();
+          if (unreadDmCount > 0) {
+            const sp = document.createElement('span');
+            sp.className = 'cm-badge';
+            sp.setAttribute('aria-hidden', 'true');
+            sp.textContent = unreadDmCount > 99 ? '99+' : String(unreadDmCount);
+            btn.appendChild(sp);
+          }
+        }
+      }
+    }).catch(() => {});
+  }
+  syncInboxBadge();
+  syncDmBadge();
           btn.textContent = 'Invited ✓';
           btn.disabled = true;
           toast(`Invited ${btn.dataset.invName} to c/${club.name}!`);
@@ -502,9 +673,12 @@ export function renderCommunityView(root, params) {
         <div class="cards-stack">
           ${(data.people || []).map((p) => `
             <div class="settings-row cm-dir-item">
-              <div>
-                <div class="settings-row-title">${esc(p.name)}</div>
-                <div class="settings-row-sub">@${esc(p.handle || 'reader')} · ${esc(p.role || 'Member')}</div>
+              <div class="cm-member-ident">
+                ${avatarHtml({ url: p.avatarUrl, kind: 'person', id: p.id, name: p.name, size: 'md', isMe: Number(p.id) === 1 })}
+                <div>
+                  <div class="settings-row-title">${esc(p.name)}</div>
+                  <div class="settings-row-sub">@${esc(p.handle || 'reader')} · ${esc(p.role || 'Member')}</div>
+                </div>
               </div>
               ${p.canFollow ? `<button type="button" class="btn ${p.following ? 'btn-secondary' : 'btn-primary'} btn-sm" data-m-follow="${esc(p.id)}" data-state="${p.following ? '1' : '0'}">${p.following ? 'Following' : 'Follow'}</button>` : ''}
             </div>
@@ -568,18 +742,24 @@ export function renderCommunityView(root, params) {
 
       slot.innerHTML = `
         <div class="cm-club-hero">
-          <div class="cm-club-badges">
-            <span class="cm-flair-pill">${club.inviteOnly ? '🔒 Invite-Only' : '🌐 Public Club'}</span>
-            ${club.tag ? `<span class="cm-flair-pill">${esc(club.tag)}</span>` : ''}
-            ${club.owner ? '<span class="cm-flair-pill">★ Owner</span>' : ''}
-            <span class="muted-note">${esc(club.membersCount || 1)} members</span>
+          <div class="cm-hero-row">
+            ${avatarHtml({ url: club.avatarUrl, kind: 'club', id: club.id, name: club.name, size: 'lg' })}
+            <div class="cm-hero-copy">
+              <div class="cm-club-badges">
+                <span class="cm-flair-pill">${club.inviteOnly ? '🔒 Invite-Only' : '🌐 Public Club'}</span>
+                ${club.tag ? `<span class="cm-flair-pill">${esc(club.tag)}</span>` : ''}
+                ${club.owner ? '<span class="cm-flair-pill">★ Owner</span>' : ''}
+                <span class="muted-note">${esc(club.membersCount || 1)} members</span>
+              </div>
+              ${club.description ? `<p style="margin:6px 0 0;font-size:14px">${esc(club.description)}</p>` : ''}
+            </div>
           </div>
-          ${club.description ? `<p style="margin:6px 0 10px;font-size:14px">${esc(club.description)}</p>` : ''}
-          <div class="cm-club-bar">
+          <div class="cm-club-bar" style="margin-top:10px">
             ${mem.member
               ? `<button type="button" class="btn btn-primary btn-sm" id="cm-club-post">+ New Post / Poll</button>
                  <button type="button" class="btn btn-secondary btn-sm" id="cm-club-invite">✉️ Invite</button>
                  <button type="button" class="btn btn-secondary btn-sm" id="cm-club-members">👥 Members</button>
+                 <button type="button" class="btn btn-secondary btn-sm" id="cm-club-pic">🎨 Club Pic</button>
                  ${mem.canReview ? `<button type="button" class="btn btn-secondary btn-sm" id="cm-club-apps">📋 Requests${appsCount ? ` (${appsCount})` : ''}</button>` : ''}
                  ${mem.canLeave ? `<button type="button" class="btn btn-secondary btn-sm" id="cm-club-leave">Leave</button>` : ''}`
               : mem.applicationPending
@@ -594,6 +774,15 @@ export function renderCommunityView(root, params) {
       slot.querySelector('#cm-club-post')?.addEventListener('click', () => openComposer(club.id));
       slot.querySelector('#cm-club-invite')?.addEventListener('click', () => openInviteModal(club));
       slot.querySelector('#cm-club-members')?.addEventListener('click', () => openClubMembers(club));
+      slot.querySelector('#cm-club-pic')?.addEventListener('click', () => {
+        openClubPicStudio({
+          club,
+          onSave() {
+            if (section === 'Clubs' || section === 'Discover') showDirectory();
+            openClubModal(club.id, club.name);
+          },
+        });
+      });
       slot.querySelector('#cm-club-apps')?.addEventListener('click', () => openClubApplications(club));
       slot.querySelector('#cm-club-join')?.addEventListener('click', (e) => mutate(e.currentTarget, async () => {
         const res = await request('membership', {
@@ -767,7 +956,27 @@ export function renderCommunityView(root, params) {
         btn.onclick = () => mutate(btn, async () => {
           const decision = btn.dataset.invAct;
           await request('clubs/invites/respond', { form: { id: btn.dataset.invId, decision }, csrf: data.csrf });
-          syncInboxBadge();
+          function syncDmBadge() {
+    request('messages').then((d) => {
+      const next = Number(d?.unreadCount) || 0;
+      if (next !== unreadDmCount && screen.isConnected) {
+        unreadDmCount = next;
+        const btn = screen.querySelector('[data-action="messages"]');
+        if (btn) {
+          btn.querySelector('.cm-badge')?.remove();
+          if (unreadDmCount > 0) {
+            const sp = document.createElement('span');
+            sp.className = 'cm-badge';
+            sp.setAttribute('aria-hidden', 'true');
+            sp.textContent = unreadDmCount > 99 ? '99+' : String(unreadDmCount);
+            btn.appendChild(sp);
+          }
+        }
+      }
+    }).catch(() => {});
+  }
+  syncInboxBadge();
+  syncDmBadge();
           toast(decision === 'accept' ? 'Invitation accepted!' : 'Invitation declined.');
           openInvitesList();
         });
@@ -793,9 +1002,6 @@ export function renderCommunityView(root, params) {
           <button type="button" class="settings-row" id="opt-blocked">
             <div><div class="settings-row-title">🚫 Blocked Users</div><div class="settings-row-sub">Review or unblock hidden accounts</div></div><span>›</span>
           </button>
-          <button type="button" class="settings-row" id="opt-server">
-            <div><div class="settings-row-title">⚙️ Change Community Server</div><div class="settings-row-sub">${esc(getApiBaseUrl())}</div></div><span>›</span>
-          </button>
         </div>
       `,
       onMount(slot, close) {
@@ -803,7 +1009,6 @@ export function renderCommunityView(root, params) {
         slot.querySelector('#opt-join-code').onclick = () => { close(); openJoinByCode(); };
         slot.querySelector('#opt-invites').onclick = () => { close(); openInvitesList(); };
         slot.querySelector('#opt-blocked').onclick = () => { close(); openBlockedUsers(); };
-        slot.querySelector('#opt-server').onclick = () => { close(); changeServer(); };
       },
     });
   }
@@ -923,6 +1128,10 @@ export function renderCommunityView(root, params) {
         const cid = e.currentTarget.dataset.openClubId;
         if (cid) openClubModal(cid, e.currentTarget.dataset.openClubName);
       });
+      card.querySelector('[data-open-person-id]')?.addEventListener('click', (e) => {
+        const pid = e.currentTarget.dataset.openPersonId;
+        if (pid) openPersonModal(pid, e.currentTarget.dataset.openPersonName);
+      });
       card.querySelectorAll('[data-thread]').forEach((button) => { button.onclick = () => openThread(post.id, post.title); });
       card.querySelector('[data-spoiler]')?.addEventListener('click', (event) => {
         card.querySelector('.cm-post-body').hidden = false;
@@ -1029,7 +1238,8 @@ export function renderCommunityView(root, params) {
       return `
         <div class="settings-row cm-dir-item">
           <button type="button" class="cm-directory-row" data-${kind}="${esc(item.id)}">
-            <span><strong>${esc(item.name)}</strong><small>${esc(metaBadges + (item.description || item.bio || item.reason || ''))}</small></span>
+            ${avatarHtml({ url: item.avatarUrl, kind, id: item.id, name: item.name, size: 'md' })}
+            <span class="cm-dir-copy"><strong>${esc(item.name)}</strong><small>${esc(metaBadges + (item.description || item.bio || item.reason || ''))}</small></span>
           </button>
           <button type="button" class="btn ${isJoined ? 'btn-secondary' : 'btn-primary'} btn-sm" data-toggle-${kind}="${esc(item.id)}" data-state="${isJoined ? '1' : '0'}" data-invite-only="${isInviteOnly ? '1' : '0'}" data-csrf="${esc(csrf || '')}">${toggleLabel}</button>
         </div>`;
@@ -1107,6 +1317,10 @@ export function renderCommunityView(root, params) {
     if (discover && chData) bindChallenges(content, chData, showDirectory);
     if (discover) paintPosts(content.querySelector('[data-trending]'), { posts: data.trending, csrf: data.csrf });
 
+    content.querySelectorAll('[data-leader-person]').forEach((row) => {
+      row.style.cursor = 'pointer';
+      row.onclick = () => openPersonModal(row.dataset.leaderPerson, row.dataset.leaderName);
+    });
     content.querySelectorAll('[data-person]').forEach((button) => {
       button.onclick = () => openPersonModal(button.dataset.person, button.querySelector('strong').textContent);
     });
@@ -1151,33 +1365,80 @@ export function renderCommunityView(root, params) {
     showPanel(title, async (slot) => {
       const data = await request('people/profile', { query: { id: personId } });
       if (!slot.isConnected) return;
-      slot.innerHTML = `
-        <div class="cm-club-hero">
-          ${data.bio ? `<p style="margin:0 0 8px;font-size:14px">${esc(data.bio)}</p>` : ''}
-          <div class="muted-note" style="margin-bottom:8px">${esc(data.followersCount || 0)} followers · ${esc(data.clubsCount || 0)} clubs</div>
-          <div class="cm-club-bar">
-            <button type="button" class="btn ${data.following ? 'btn-secondary' : 'btn-primary'} btn-sm" id="cm-prof-follow" data-state="${data.following ? '1' : '0'}">${data.following ? 'Following' : 'Follow'}</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="cm-prof-block">Block</button>
+      let personTab = 'posts';
+      const clubs = data.clubs || [];
+
+      function paintPerson() {
+        slot.innerHTML = `
+          <div class="cm-club-hero ig-person-hero">
+            <div class="ig-header-row" style="margin-bottom:10px">
+              ${avatarHtml({ url: data.avatarUrl, kind: 'person', id: personId, name: data.name || title, size: 'lg', isMe: Number(personId) === 1 })}
+              <div class="ig-stats-bar">
+                <div class="ig-stat"><strong>${esc(data.postsCount ?? (data.posts?.length || 0))}</strong><span>Posts</span></div>
+                <div class="ig-stat"><strong>${esc(data.followersCount || 0)}</strong><span>Followers</span></div>
+                <div class="ig-stat"><strong>${esc(data.followingCount || 0)}</strong><span>Following</span></div>
+              </div>
+            </div>
+            ${data.handle ? `<div class="profile-handle" style="font-size:13.5px;font-weight:700;margin-bottom:4px">@${esc(data.handle)}</div>` : ''}
+            ${data.bio ? `<p style="margin:0 0 6px;font-size:14px">${esc(data.bio)}</p>` : ''}
+            ${(data.interests || []).length ? `<div class="cm-club-badges" style="margin-bottom:10px">${data.interests.map((t) => `<span class="cm-flair-pill">${esc(t)}</span>`).join('')}</div>` : ''}
+            <div class="ig-action-row">
+              <button type="button" class="btn ${data.following ? 'btn-secondary' : 'btn-primary'} btn-sm" id="cm-prof-follow" data-state="${data.following ? '1' : '0'}">${data.following ? 'Following' : 'Follow'}</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="cm-prof-msg">💬 Message</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="cm-prof-block">Block</button>
+            </div>
           </div>
-        </div>
-        <div data-entry-posts></div>
-      `;
-      slot.querySelector('#cm-prof-follow').onclick = (e) => mutate(e.currentTarget, async () => {
-        const btn = e.currentTarget;
-        const want = btn.dataset.state !== '1';
-        await request('people', { form: { id: personId, follow: want ? '1' : '0' }, csrf: data.csrf });
-        btn.dataset.state = want ? '1' : '0';
-        btn.textContent = want ? 'Following' : 'Follow';
-        if (want) recordRewardEvent('community_action', { xpOverride: 10 });
-      });
-      slot.querySelector('#cm-prof-block').onclick = (e) => mutate(e.currentTarget, async () => {
-        await request('blocks', { form: { id: personId, blocked: '1' }, csrf: data.csrf });
-        toast(`Blocked ${data.name || title}.`);
-        document.getElementById('modal-close-btn')?.click();
-        if (section === 'People') await showDirectory();
-        else refresh();
-      });
-      paintPosts(slot.querySelector('[data-entry-posts]'), data);
+          <div class="ig-tabs" style="margin-bottom:10px">
+            <button type="button" class="ig-tab ${personTab === 'posts' ? 'active' : ''}" data-ptab="posts">⊞ Posts (${(data.posts || []).length})</button>
+            <button type="button" class="ig-tab ${personTab === 'clubs' ? 'active' : ''}" data-ptab="clubs">🏛️ Clubs (${clubs.length})</button>
+          </div>
+          <div data-entry-posts></div>
+        `;
+        slot.querySelectorAll('[data-ptab]').forEach((b) => {
+          b.onclick = () => { personTab = b.dataset.ptab; paintPerson(); };
+        });
+        slot.querySelector('#cm-prof-follow').onclick = (e) => mutate(e.currentTarget, async () => {
+          const btn = e.currentTarget;
+          const want = btn.dataset.state !== '1';
+          await request('people', { form: { id: personId, follow: want ? '1' : '0' }, csrf: data.csrf });
+          data.following = want;
+          if (want) recordRewardEvent('community_action', { xpOverride: 10 });
+          paintPerson();
+        });
+        slot.querySelector('#cm-prof-msg').onclick = () => {
+          openDirectChat({
+            peerId: personId,
+            peerName: data.name || title,
+            peerHandle: data.handle || '',
+            peerAvatarUrl: data.avatarUrl || '',
+            onChanged: syncDmBadge,
+          });
+        };
+        slot.querySelector('#cm-prof-block').onclick = (e) => mutate(e.currentTarget, async () => {
+          await request('blocks', { form: { id: personId, blocked: '1' }, csrf: data.csrf });
+          toast(`Blocked ${data.name || title}.`);
+          document.getElementById('modal-close-btn')?.click();
+          if (section === 'People') await showDirectory();
+          else refresh();
+        });
+        const area = slot.querySelector('[data-entry-posts]');
+        if (personTab === 'posts') {
+          paintPosts(area, data);
+        } else {
+          area.innerHTML = clubs.length ? clubs.map((c) => `
+            <div class="settings-row cm-dir-item">
+              <button type="button" class="cm-directory-row" data-pclub="${esc(c.id)}" data-pclub-name="${esc(c.name)}">
+                ${avatarHtml({ url: c.avatarUrl, kind: 'club', id: c.id, name: c.name, size: 'md' })}
+                <span class="cm-dir-copy"><strong>${esc(c.name)}</strong><small>${esc(c.description || '')}</small></span>
+              </button>
+            </div>
+          `).join('') : '<p class="muted-note">No public clubs yet.</p>';
+          area.querySelectorAll('[data-pclub]').forEach((b) => {
+            b.onclick = () => openClubModal(b.dataset.pclub, b.dataset.pclubName);
+          });
+        }
+      }
+      paintPerson();
     });
   }
 
@@ -1189,30 +1450,6 @@ export function renderCommunityView(root, params) {
       onMount(slot) {
         const retry = () => load(slot).catch((error) => { if (slot.isConnected) recover(slot, error, retry); });
         retry();
-      },
-    });
-  }
-
-  function changeServer() {
-    openModal({
-      title: 'Change server',
-      bodyHtml: `<form class="cm-form"><label>Community server<input type="url" name="server" value="${esc(getApiBaseUrl())}" required /></label><button class="btn btn-primary">Save</button></form>`,
-      onMount(slot, close) {
-        const form = slot.querySelector('form');
-        form.onsubmit = (event) => {
-          event.preventDefault();
-          const url = new URL(form.elements.server.value);
-          if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-            toast('Enter an HTTP or HTTPS server address.');
-            return;
-          }
-          const current = new URL(location.href);
-          current.searchParams.delete('api');
-          history.replaceState(null, '', current);
-          setApiBaseUrl(url.href);
-          close();
-          refresh();
-        };
       },
     });
   }
@@ -1400,6 +1637,7 @@ export function renderCommunityView(root, params) {
         <div class="cards-stack">
           ${(data.comments || []).map((comment) => `
             <div class="settings-row cm-reply-row">
+              ${avatarHtml({ url: comment.authorAvatarUrl || comment.authorProfile?.avatarUrl, kind: 'person', id: comment.authorId || comment.authorProfile?.id || 1, name: comment.author, size: 'sm', isMe: Number(comment.authorId) === 1 })}
               <div style="flex:1;min-width:0">
                 <strong>${esc(comment.author)} <small style="color:var(--muted);font-weight:500">@${esc(comment.handle || 'reader')}</small></strong>
                 <p class="cm-discussion-text" style="margin:4px 0 0">${esc(comment.text)}</p>
@@ -1450,7 +1688,27 @@ export function renderCommunityView(root, params) {
             csrf: data.csrf,
           });
           recordRewardEvent('community_action', { xpOverride: 20 });
-          syncInboxBadge();
+          function syncDmBadge() {
+    request('messages').then((d) => {
+      const next = Number(d?.unreadCount) || 0;
+      if (next !== unreadDmCount && screen.isConnected) {
+        unreadDmCount = next;
+        const btn = screen.querySelector('[data-action="messages"]');
+        if (btn) {
+          btn.querySelector('.cm-badge')?.remove();
+          if (unreadDmCount > 0) {
+            const sp = document.createElement('span');
+            sp.className = 'cm-badge';
+            sp.setAttribute('aria-hidden', 'true');
+            sp.textContent = unreadDmCount > 99 ? '99+' : String(unreadDmCount);
+            btn.appendChild(sp);
+          }
+        }
+      }
+    }).catch(() => {});
+  }
+  syncInboxBadge();
+  syncDmBadge();
           if (slot.isConnected) openThread(id, title);
         });
       };
@@ -1486,7 +1744,27 @@ export function renderCommunityView(root, params) {
         btn.onclick = () => mutate(btn, async () => {
           const decision = btn.dataset.inboxInv;
           const res = await request('clubs/invites/respond', { form: { id: btn.dataset.invId, decision }, csrf: data.csrf });
-          syncInboxBadge();
+          function syncDmBadge() {
+    request('messages').then((d) => {
+      const next = Number(d?.unreadCount) || 0;
+      if (next !== unreadDmCount && screen.isConnected) {
+        unreadDmCount = next;
+        const btn = screen.querySelector('[data-action="messages"]');
+        if (btn) {
+          btn.querySelector('.cm-badge')?.remove();
+          if (unreadDmCount > 0) {
+            const sp = document.createElement('span');
+            sp.className = 'cm-badge';
+            sp.setAttribute('aria-hidden', 'true');
+            sp.textContent = unreadDmCount > 99 ? '99+' : String(unreadDmCount);
+            btn.appendChild(sp);
+          }
+        }
+      }
+    }).catch(() => {});
+  }
+  syncInboxBadge();
+  syncDmBadge();
           toast(decision === 'accept' ? `Joined c/${res.club?.name || 'club'}!` : 'Invitation declined.');
           if (decision === 'accept' && res.club?.id) openClubModal(res.club.id, res.club.name);
           else openInbox();
@@ -1503,6 +1781,7 @@ export function renderCommunityView(root, params) {
   }
 
   const actions = {
+    messages: () => openMessagesInbox({ onChanged: syncDmBadge }),
     inbox: openInbox,
     saved: () => showPanel('Saved', async (slot) => paintPosts(slot, await request('saved'))),
     options: openOptionsMenu,

@@ -1,12 +1,16 @@
-// Exact Android Destination Tabs: Activity (JournalView), Profile (ProfileView), and Settings (18 ColorPresets)!
-import { esc, getApiBaseUrl, openModal, setApiBaseUrl, toast } from '../config.js';
+// Instagram-Inspired Community Profile (Posts · Followers · Following · Messages · Liked · Saved · Shelves · Auth/SSO)
+// + Clean, Locked Settings (zero server/dev/partner exposure).
+import { esc, getApiBaseUrl, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=3';
 import { openShelfEntry } from '../services/localReader.js?v=3';
-import { checkBackendHealth } from '../services/api.js?v=3';
+import { communityRequest as request } from '../services/api.js?v=3';
 import { getGrowthSnapshot } from '../services/growthEngine.js';
 import { getRewardsSnapshot, syncLeaderboardQuietly } from '../services/rewardsEngine.js';
 import { openQuoteCardStudio } from '../components/quoteCardStudio.js';
-import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=17';
+import { buildAvatarSvgDataUrl, openAvatarStudio, syncMyAvatarToServer } from '../components/avatarStudio.js?v=19';
+import { getAuthSession, openAuthModal, refreshSessionQuietly, signOutAccount } from '../components/authModal.js?v=19';
+import { openDirectChat, openMessagesInbox } from '../components/messagesModal.js?v=19';
+import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=19';
 import { getState, localShelfFiles, setAppearance, updateState } from '../state.js?v=3';
 import { COLOR_PRESETS, CUSTOM_ACCENT_SWATCHES } from '../theme.js?v=3';
 
@@ -19,124 +23,359 @@ const buckets = [
 
 const fileTitle = (entry) => entry.name.replace(/\.[^.]+$/, '');
 
+function resolveImg(url, kind = 'person', id = 1) {
+  if (url && String(url).startsWith('data:image/')) return url;
+  if (url) {
+    try { return new URL(url, getApiBaseUrl() + '/').href; } catch { /* ignore */ }
+  }
+  return `${getApiBaseUrl()}/inkframe/avatar?kind=${kind}&id=${encodeURIComponent(id)}`;
+}
+
 export function renderProfileView(root) {
-  function avatar(profile) {
-    const initials = profile.name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]?.toUpperCase()).join('') || 'I';
-    return `<span class="profile-avatar" aria-hidden="true">${profile.photo
-      ? `<img src="${esc(profile.photo)}" alt="" />` : esc(initials)}</span>`;
+  let activeTab = 'posts'; // 'posts' | 'liked' | 'saved' | 'shelves'
+  let social = null;
+  let loadingSocial = true;
+
+  function avatar(profile, interactive = false) {
+    const src = profile.photo || (profile.avatarSpec ? buildAvatarSvgDataUrl(profile.avatarSpec, profile.name) : `${getApiBaseUrl()}/inkframe/avatar?kind=person&id=1`);
+    const inner = `<img src="${esc(src)}" alt="" />`;
+    if (interactive) {
+      return `<button type="button" class="profile-avatar ig-avatar profile-avatar-btn" id="prof-avatar-btn" aria-label="Customize avatar" title="Customize avatar">${inner}<span class="profile-avatar-edit-dot" aria-hidden="true">✎</span></button>`;
+    }
+    return `<span class="profile-avatar" aria-hidden="true">${inner}</span>`;
+  }
+
+  function launchAvatarStudio(targetProfile, afterSave) {
+    openAvatarStudio({
+      initialSpec: targetProfile.avatarSpec || null,
+      initialPhoto: targetProfile.photo || '',
+      name: targetProfile.name || 'Alex Reader',
+      async onSave({ photo, avatarSpec }) {
+        if (afterSave) {
+          afterSave({ photo, avatarSpec });
+        } else {
+          updateState((state) => {
+            state.profile = { ...state.profile, photo, avatarSpec };
+          });
+          await syncMyAvatarToServer(getState().profile, true);
+          toast('Avatar saved & synced to Community!');
+          loadSocial(true);
+        }
+      },
+    });
+  }
+
+  function openFollowListModal(kind) {
+    const list = kind === 'followers' ? (social?.followers || []) : (social?.following || []);
+    openModal({
+      title: kind === 'followers' ? `Followers (${list.length})` : `Following (${list.length})`,
+      bodyHtml: list.length ? `
+        <div class="cards-stack">
+          ${list.map((p) => `
+            <div class="settings-row cm-dir-item">
+              <div class="cm-member-ident">
+                <span class="cm-avatar cm-avatar-person cm-avatar-md"><img src="${esc(resolveImg(p.avatarUrl, 'person', p.id))}" alt="" /></span>
+                <div style="min-width:0">
+                  <div class="settings-row-title">${esc(p.name)}</div>
+                  <div class="settings-row-sub">@${esc(p.handle || 'reader')}</div>
+                </div>
+              </div>
+              <div style="display:flex;gap:6px;flex:0 0 auto">
+                <button type="button" class="btn btn-secondary btn-sm" data-fl-msg="${esc(p.id)}" data-fl-name="${esc(p.name)}" data-fl-handle="${esc(p.handle || '')}" data-fl-av="${esc(p.avatarUrl || '')}">Message</button>
+                <button type="button" class="btn ${p.following ? 'btn-secondary' : 'btn-primary'} btn-sm" data-fl-toggle="${esc(p.id)}" data-state="${p.following ? '1' : '0'}">${p.following ? 'Following' : 'Follow'}</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      ` : `<p class="muted-note">${kind === 'followers' ? 'No followers yet.' : 'You are not following anyone yet.'}</p>`,
+      onMount(slot, close) {
+        slot.querySelectorAll('[data-fl-msg]').forEach((btn) => {
+          btn.onclick = () => {
+            close();
+            openDirectChat({
+              peerId: btn.dataset.flMsg,
+              peerName: btn.dataset.flName,
+              peerHandle: btn.dataset.flHandle,
+              peerAvatarUrl: btn.dataset.flAv,
+              onChanged: () => loadSocial(true),
+            });
+          };
+        });
+        slot.querySelectorAll('[data-fl-toggle]').forEach((btn) => {
+          btn.onclick = async () => {
+            if (btn.disabled) return;
+            btn.disabled = true;
+            try {
+              const want = btn.dataset.state !== '1';
+              await request('people', { form: { id: btn.dataset.flToggle, follow: want ? '1' : '0' }, csrf: social?.csrf });
+              btn.dataset.state = want ? '1' : '0';
+              btn.textContent = want ? 'Following' : 'Follow';
+              btn.className = `btn ${want ? 'btn-secondary' : 'btn-primary'} btn-sm`;
+              loadSocial(true);
+            } catch (err) {
+              toast(err.message || 'Could not update follow.');
+            } finally {
+              btn.disabled = false;
+            }
+          };
+        });
+      },
+    });
+  }
+
+  function renderSocialPosts(list, emptyText, kind) {
+    if (loadingSocial && !social) return '<div class="loading-shell">Loading…</div>';
+    if (!list.length) {
+      return `<div class="ig-empty">
+        <p class="muted-note">${esc(emptyText)}</p>
+        ${kind === 'posts' ? '<a class="btn btn-primary btn-sm" href="#/community">Share in Community ›</a>' : '<a class="btn btn-secondary btn-sm" href="#/community">Browse Community ›</a>'}
+      </div>`;
+    }
+    return `<div class="cards-stack">
+      ${list.map((post) => {
+        const img = post.imageUrl ? resolveImg(post.imageUrl, 'media', 1) : '';
+        return `
+          <article class="post-card ig-post-card">
+            <div class="cm-byline">
+              <span class="cm-byline-entity">
+                <span class="cm-avatar cm-avatar-club cm-avatar-sm"><img src="${esc(resolveImg(post.clubAvatarUrl, 'club', post.clubId || 1))}" alt="" /></span>
+                <b>c/${esc(post.club || 'Community')}</b>
+              </span>
+              <span class="cm-byline-dot">·</span>
+              <span class="cm-byline-entity">
+                <span class="cm-avatar cm-avatar-person cm-avatar-xs"><img src="${esc(resolveImg(post.authorAvatarUrl, 'person', post.authorId || 1))}" alt="" /></span>
+                <span>u/${esc(post.author || 'Reader')}</span>
+              </span>
+            </div>
+            <h3 class="ig-post-title">${esc(post.title)}</h3>
+            ${post.text ? `<p class="ig-post-text">${esc(post.text)}</p>` : ''}
+            ${img ? `<img class="ig-post-img" src="${esc(img)}" alt="" loading="lazy" />` : ''}
+            <div class="ig-post-foot">
+              <button type="button" class="btn btn-secondary btn-sm" data-ig-like="${esc(post.id)}" data-liked="${post.vote === 1 || post.liked ? '1' : '0'}">${post.vote === 1 || post.liked ? '♥' : '♡'} ${esc(post.score ?? post.likes ?? 0)}</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-ig-save="${esc(post.id)}" data-saved="${post.saved ? '1' : '0'}">${post.saved ? '★ Saved' : '☆ Save'}</button>
+              <a class="btn btn-secondary btn-sm" href="#/community" style="margin-left:auto">💬 ${esc(post.repliesCount ?? 0)}</a>
+            </div>
+          </article>
+        `;
+      }).join('')}
+    </div>`;
+  }
+
+  function renderShelvesTab(profile) {
+    return buckets.map(([bucket, title, icon]) => {
+      const choices = localShelfFiles[bucket];
+      const favorites = (profile.pins?.[bucket] || []).map((id) => choices.find((entry) => entry.id === id)).filter(Boolean);
+      return `<section class="profile-shelf" data-profile-shelf="${bucket}">
+        <div class="profile-shelf-head">
+          <h2>${title}</h2>
+          ${choices.length ? `<button class="profile-action" data-pin="${bucket}">${favorites.length ? 'Edit' : 'Add'}</button>` : ''}
+          ${favorites.length ? `<button class="profile-action" data-share="${bucket}" aria-label="Share ${title}">Share</button>` : ''}
+        </div>
+        ${favorites.length ? `<div class="profile-pins">${favorites.map((entry) => `
+          <button class="profile-pin" data-open-pin="${esc(entry.id)}">
+            <span class="profile-pin-cover ${['music', 'audiobooks'].includes(bucket) ? 'short' : ''}">${iconSvg(icon, 32)}</span>
+            <span>${esc(fileTitle(entry))}</span>
+          </button>`).join('')}</div>` : `<p>${choices.length ? 'Pin up to three titles.' : 'Imported titles will appear here.'}</p>`}
+      </section>`;
+    }).join('');
   }
 
   function paint() {
     const profile = getState().profile;
+    const auth = getAuthSession();
     const rw = getRewardsSnapshot();
     const growth = getGrowthSnapshot();
-    const rarityOrder = { Obsidian: 4, Gold: 3, Silver: 2, Bronze: 1 };
-    const showcased = rw.achievements
-      .filter((a) => a.unlocked)
-      .sort((a, b) => (rarityOrder[b.rarity] || 0) - (rarityOrder[a.rarity] || 0))
-      .slice(0, 3);
+    const displayName = profile.name || auth.user?.name || 'Alex Reader';
+    const handle = profile.handle || auth.user?.handle || 'alex_reader';
+    const postsCount = social?.postsCount ?? (social?.posts?.length || 0);
+    const followersCount = social?.followersCount ?? 0;
+    const followingCount = social?.followingCount ?? 0;
+    const likedPosts = social?.likedPosts || [];
+    const savedPosts = social?.savedPosts || [];
+    const myPosts = social?.posts || [];
+    const unreadDm = Number(social?.unreadMessagesCount) || 0;
+
     root.innerHTML = `
-      <div class="profile-screen">
-        <h1 class="home-heading">Profile</h1>
-        <div class="profile-identity">
-          ${avatar(profile)}
-          <div class="profile-name">
-            <h2>${esc(profile.name || 'Your profile')}</h2>
-            ${profile.handle ? `<span class="profile-handle">@${esc(profile.handle)}</span>` : ''}
-            ${profile.bio ? `<p>${esc(profile.bio)}</p>` : ''}
+      <div class="profile-screen ig-profile">
+        <div class="ig-topbar">
+          <div class="ig-handle-title">
+            <span>@${esc(handle)}</span>
+            ${auth.authenticated ? '<span class="ig-verified-pill" title="Signed in">✓</span>' : ''}
           </div>
-          <button type="button" class="profile-action" id="prof-edit-btn">Edit</button>
+          <div class="ig-topbar-actions">
+            <button type="button" class="ink-icon-btn surface cm-icon-wrap" id="ig-msg-icon" aria-label="Messages" title="Messages">
+              💬${unreadDm > 0 ? `<span class="cm-badge" aria-hidden="true">${unreadDm > 99 ? '99+' : unreadDm}</span>` : ''}
+            </button>
+            <a class="ink-icon-btn surface" href="#/settings" aria-label="Settings" title="Settings">${iconSvg('settings', 20)}</a>
+          </div>
         </div>
-        <section class="profile-rank-card">
-          <div class="profile-rank-top">
-            <span class="rank-level-pill">Lv ${rw.rank.level}</span>
-            <strong>${esc(rw.rank.title)}</strong>
-            <span class="profile-rank-xp">${rw.rank.xp} XP</span>
-          </div>
-          <div class="rank-xp-track"><div class="rank-xp-fill" style="width:${rw.rank.progressPct}%"></div></div>
-          <div class="profile-rank-meta">
-            <span>🔥 ${rw.streak}d streak</span>
-            <span>🛡️ ${rw.shields} shield${rw.shields === 1 ? '' : 's'}</span>
-            <a href="#/activity?tab=achievements">🏆 ${rw.unlockedCount}/${rw.totalAchievements} badges ›</a>
-          </div>
-          ${showcased.length ? `
-            <div class="profile-badges-row">
-              ${showcased.map((b) => `<a class="profile-badge-chip rarity-${b.rarity.toLowerCase()}" href="#/activity?tab=achievements">${b.secret ? '🗝️' : '🏆'} ${esc(b.title)}</a>`).join('')}
+
+        ${!auth.authenticated ? `
+          <div class="ig-auth-banner">
+            <span>Sign in to sync your profile, messages &amp; shelves.</span>
+            <div style="display:flex;gap:6px;flex:0 0 auto">
+              <button type="button" class="btn btn-secondary btn-sm" id="ig-login-btn">Log In</button>
+              <button type="button" class="btn btn-primary btn-sm" id="ig-signup-btn">Sign Up</button>
             </div>
-          ` : ''}
-        </section>
-        <section class="profile-growth-grid">
-          <a class="profile-growth-tile ${growth.proActive ? 'pro-lit' : ''}" href="#/pro">
-            <strong>${growth.proActive ? '👑 Inkframe Pro' : '✨ Try Inkframe Pro'}</strong>
-            <small>${growth.proActive ? `${growth.proDaysLeft}d active · All perks` : `From ${growth.pricing.annualMonthlyEquiv} · 14d free`}</small>
-          </a>
-          <button type="button" class="profile-growth-tile" id="prof-wallet-btn">
-            <strong>🪙 ${growth.coins} Coins</strong>
-            <small>Unlock indie chapters &amp; tips</small>
-          </button>
-          <button type="button" class="profile-growth-tile" id="prof-ref-btn">
-            <strong>🤝 Invite Friends</strong>
-            <small>${growth.referredCount}/5 toward Free Pro Pass</small>
-          </button>
-          <button type="button" class="profile-growth-tile" id="prof-qc-btn">
-            <strong>🎨 Quote Card Studio</strong>
-            <small>Create 9:16 shareable PNGs</small>
-          </button>
-        </section>
-        ${buckets.map(([bucket, title, icon]) => {
-          const choices = localShelfFiles[bucket];
-          const favorites = (profile.pins?.[bucket] || []).map((id) => choices.find((entry) => entry.id === id)).filter(Boolean);
-          return `<section class="profile-shelf" data-profile-shelf="${bucket}">
-            <div class="profile-shelf-head">
-              <h2>${title}</h2>
-              ${choices.length ? `<button class="profile-action" data-pin="${bucket}">${favorites.length ? 'Edit' : 'Add'}</button>` : ''}
-              ${favorites.length ? `<button class="profile-action" data-share="${bucket}" aria-label="Share ${title}">Share</button>` : ''}
-            </div>
-            ${favorites.length ? `<div class="profile-pins">${favorites.map((entry) => `
-              <button class="profile-pin" data-open-pin="${esc(entry.id)}">
-                <span class="profile-pin-cover ${['music','audiobooks'].includes(bucket) ? 'short' : ''}">${iconSvg(icon, 32)}</span>
-                <span>${esc(fileTitle(entry))}</span>
-              </button>`).join('')}</div>` : `<p>${choices.length ? 'Pin up to three titles.' : 'Your imported titles will be available here.'}</p>`}
-          </section>`;
-        }).join('')}
+          </div>
+        ` : ''}
+
+        <div class="ig-header-row">
+          ${avatar(profile, true)}
+          <div class="ig-stats-bar">
+            <button type="button" class="ig-stat" id="ig-stat-posts">
+              <strong>${postsCount}</strong>
+              <span>Posts</span>
+            </button>
+            <button type="button" class="ig-stat" id="ig-stat-followers">
+              <strong>${followersCount}</strong>
+              <span>Followers</span>
+            </button>
+            <button type="button" class="ig-stat" id="ig-stat-following">
+              <strong>${followingCount}</strong>
+              <span>Following</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="ig-bio-block">
+          <div class="ig-name-line">
+            <h2>${esc(displayName)}</h2>
+            <a class="ig-rank-chip" href="#/activity?tab=achievements">Lv ${rw.rank.level} · ${esc(rw.rank.title)} · 🔥 ${rw.streak}d</a>
+          </div>
+          ${profile.bio ? `<p class="ig-bio-text">${esc(profile.bio)}</p>` : ''}
+        </div>
+
+        <div class="ig-action-row">
+          <button type="button" class="btn btn-secondary btn-sm" id="prof-edit-btn">Edit Profile</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="prof-avatar-open">Avatar Studio</button>
+          <button type="button" class="btn btn-primary btn-sm" id="prof-messages-btn">Messages${unreadDm > 0 ? ` (${unreadDm})` : ''}</button>
+        </div>
+
+        <div class="ig-highlights-row">
+          <a class="ig-highlight-pill" href="#/activity?tab=achievements"><span>🏆</span><small>${rw.unlockedCount}/${rw.totalAchievements}</small></a>
+          <button type="button" class="ig-highlight-pill" id="prof-wallet-btn"><span>🪙</span><small>${growth.coins}</small></button>
+          <a class="ig-highlight-pill ${growth.proActive ? 'pro-lit' : ''}" href="#/pro"><span>👑</span><small>${growth.proActive ? 'Pro' : 'Try Pro'}</small></a>
+          <button type="button" class="ig-highlight-pill" id="prof-qc-btn"><span>🎨</span><small>Quote</small></button>
+          <button type="button" class="ig-highlight-pill" id="prof-ref-btn"><span>🤝</span><small>Invite</small></button>
+        </div>
+
+        <div class="ig-tabs" role="tablist" aria-label="Profile sections">
+          <button type="button" class="ig-tab ${activeTab === 'posts' ? 'active' : ''}" data-ig-tab="posts" role="tab" aria-selected="${activeTab === 'posts'}">⊞ Posts (${myPosts.length})</button>
+          <button type="button" class="ig-tab ${activeTab === 'liked' ? 'active' : ''}" data-ig-tab="liked" role="tab" aria-selected="${activeTab === 'liked'}">♥ Liked (${likedPosts.length})</button>
+          <button type="button" class="ig-tab ${activeTab === 'saved' ? 'active' : ''}" data-ig-tab="saved" role="tab" aria-selected="${activeTab === 'saved'}">★ Saved (${savedPosts.length})</button>
+          <button type="button" class="ig-tab ${activeTab === 'shelves' ? 'active' : ''}" data-ig-tab="shelves" role="tab" aria-selected="${activeTab === 'shelves'}">📚 Shelves</button>
+        </div>
+
+        <div class="ig-tab-panel">
+          ${activeTab === 'posts' ? renderSocialPosts(myPosts, 'No posts yet. Share your first review, poll, or buddy read!', 'posts') : ''}
+          ${activeTab === 'liked' ? renderSocialPosts(likedPosts, 'Posts you like in Community will appear here.', 'liked') : ''}
+          ${activeTab === 'saved' ? renderSocialPosts(savedPosts, 'Posts you save in Community will appear here.', 'saved') : ''}
+          ${activeTab === 'shelves' ? renderShelvesTab(profile) : ''}
+        </div>
       </div>`;
-    root.querySelector('#prof-edit-btn').onclick = () => editProfile({ ...profile });
+
+    root.querySelector('#prof-avatar-btn')?.addEventListener('click', () => launchAvatarStudio(profile));
+    root.querySelector('#prof-avatar-open')?.addEventListener('click', () => launchAvatarStudio(profile));
+    root.querySelector('#prof-edit-btn')?.addEventListener('click', () => editProfile({ ...profile }));
+    root.querySelector('#ig-login-btn')?.addEventListener('click', () => openAuthModal({ initialTab: 'login', onSuccess: () => loadSocial(true) }));
+    root.querySelector('#ig-signup-btn')?.addEventListener('click', () => openAuthModal({ initialTab: 'signup', onSuccess: () => loadSocial(true) }));
+
+    const openDms = () => openMessagesInbox({ onChanged: () => loadSocial(true) });
+    root.querySelector('#ig-msg-icon')?.addEventListener('click', openDms);
+    root.querySelector('#prof-messages-btn')?.addEventListener('click', openDms);
+
+    root.querySelector('#ig-stat-posts')?.addEventListener('click', () => { activeTab = 'posts'; paint(); });
+    root.querySelector('#ig-stat-followers')?.addEventListener('click', () => openFollowListModal('followers'));
+    root.querySelector('#ig-stat-following')?.addEventListener('click', () => openFollowListModal('following'));
+
+    root.querySelectorAll('[data-ig-tab]').forEach((b) => {
+      b.onclick = () => { activeTab = b.dataset.igTab; paint(); };
+    });
+
+    root.querySelectorAll('[data-ig-like]').forEach((btn) => {
+      btn.onclick = async () => {
+        const pid = btn.dataset.igLike;
+        const wasLiked = btn.dataset.liked === '1';
+        btn.disabled = true;
+        try {
+          await request('reactions', { form: { id: pid, vote: wasLiked ? '0' : '1' }, csrf: social?.csrf });
+          loadSocial(true);
+        } catch (err) {
+          toast(err.message || 'Could not update like.');
+          btn.disabled = false;
+        }
+      };
+    });
+
+    root.querySelectorAll('[data-ig-save]').forEach((btn) => {
+      btn.onclick = async () => {
+        const pid = btn.dataset.igSave;
+        const wasSaved = btn.dataset.saved === '1';
+        btn.disabled = true;
+        try {
+          await request('saved', { form: { id: pid, saved: wasSaved ? '0' : '1' }, csrf: social?.csrf });
+          loadSocial(true);
+        } catch (err) {
+          toast(err.message || 'Could not update save.');
+          btn.disabled = false;
+        }
+      };
+    });
+
     root.querySelector('#prof-wallet-btn')?.addEventListener('click', () => openCoinTopUpModal(paint));
     root.querySelector('#prof-ref-btn')?.addEventListener('click', () => openReferralModal(paint));
     root.querySelector('#prof-qc-btn')?.addEventListener('click', () => {
       const latestNote = (getState().notes || [])[0];
       openQuoteCardStudio({
         quote: latestNote?.text || 'Every quiet page changes how you see the world.',
-        source: latestNote?.context || profile.name || 'Inkframe Reader',
+        source: latestNote?.context || displayName,
         kind: latestNote ? 'Your Sticky Note' : 'Quote Card',
       });
     });
-    for (const [bucket, title] of buckets) {
-      root.querySelector(`[data-pin="${bucket}"]`)?.addEventListener('click', () => choosePins(bucket, title));
-      root.querySelector(`[data-share="${bucket}"]`)?.addEventListener('click', () => shareShelf(bucket, title));
-      root.querySelectorAll(`[data-profile-shelf="${bucket}"] [data-open-pin]`).forEach((button) => {
-        button.onclick = () => openShelfEntry(localShelfFiles[bucket].find((entry) => entry.id === button.dataset.openPin));
-      });
+
+    if (activeTab === 'shelves') {
+      for (const [bucket, title] of buckets) {
+        root.querySelector(`[data-pin="${bucket}"]`)?.addEventListener('click', () => choosePins(bucket, title));
+        root.querySelector(`[data-share="${bucket}"]`)?.addEventListener('click', () => shareShelf(bucket, title));
+        root.querySelectorAll(`[data-profile-shelf="${bucket}"] [data-open-pin]`).forEach((button) => {
+          button.onclick = () => openShelfEntry(localShelfFiles[bucket].find((entry) => entry.id === button.dataset.openPin));
+        });
+      }
     }
+  }
+
+  function loadSocial(silent = false) {
+    if (!silent) loadingSocial = true;
+    request('profile/me')
+      .then((data) => {
+        social = data;
+        loadingSocial = false;
+        if (root.isConnected) paint();
+      })
+      .catch(() => {
+        loadingSocial = false;
+        if (root.isConnected) paint();
+      });
   }
 
   function editProfile(draft) {
     root.innerHTML = `
       <form class="profile-screen profile-editor">
-        <header><button type="button" class="ink-icon-btn surface" id="profile-back" aria-label="Back to Profile">${iconSvg('back')}</button><h1>Edit profile</h1></header>
+        <header><button type="button" class="ink-icon-btn surface" id="profile-back" aria-label="Back to Profile">${iconSvg('back')}</button><h1>Edit Profile</h1></header>
         <div class="profile-portrait">
           ${avatar(draft)}
-          <div>
-            <button type="button" class="profile-action" id="profile-photo-choose">Change photo</button>
-            <button type="button" class="profile-action" id="profile-photo-remove" ${draft.photo ? '' : 'hidden'}>Remove photo</button>
+          <div style="display:flex;flex-wrap:wrap;gap:4px">
+            <button type="button" class="profile-action" id="profile-avatar-studio">✨ Avatar Studio</button>
+            <button type="button" class="profile-action" id="profile-photo-choose">Upload Photo</button>
+            <button type="button" class="profile-action" id="profile-photo-remove" ${draft.photo ? '' : 'hidden'}>Reset</button>
             <input type="file" id="profile-photo" accept="image/*" hidden />
           </div>
         </div>
         <label>Name<input name="displayName" maxlength="60" value="${esc(draft.name)}" /></label>
         <label>Handle<input name="handle" maxlength="32" autocapitalize="none" value="${esc(draft.handle)}" /></label>
         <label>Bio<textarea name="bio" maxlength="160" rows="3">${esc(draft.bio)}</textarea></label>
-        <p>Private profile · On this device</p>
-        <button class="btn btn-primary" type="submit">Save profile</button>
+        <button class="btn btn-primary" type="submit">Save Profile</button>
       </form>`;
     const form = root.querySelector('form');
     const handle = form.elements.handle;
@@ -148,8 +387,15 @@ export function renderProfileView(root) {
       remove.hidden = !draft.photo;
     };
     form.querySelector('#profile-back').onclick = paint;
+    form.querySelector('#profile-avatar-studio').onclick = () => {
+      launchAvatarStudio(draft, ({ photo: nextPhoto, avatarSpec }) => {
+        draft.photo = nextPhoto;
+        draft.avatarSpec = avatarSpec;
+        refreshPhoto();
+      });
+    };
     form.querySelector('#profile-photo-choose').onclick = () => photo.click();
-    remove.onclick = () => { delete draft.photo; refreshPhoto(); };
+    remove.onclick = () => { delete draft.photo; delete draft.avatarSpec; refreshPhoto(); };
     photo.onchange = async () => {
       const file = photo.files[0];
       if (!file) return;
@@ -161,12 +407,13 @@ export function renderProfileView(root) {
         canvas.getContext('2d').drawImage(bitmap, (bitmap.width - edge) / 2, (bitmap.height - edge) / 2, edge, edge, 0, 0, 256, 256);
         bitmap.close();
         draft.photo = canvas.toDataURL('image/jpeg', 0.85);
+        delete draft.avatarSpec;
         refreshPhoto();
       } catch {
         toast('Could not open this photo.');
       }
     };
-    form.onsubmit = (event) => {
+    form.onsubmit = async (event) => {
       event.preventDefault();
       const username = handle.value.trim().replace(/^@/, '');
       if (username && !/^[A-Za-z0-9._-]{1,32}$/.test(username)) {
@@ -178,8 +425,10 @@ export function renderProfileView(root) {
         state.profile = { ...draft, name: form.elements.displayName.value.trim(), handle: username, bio: form.elements.bio.value.trim() };
       });
       syncLeaderboardQuietly();
+      await syncMyAvatarToServer(getState().profile, true);
       toast('Profile saved!');
       paint();
+      loadSocial(true);
     };
   }
 
@@ -231,18 +480,39 @@ export function renderProfileView(root) {
   }
 
   paint();
+  refreshSessionQuietly().then(() => { if (root.isConnected) paint(); });
+  loadSocial(false);
 }
-
 
 export function renderSettingsView(root, onThemeChanged) {
   function paint() {
     const s = getState();
+    const auth = getAuthSession();
     root.innerHTML = `
+      <div class="settings-sec">Account</div>
+      ${auth.authenticated && auth.user ? `
+        <div class="settings-row">
+          <div>
+            <div class="settings-row-title">${esc(auth.user.name || 'Signed In')}</div>
+            <div class="settings-row-sub">${esc(auth.user.email || `@${auth.user.handle}`)} · Signed in via ${esc(auth.user.provider || 'email')}</div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="set-signout-btn">Sign Out</button>
+        </div>
+      ` : `
+        <button type="button" class="settings-row" id="set-auth-btn">
+          <div>
+            <div class="settings-row-title">Sign In or Create Account</div>
+            <div class="settings-row-sub">Email, 6-digit code, Google, Apple &amp; GitHub</div>
+          </div>
+          <span style="color:var(--accent);font-weight:700">Sign In ›</span>
+        </button>
+      `}
+
       <div class="settings-sec">Appearance</div>
       ${[
-        ['system', 'Theme default', 'Use the light or dark canvas from the theme'],
-        ['light', 'Light', 'Use light surfaces'],
-        ['dark', 'Dark', 'Use dark surfaces'],
+        ['system', 'Theme default', 'Match theme canvas'],
+        ['light', 'Light', 'Light surfaces'],
+        ['dark', 'Dark', 'Dark surfaces'],
       ].map(([mode, title, sub]) => `
         <button type="button" class="settings-row ${s.themeMode === mode ? 'selected' : ''}" data-mode="${mode}">
           <div><div class="settings-row-title">${title}</div><div class="settings-row-sub">${sub}</div></div>
@@ -253,14 +523,14 @@ export function renderSettingsView(root, onThemeChanged) {
       <button type="button" class="settings-row ${s.oledBlack ? 'selected' : ''}" id="set-oled">
         <div>
           <div class="settings-row-title">True OLED Black</div>
-          <div class="settings-row-sub">${s.oledBlack ? 'On · Pure #000000 canvas in dark mode' : 'Off · Use theme dark canvas'}</div>
+          <div class="settings-row-sub">${s.oledBlack ? 'On' : 'Off'}</div>
         </div>
         <span style="color:var(--accent);font-weight:700">${s.oledBlack ? 'ON' : 'OFF'}</span>
       </button>
 
-      <div class="settings-sec">Custom Theme Studio</div>
+      <div class="settings-sec">Accent &amp; Typography</div>
       <div class="settings-row" style="flex-direction:column;align-items:stretch;gap:8px">
-        <div class="settings-row-title">Custom Accent Color</div>
+        <div class="settings-row-title">Accent Color</div>
         <div class="chips-row wrap-chips" style="margin:0;padding:0">
           ${CUSTOM_ACCENT_SWATCHES.map((sw) => `
             <button type="button" class="chip ${(s.customAccent || '').toUpperCase() === sw.hex.toUpperCase() ? 'active' : ''}" data-accent-hex="${sw.hex}">
@@ -268,7 +538,7 @@ export function renderSettingsView(root, onThemeChanged) {
             </button>
           `).join('')}
         </div>
-        <div class="settings-row-title" style="margin-top:4px">Heading Typography</div>
+        <div class="settings-row-title" style="margin-top:4px">Headings</div>
         <div class="chips-row wrap-chips" style="margin:0;padding:0">
           ${[['sans-serif-black', 'Bold Sans'], ['serif', 'Editorial Serif'], ['', 'Theme Default']].map(([val, lbl]) => `
             <button type="button" class="chip ${(s.customHeading || '') === val ? 'active' : ''}" data-head-face="${val}">${lbl}</button>
@@ -276,7 +546,7 @@ export function renderSettingsView(root, onThemeChanged) {
         </div>
       </div>
 
-      <div class="settings-sec">Inkframe Theme (${COLOR_PRESETS.length} Curated Studio Themes)</div>
+      <div class="settings-sec">Themes</div>
       ${COLOR_PRESETS.map((p) => `
         <button type="button" class="settings-row ${s.colorPreset === p.id ? 'selected' : ''}" data-preset="${p.id}">
           <div>
@@ -292,52 +562,53 @@ export function renderSettingsView(root, onThemeChanged) {
         </button>
       `).join('')}
 
-      <div class="settings-sec">Library &amp; Cloud Sync</div>
+      <div class="settings-sec">Library &amp; Sync</div>
       <a class="settings-row" href="#/pro" style="text-decoration:none;color:inherit">
-        <div><div class="settings-row-title">👑 Inkframe Pro &amp; Coin Wallet</div><div class="settings-row-sub">Web-Direct Pro trial, Coins &amp; Friend Referral rewards</div></div>
+        <div><div class="settings-row-title">👑 Inkframe Pro &amp; Coins</div><div class="settings-row-sub">Membership, coins &amp; friend invites</div></div>
         <span style="color:var(--accent);font-weight:700">›</span>
       </a>
       <button type="button" class="settings-row" id="set-personalize-btn">
-        <div><div class="settings-row-title">🧭 Personalize Reading Plan</div><div class="settings-row-sub">Pick favorite formats, daily goal &amp; signature theme</div></div>
+        <div><div class="settings-row-title">🧭 Reading Plan</div><div class="settings-row-sub">Formats, daily goal &amp; theme</div></div>
         <span style="color:var(--accent);font-weight:700">Open ›</span>
       </button>
       <a class="settings-row" href="#/free-library" style="text-decoration:none;color:inherit">
-        <div><div class="settings-row-title">Free Library</div><div class="settings-row-sub">Books · Comics · Audiobooks · Music · Classic Cinema</div></div>
+        <div><div class="settings-row-title">Free Library</div><div class="settings-row-sub">Books, comics, audiobooks &amp; films</div></div>
         <span style="color:var(--accent);font-weight:700">›</span>
       </a>
       <a class="settings-row" href="#/bookstore" style="text-decoration:none;color:inherit">
-        <div><div class="settings-row-title">Digital Bookstore &amp; Partner IDs</div><div class="settings-row-sub">100% digital eBooks, comics &amp; audiobooks</div></div>
+        <div><div class="settings-row-title">Digital Bookstore</div><div class="settings-row-sub">eBooks, comics &amp; audiobooks</div></div>
         <span style="color:var(--accent);font-weight:700">›</span>
       </a>
       <a class="settings-row" href="#/shared" style="text-decoration:none;color:inherit">
-        <div><div class="settings-row-title">📲 eReader Auto-Delivery &amp; Sync</div><div class="settings-row-sub">Kobo Clara BW, Kindle, PocketBook, KOReader OPDS &amp; All eReaders</div></div>
+        <div><div class="settings-row-title">📲 eReader Sync</div><div class="settings-row-sub">Kobo, Kindle, PocketBook &amp; more</div></div>
         <span style="color:var(--accent);font-weight:700">›</span>
       </a>
-      <button type="button" class="settings-row" id="set-server-btn">
-        <div>
-          <div class="settings-row-title">Cloud Backend Server</div>
-          <div class="settings-row-sub">${esc(getApiBaseUrl())}</div>
-        </div>
-        <span style="color:var(--accent);font-weight:700">Edit ›</span>
-      </button>
-      <div class="settings-sec">Backup &amp; Restore</div>
+
+      <div class="settings-sec">Backup</div>
       <button type="button" class="settings-row" id="set-export-backup">
         <div>
-          <div class="settings-row-title">Export Full Inkframe Backup</div>
-          <div class="settings-row-sub">Save XP, streaks, badges, notes, collections, podcasts &amp; settings as JSON</div>
+          <div class="settings-row-title">Export Backup</div>
+          <div class="settings-row-sub">Save your profile, notes, collections &amp; progress</div>
         </div>
         <span style="color:var(--accent);font-weight:700">Export ›</span>
       </button>
       <button type="button" class="settings-row" id="set-import-backup">
         <div>
-          <div class="settings-row-title">Restore Backup File</div>
-          <div class="settings-row-sub">Import a previously exported Inkframe JSON backup</div>
+          <div class="settings-row-title">Restore Backup</div>
+          <div class="settings-row-sub">Load a saved Inkframe backup file</div>
         </div>
         <span style="color:var(--accent);font-weight:700">Import ›</span>
       </button>
       <input type="file" id="set-backup-file" accept=".json,application/json" hidden />
     `;
 
+    root.querySelector('#set-auth-btn')?.addEventListener('click', () => {
+      openAuthModal({ initialTab: 'login', onSuccess: paint });
+    });
+    root.querySelector('#set-signout-btn')?.addEventListener('click', async () => {
+      await signOutAccount();
+      paint();
+    });
     root.querySelectorAll('[data-mode]').forEach((b) => {
       b.onclick = () => { setAppearance({ themeMode: b.getAttribute('data-mode') }); onThemeChanged?.(); paint(); };
     });
@@ -366,35 +637,6 @@ export function renderSettingsView(root, onThemeChanged) {
     root.querySelector('#set-personalize-btn')?.addEventListener('click', () => {
       openPersonalizePlanModal(() => { onThemeChanged?.(); paint(); });
     });
-    root.querySelector('#set-server-btn')?.addEventListener('click', () => {
-      openModal({
-        title: 'Cloud Backend Server',
-        bodyHtml: `
-          <form class="cm-form" id="set-srv-form">
-            <label>Backend URL
-              <input type="url" name="url" required value="${esc(getApiBaseUrl())}" placeholder="https://inkframe-staging.onrender.com" />
-            </label>
-            <div style="display:flex;justify-content:flex-end;gap:8px">
-              <button type="button" class="btn btn-secondary btn-sm" id="set-srv-cancel">Cancel</button>
-              <button type="submit" class="btn btn-primary btn-sm" id="set-srv-save">Save &amp; Test</button>
-            </div>
-          </form>
-        `,
-        onMount(slot, close) {
-          slot.querySelector('#set-srv-cancel').onclick = close;
-          slot.querySelector('#set-srv-form').onsubmit = async (e) => {
-            e.preventDefault();
-            const btn = slot.querySelector('#set-srv-save');
-            btn.disabled = true;
-            setApiBaseUrl(e.target.elements.url.value.trim());
-            const h = await checkBackendHealth();
-            toast(h.ok ? 'Connected to Inkframe server!' : 'Saved URL (server currently unreachable).');
-            close();
-            paint();
-          };
-        },
-      });
-    });
     root.querySelector('#set-export-backup')?.addEventListener('click', () => {
       const payload = { version: 1, exportedAt: new Date().toISOString(), state: getState() };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -404,7 +646,7 @@ export function renderSettingsView(root, onThemeChanged) {
       a.download = `inkframe-backup-${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast('Exported Inkframe backup JSON!');
+      toast('Backup exported.');
     });
     const backupFile = root.querySelector('#set-backup-file');
     root.querySelector('#set-import-backup')?.addEventListener('click', () => backupFile?.click());
@@ -416,15 +658,15 @@ export function renderSettingsView(root, onThemeChanged) {
         const incoming = parsed?.state;
         if (!incoming || typeof incoming !== 'object') throw new Error('Invalid backup file.');
         updateState((st) => {
-          for (const key of ['profile', 'activity', 'rewards', 'growth', 'collections', 'wishlist', 'notes', 'followedPodcasts', 'savedEpisodes', 'podcastHistory', 'savedRadioStations', 'partners', 'colorPreset', 'themeMode', 'oledBlack', 'customAccent', 'customHeading', 'region']) {
+          for (const key of ['profile', 'activity', 'rewards', 'growth', 'collections', 'wishlist', 'notes', 'followedPodcasts', 'savedEpisodes', 'podcastHistory', 'savedRadioStations', 'colorPreset', 'themeMode', 'oledBlack', 'customAccent', 'customHeading', 'region']) {
             if (incoming[key] !== undefined) st[key] = incoming[key];
           }
         });
         onThemeChanged?.();
-        toast('Backup restored cleanly!');
+        toast('Backup restored.');
         paint();
       } catch (err) {
-        toast(err?.message || 'Could not read backup JSON.');
+        toast(err?.message || 'Could not read backup file.');
       } finally {
         backupFile.value = '';
       }

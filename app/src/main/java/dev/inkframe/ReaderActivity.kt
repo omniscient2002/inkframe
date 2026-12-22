@@ -1072,7 +1072,7 @@ class ReaderActivity : Activity() {
             closeSettings()
             openFreeLibrary("books")
         }
-        settingsRow("Bookstore & Partner IDs", "Browse latest books & manga, or configure affiliate commission IDs", null) {
+        settingsRow("Digital Bookstore", "Browse latest eBooks, comics & audiobooks", null) {
             closeSettings()
             MediaCategoryMotion.open(this, Intent(this, BookstoreActivity::class.java))
         }

@@ -8,7 +8,7 @@ import { openShelfEntry } from '../services/localReader.js?v=3';
 import { goBack, setTopbarAddAction } from '../services/navigation.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
 import { addQuickNote, deleteQuickNote, getState, localShelfFiles, updateState } from '../state.js?v=3';
-import { renderEreaderSyncView } from './ereaderSyncView.js?v=17';
+import { renderEreaderSyncView } from './ereaderSyncView.js?v=19';
 import { renderReadingShelf, shelfTitle } from './readingShelf.js?v=17';
 
 export function renderComicsShelf(root) {

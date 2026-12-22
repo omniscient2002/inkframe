@@ -1,31 +1,11 @@
 // Runtime configuration, safe DOM/HTML helpers, toast & modal primitives.
-
-const STORAGE_API_KEY = 'inkframe_api_base_url';
+// API base URL is locked to the hosted Inkframe origin (users cannot redirect traffic to arbitrary servers).
 
 export function getApiBaseUrl() {
-  const params = new URLSearchParams(window.location.search);
-  const fromQuery = params.get('api')?.trim();
-  if (fromQuery && /^https?:\/\//i.test(fromQuery)) {
-    const clean = fromQuery.replace(/\/+$/, '');
-    localStorage.setItem(STORAGE_API_KEY, clean);
-    return clean;
-  }
-  const saved = localStorage.getItem(STORAGE_API_KEY)?.trim();
-  if (saved) return saved.replace(/\/+$/, '');
-  // If hosted directly by InkframeDevServer or same-origin reverse proxy, use same origin!
   if (window.location.origin && window.location.origin !== 'null') {
     return window.location.origin.replace(/\/+$/, '');
   }
   return 'http://127.0.0.1:18766';
-}
-
-export function setApiBaseUrl(url) {
-  const clean = (url || '').trim().replace(/\/+$/, '');
-  if (!clean) {
-    localStorage.removeItem(STORAGE_API_KEY);
-  } else {
-    localStorage.setItem(STORAGE_API_KEY, clean);
-  }
 }
 
 export function esc(str) {

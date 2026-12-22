@@ -10,21 +10,21 @@ import { openShelfEntry } from './services/localReader.js?v=3';
 import { clearTopbarAddAction, goBack, recordRoute, triggerTopbarAddAction } from './services/navigation.js';
 import { applyCurrentAppearance, getState, localShelfFiles, registerLocalFile, restoreLocalShelf, SUPPORTED_LOCAL_EXTENSIONS } from './state.js?v=3';
 import { renderActivityView } from './views/activityView.js?v=3';
-import { renderProfileView, renderSettingsView } from './views/accountViews.js?v=14';
-import { renderBookstoreView } from './views/bookstoreView.js?v=14';
+import { renderProfileView, renderSettingsView } from './views/accountViews.js?v=19';
+import { renderBookstoreView } from './views/bookstoreView.js?v=19';
 import { renderMusicLibrary } from './views/musicLibrary.js';
 import { renderCinemaView } from './views/cinemaView.js';
-import { renderCommunityView } from './views/communityView.js?v=3';
+import { renderCommunityView } from './views/communityView.js?v=19';
 import { renderFocusView } from './views/focusAndShelfView.js?v=12';
 import { renderAudiobookChaptersView, renderFilmDetailView, renderFreeLibraryView } from './views/freeLibraryView.js?v=17';
-import { renderHomeView } from './views/homeView.js?v=15';
+import { renderHomeView } from './views/homeView.js?v=19';
 import {
   renderCoinWalletView,
   renderCreatorStudioView,
   renderIndieOriginalView,
   renderProView,
   renderReferralsView,
-} from './views/proAndCreatorView.js?v=17';
+} from './views/proAndCreatorView.js?v=19';
 import { cleanupFeedsView, getFeedsContextLabel, renderFeedsView } from './views/feedsView.js?v=17';
 import { renderPodcastShowView, renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=3';
 import {
@@ -36,7 +36,7 @@ import {
   renderGlobalSearchModal,
   renderNotesView,
   renderSharedView,
-} from './views/shelvesView.js?v=17';
+} from './views/shelvesView.js?v=19';
 
 const DESTINATIONS = [
   { id: 'home', hash: '#/home', label: 'Library', icon: 'book' },

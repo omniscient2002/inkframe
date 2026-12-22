@@ -359,6 +359,110 @@ public class ServerSmokeTest {
         String clearBody = readBody(clearQ);
         check(clearQ.getResponseCode() == 200 && clearBody.contains("\"books\":[]"), "POST /inkframe/ereader/clear empties sync queue cleanly so only next new book syncs");
 
+        // 15. Customizable Avatars, Club Pics & People Pics across Feed, Clubs, People & Discover
+        HttpURLConnection clubPic = req(base + "/inkframe/avatar?kind=club&id=1", "GET", null, null);
+        byte[] clubPng = new byte[4];
+        try (InputStream is = clubPic.getInputStream()) { is.read(clubPng); }
+        check(clubPic.getResponseCode() == 200 && String.valueOf(clubPic.getContentType()).contains("image/png") && (clubPng[0] & 0xFF) == 0x89 && clubPng[1] == 'P', "GET /inkframe/avatar?kind=club&id=1 serves valid PNG club pic");
+
+        HttpURLConnection personPic = req(base + "/inkframe/avatar?kind=person&id=10", "GET", null, null);
+        byte[] personPng = new byte[4];
+        try (InputStream is = personPic.getInputStream()) { is.read(personPng); }
+        check(personPic.getResponseCode() == 200 && String.valueOf(personPic.getContentType()).contains("image/png") && (personPng[0] & 0xFF) == 0x89 && personPng[1] == 'P', "GET /inkframe/avatar?kind=person&id=10 serves valid PNG person pic");
+
+        HttpURLConnection setAv = req(base + "/inkframe/profile/avatar", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        setAv.setDoOutput(true);
+        try (OutputStream os = setAv.getOutputStream()) { os.write("mode=studio&bg=aurora&style=astronaut&accessory=stars&ring=neon&initials=AR".getBytes(StandardCharsets.UTF_8)); }
+        String setAvBody = readBody(setAv);
+        check(setAv.getResponseCode() == 200 && setAvBody.contains("\"saved\":true") && setAvBody.contains("/inkframe/avatar?kind=person&id=1&v="), "POST /inkframe/profile/avatar saves custom avatar & increments cache-busting version");
+
+        HttpURLConnection setClubAv = req(base + "/inkframe/clubs/avatar", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        setClubAv.setDoOutput(true);
+        try (OutputStream os = setClubAv.getOutputStream()) { os.write("clubId=1&mode=studio&bg=indigo&icon=planet&ring=gold".getBytes(StandardCharsets.UTF_8)); }
+        String setClubAvBody = readBody(setClubAv);
+        check(setClubAv.getResponseCode() == 200 && setClubAvBody.contains("\"saved\":true") && setClubAvBody.contains("/inkframe/avatar?kind=club&id=1&v="), "POST /inkframe/clubs/avatar customizes club pic");
+
+        HttpURLConnection discAv = req(base + "/inkframe/discover", "GET", null, null);
+        String discAvBody = readBody(discAv);
+        check(discAv.getResponseCode() == 200 && discAvBody.contains("/inkframe/avatar?kind=person") && discAvBody.contains("/inkframe/avatar?kind=club") && discAvBody.contains("\"clubAvatarUrl\"") && discAvBody.contains("\"authorAvatarUrl\""), "GET /inkframe/discover includes people pics, club pics & trending avatars");
+
+        HttpURLConnection chAv = req(base + "/inkframe/challenges", "GET", null, null);
+        String chAvBody = readBody(chAv);
+        check(chAv.getResponseCode() == 200 && chAvBody.contains("/inkframe/avatar?kind=person&id=1&v="), "GET /inkframe/challenges leaderboard includes user's updated avatarUrl");
+
+        // 16. Instagram-Style Community Profile (/inkframe/profile/me) & Direct Messages (/inkframe/messages)
+        HttpURLConnection profMe = req(base + "/inkframe/profile/me", "GET", null, null);
+        String profMeBody = readBody(profMe);
+        check(profMe.getResponseCode() == 200 && profMeBody.contains("\"followersCount\":4") && profMeBody.contains("\"followingCount\"") && profMeBody.contains("\"likedPosts\"") && profMeBody.contains("\"savedPosts\"") && profMeBody.contains("\"posts\""), "GET /inkframe/profile/me returns Instagram-style followers, following, posts, liked & saved posts");
+
+        HttpURLConnection dmList = req(base + "/inkframe/messages", "GET", null, null);
+        String dmListBody = readBody(dmList);
+        check(dmList.getResponseCode() == 200 && dmListBody.contains("\"threads\"") && dmListBody.contains("Maya Lin"), "GET /inkframe/messages returns Direct Message conversations");
+
+        HttpURLConnection dmSend = req(base + "/inkframe/messages/send", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        dmSend.setDoOutput(true);
+        try (OutputStream os = dmSend.getOutputStream()) { os.write("peerId=10&text=Loved+Chapter+6!&author=Alex+Reader&handle=alex_reader".getBytes(StandardCharsets.UTF_8)); }
+        String dmSendBody = readBody(dmSend);
+        check(dmSend.getResponseCode() == 200 && dmSendBody.contains("\"sent\":true") && dmSendBody.contains("Loved Chapter 6!"), "POST /inkframe/messages/send sends real 1-on-1 DM");
+
+        HttpURLConnection dmThread = req(base + "/inkframe/messages/thread?peerId=10", "GET", null, null);
+        String dmThreadBody = readBody(dmThread);
+        check(dmThread.getResponseCode() == 200 && dmThreadBody.contains("Loved Chapter 6!") && dmThreadBody.contains("\"isMe\":true"), "GET /inkframe/messages/thread returns conversation history & marks read");
+
+        // 17. Authentication: Sign Up, PBKDF2 Login, Magic Email Code, SSO (Google/Apple/GitHub) & Logout
+        HttpURLConnection prov = req(base + "/inkframe/auth/providers", "GET", null, null);
+        String provBody = readBody(prov);
+        check(prov.getResponseCode() == 200 && provBody.contains("\"google\"") && provBody.contains("\"apple\"") && provBody.contains("\"github\"") && provBody.contains("\"magicCode\":true"), "GET /inkframe/auth/providers advertises Email, Magic Code & Google/Apple/GitHub SSO");
+
+        HttpURLConnection signup = req(base + "/inkframe/auth/signup", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        signup.setDoOutput(true);
+        try (OutputStream os = signup.getOutputStream()) { os.write("name=Priya+Sharma&handle=priya_reads&email=priya@example.com&password=SuperSecret123".getBytes(StandardCharsets.UTF_8)); }
+        String signupBody = readBody(signup);
+        check(signup.getResponseCode() == 200 && signupBody.contains("\"authenticated\":true") && signupBody.contains("priya_reads"), "POST /inkframe/auth/signup creates PBKDF2-hashed account & issues session token");
+        java.util.regex.Matcher mTok = java.util.regex.Pattern.compile("\"token\":\"([^\"]+)\"").matcher(signupBody);
+        check(mTok.find(), "Extracted session token from signup");
+        String authToken = mTok.group(1);
+
+        HttpURLConnection meReq = req(base + "/inkframe/auth/me", "GET", "Authorization", "Bearer " + authToken);
+        String meBody = readBody(meReq);
+        check(meReq.getResponseCode() == 200 && meBody.contains("\"authenticated\":true") && meBody.contains("priya@example.com"), "GET /inkframe/auth/me authenticates Bearer token session");
+
+        HttpURLConnection badLogin = req(base + "/inkframe/auth/login", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        badLogin.setDoOutput(true);
+        try (OutputStream os = badLogin.getOutputStream()) { os.write("identifier=priya@example.com&password=WrongPassword".getBytes(StandardCharsets.UTF_8)); }
+        check(badLogin.getResponseCode() == 401, "POST /inkframe/auth/login rejects wrong password with 401");
+
+        HttpURLConnection okLogin = req(base + "/inkframe/auth/login", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        okLogin.setDoOutput(true);
+        try (OutputStream os = okLogin.getOutputStream()) { os.write("identifier=priya_reads&password=SuperSecret123".getBytes(StandardCharsets.UTF_8)); }
+        check(okLogin.getResponseCode() == 200 && readBody(okLogin).contains("\"authenticated\":true"), "POST /inkframe/auth/login verifies PBKDF2 password by handle");
+
+        HttpURLConnection magicReq = req(base + "/inkframe/auth/magic/request", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        magicReq.setDoOutput(true);
+        try (OutputStream os = magicReq.getOutputStream()) { os.write("email=magic.reader@example.com".getBytes(StandardCharsets.UTF_8)); }
+        String magicBody = readBody(magicReq);
+        java.util.regex.Matcher mMagicCode = java.util.regex.Pattern.compile("\"previewCode\":\"(\\d{6})\"").matcher(magicBody);
+        check(magicReq.getResponseCode() == 200 && mMagicCode.find(), "POST /inkframe/auth/magic/request issues 6-digit email sign-in code");
+        String magicCode = mMagicCode.group(1);
+
+        HttpURLConnection magicVer = req(base + "/inkframe/auth/magic/verify", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        magicVer.setDoOutput(true);
+        try (OutputStream os = magicVer.getOutputStream()) { os.write(("email=magic.reader@example.com&code=" + magicCode).getBytes(StandardCharsets.UTF_8)); }
+        check(magicVer.getResponseCode() == 200 && readBody(magicVer).contains("\"authenticated\":true"), "POST /inkframe/auth/magic/verify authenticates 6-digit email code");
+
+        HttpURLConnection ssoReq = req(base + "/inkframe/auth/sso", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        ssoReq.setDoOutput(true);
+        try (OutputStream os = ssoReq.getOutputStream()) { os.write("provider=google&email=sam.sso@gmail.com&name=Sam+Patel".getBytes(StandardCharsets.UTF_8)); }
+        String ssoBody = readBody(ssoReq);
+        check(ssoReq.getResponseCode() == 200 && ssoBody.contains("\"provider\":\"google\"") && ssoBody.contains("Sam Patel"), "POST /inkframe/auth/sso signs in via Google SSO");
+
+        HttpURLConnection logoutReq = req(base + "/inkframe/auth/logout", "POST", "Authorization", "Bearer " + authToken);
+        logoutReq.setDoOutput(true);
+        check(logoutReq.getResponseCode() == 200 && readBody(logoutReq).contains("\"loggedOut\":true"), "POST /inkframe/auth/logout revokes session cleanly");
+
+        HttpURLConnection meAfter = req(base + "/inkframe/auth/me", "GET", "Authorization", "Bearer " + authToken);
+        check(meAfter.getResponseCode() == 200 && readBody(meAfter).contains("\"authenticated\":false"), "GET /inkframe/auth/me rejects revoked session token");
+
         System.out.println("ALL_SERVER_SMOKE_TESTS_PASSED=" + passed);
     }
 }

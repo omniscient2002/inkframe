@@ -449,20 +449,30 @@ export async function communityRequest(route, { query = {}, form, csrf } = {}) {
   Object.entries(query).forEach(([key, value]) => {
     if (value != null) url.searchParams.set(key, value);
   });
-  const headers = csrf ? { 'X-CSRF-Token': csrf } : {};
+  const headers = {};
+  if (csrf) headers['X-CSRF-Token'] = csrf;
+  const authToken = getState().auth?.token;
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
   const options = form ? {
     method: 'POST',
+    credentials: 'same-origin',
     headers,
     body: new URLSearchParams(form),
-  } : {};
+  } : {
+    credentials: 'same-origin',
+    headers,
+  };
   let response;
   try {
     response = await fetchWithTimeout(url.toString(), options, 8000);
   } catch {
-    throw new Error(`Can’t reach Community server (${url.host}).`);
+    throw new Error('Could not connect right now. Please try again.');
   }
-  if (!response.ok) throw new Error(`Community server returned ${response.status}.`);
-  const data = await response.json();
-  if (data.error) throw new Error(typeof data.error === 'string' ? data.error : 'Community request failed.');
+  let data = null;
+  try { data = await response.json(); } catch { /* non-json */ }
+  if (!response.ok) {
+    throw new Error(typeof data?.error === 'string' ? data.error : `Request failed (${response.status}).`);
+  }
+  if (data?.error) throw new Error(typeof data.error === 'string' ? data.error : 'Request failed.');
   return data;
 }

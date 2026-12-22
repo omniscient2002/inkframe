@@ -94,6 +94,16 @@ internal object CommunityLinks {
     fun challengeCheckIn(server: URI): URI = route(server, "inkframe/challenges/checkin")
     fun promptAnswer(server: URI): URI = route(server, "inkframe/prompt/answer")
     fun leaderboardSync(server: URI): URI = route(server, "inkframe/leaderboard/sync")
+    fun profileAvatar(server: URI): URI = route(server, "inkframe/profile/avatar")
+    fun profileMe(server: URI): URI = route(server, "inkframe/profile/me")
+    fun clubAvatar(server: URI): URI = route(server, "inkframe/clubs/avatar")
+    fun messages(server: URI): URI = route(server, "inkframe/messages")
+    fun messageThread(server: URI): URI = route(server, "inkframe/messages/thread")
+    fun messageSend(server: URI): URI = route(server, "inkframe/messages/send")
+    fun authLogin(server: URI): URI = route(server, "inkframe/auth/login")
+    fun authSignup(server: URI): URI = route(server, "inkframe/auth/signup")
+    fun authSso(server: URI): URI = route(server, "inkframe/auth/sso")
+    fun authLogout(server: URI): URI = route(server, "inkframe/auth/logout")
     fun syncProgress(server: URI): URI = route(server, "inkframe/sync/progress")
     fun ereaderStatus(server: URI): URI = route(server, "inkframe/ereader/status")
     fun ereaderConfig(server: URI): URI = route(server, "inkframe/ereader/config")
@@ -257,7 +267,7 @@ internal class CommunityView(
             openWebDirectory = { activity.openCommunity(CommunityLinks.directory(site), web = true) },
             openWebFeed = { activity.openCommunity(site, web = true) },
             openWebPeople = { activity.openCommunity(CommunityLinks.people(site), web = true) },
-            reconnect = { configure(site) },
+            reconnect = null,
             onUnreadCountChanged = { count ->
                 unreadBadge.visibility = if (count > 0) View.VISIBLE else View.GONE
                 unreadBadge.text = if (count > 99) "99+" else count.toString()
@@ -341,8 +351,6 @@ internal class CommunityView(
             isAccessibilityHeading = true
         }, LinearLayout.LayoutParams(0, -2, 1f))
         if (site != null) {
-            header.addView(action("Settings", outlined = true) { configure(site) },
-                LinearLayout.LayoutParams(-2, activity.dp(48)))
             header.addView(action("Done", outlined = true) { backWithinCommunity() },
                 LinearLayout.LayoutParams(-2, activity.dp(48)))
         }
@@ -377,34 +385,8 @@ internal class CommunityView(
             communityCard(
                 if (selected == "Clubs") "Find your club" else "Follow your community",
                 "Join reading clubs, follow readers, and share posts.",
-                "Connect community",
-            ) { configure(null) }
-            val localBtn = action("Connect local community", outlined = true) {
-                connectSite(CommunityLinks.site("http://127.0.0.1:18766"))
-            }
-            content.addView(localBtn, LinearLayout.LayoutParams(-1, activity.dp(48)).apply { topMargin = activity.dp(10) })
-            Thread({
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-                val online = runCatching {
-                    val conn = (java.net.URL("http://127.0.0.1:18766/health").openConnection() as java.net.HttpURLConnection).apply {
-                        connectTimeout = 600
-                        readTimeout = 600
-                    }
-                    try { conn.responseCode == 200 } finally { conn.disconnect() }
-                }.getOrDefault(false)
-                if (online) {
-                    activity.runOnUiThread {
-                        if (!activity.isDestroyed && localBtn.isAttachedToWindow) {
-                            localBtn.text = "● Local community (online)"
-                        }
-                    }
-                }
-            }, "InkframeCommProbe").apply { isDaemon = true }.start()
-            if (store.contains("site") &&
-                CommunityLinks.configuredSite(null, activity.getString(R.string.inkframe_community_origin)) != null) {
-                content.addView(action("Use default community", outlined = true, run = ::restoreDefaultCommunity),
-                    LayoutParams(-1, activity.dp(48)))
-            }
+                "Try again",
+            ) { render() }
             return
         }
         if (selected == "Following") {
