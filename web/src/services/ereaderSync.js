@@ -2,6 +2,7 @@
 // Mirrors ANY offline book (EPUB, PDF, CBZ, CBR, FB2, DOCX, HTML, RTF, TXT, MD, MOBI, AZW3 up to 50 MB)
 // automatically to Kobo Clara BW, Kindle, PocketBook, KOReader/OPDS & Wireless E-Ink Inbox — including automatic retry on reconnect!
 import { getApiBaseUrl, toast } from '../config.js';
+import { convertPdfFileToKoboEpubBlob } from './pdfToEpub.js?v=16';
 import { getState, localShelfFiles, updateState } from '../state.js?v=3';
 
 export const EREADER_OFFLINE_EXTS = new Set([
@@ -148,6 +149,25 @@ export async function uploadLocalBookToEreaders(file, { title, author, entryId }
     headers: { 'Content-Type': 'application/octet-stream' },
     body: file,
   }, 45000);
+  if (ext === 'pdf' && res?.uuid) {
+    try {
+      const koboBlob = await convertPdfFileToKoboEpubBlob(file, {
+        title: cleanTitle,
+        author: (author || getState().profile?.name || 'My Offline PDF').trim(),
+      });
+      const koboRes = await fetchJson(`${getApiBaseUrl()}/inkframe/ereader/kobo-epub?uuid=${encodeURIComponent(res.uuid)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/epub+zip' },
+        body: koboBlob,
+      }, 60000);
+      res.koboReady = true;
+      res.convertedToEpub = true;
+      if (Array.isArray(koboRes.books)) res.books = koboRes.books;
+      if (koboRes.syncRevision) res.syncRevision = koboRes.syncRevision;
+    } catch {
+      // Original PDF still remains downloadable via Wireless Inbox (/ereader), OPDS, Kindle & PocketBook!
+    }
+  }
   if (entryId) markOfflineEntrySynced(entryId, res);
   return res;
 }

@@ -8,7 +8,7 @@ import {
   isEreaderCompatibleFile,
   syncAllOfflineBooksToEreaders,
   uploadLocalBookToEreaders,
-} from '../services/ereaderSync.js?v=15';
+} from '../services/ereaderSync.js?v=16';
 import { setTopbarAddAction } from '../services/navigation.js';
 import { getState, localShelfFiles, registerLocalFile, updateState } from '../state.js?v=3';
 import { editReadingLog } from './activityView.js?v=3';

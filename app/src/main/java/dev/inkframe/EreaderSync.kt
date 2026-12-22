@@ -5,7 +5,12 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.view.Gravity
 import android.webkit.CookieManager
 import android.widget.EditText
@@ -17,12 +22,17 @@ import dev.inkframe.ReaderStyle.dp
 import dev.inkframe.ReaderStyle.pressable
 import dev.inkframe.ReaderStyle.surface
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.UUID
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 internal data class SyncedProgressRecord(
     val document: String,
@@ -556,8 +566,107 @@ internal object EreaderSync {
         conn.setFixedLengthStreamingMode(file.length())
         conn.outputStream.use { out -> file.inputStream().use { it.copyTo(out) } }
         val code = conn.responseCode
+        val respBody = runCatching {
+            (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+        }.getOrDefault("")
+        conn.disconnect()
+        if (code in 200..299 && ext == "pdf") {
+            val uuid = runCatching { JSONObject(respBody).optString("uuid") }.getOrDefault("")
+            if (uuid.isNotBlank()) {
+                runCatching {
+                    val koboEpub = convertPdfToKoboEpubBytes(file, title, author)
+                    if (koboEpub != null && koboEpub.size > 30) {
+                        uploadKoboEpubCompanion(site, uuid, koboEpub)
+                    }
+                }
+            }
+        }
+        return code in 200..299
+    }
+
+    private fun uploadKoboEpubCompanion(site: URI, uuid: String, epubBytes: ByteArray): Boolean {
+        val base = site.toASCIIString().trimEnd('/')
+        val endpoint = "$base/inkframe/ereader/kobo-epub?uuid=${URLEncoder.encode(uuid, "UTF-8")}"
+        val conn = URL(endpoint).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.connectTimeout = 10000
+        conn.readTimeout = 45000
+        conn.setRequestProperty("Content-Type", "application/epub+zip")
+        conn.setFixedLengthStreamingMode(epubBytes.size)
+        conn.outputStream.use { it.write(epubBytes) }
+        val code = conn.responseCode
         conn.disconnect()
         return code in 200..299
+    }
+
+    private fun convertPdfToKoboEpubBytes(pdfFile: File, title: String, author: String): ByteArray? {
+        val pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        val baos = ByteArrayOutputStream(65536)
+        pfd.use { fd ->
+            PdfRenderer(fd).use { renderer ->
+                val count = minOf(renderer.pageCount, 80)
+                if (count <= 0) return null
+                val targetWidth = if (count <= 12) 1072 else if (count <= 40) 900 else 760
+                val quality = if (count <= 12) 86 else if (count <= 40) 78 else 70
+                val uid = UUID.randomUUID().toString()
+                fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+                ZipOutputStream(baos, Charsets.UTF_8).use { zos ->
+                    val mime = "application/epub+zip".toByteArray(Charsets.US_ASCII)
+                    val me = ZipEntry("mimetype").apply {
+                        method = ZipEntry.STORED
+                        size = mime.size.toLong()
+                        compressedSize = mime.size.toLong()
+                        crc = CRC32().apply { update(mime) }.value
+                    }
+                    zos.putNextEntry(me); zos.write(mime); zos.closeEntry()
+                    fun writeTxt(path: String, text: String) {
+                        zos.putNextEntry(ZipEntry(path))
+                        zos.write(text.toByteArray(Charsets.UTF_8))
+                        zos.closeEntry()
+                    }
+                    writeTxt("META-INF/container.xml",
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>\n")
+                    val manifest = StringBuilder()
+                    val spine = StringBuilder()
+                    val nav = StringBuilder()
+                    val ncx = StringBuilder()
+                    for (i in 0 until count) {
+                        val pageNum = i + 1
+                        val jpgBytes = renderer.openPage(i).use { page ->
+                            val scale = (targetWidth.toFloat() / maxOf(1, page.width)).coerceIn(1f, 2.5f)
+                            val w = maxOf(1, (page.width * scale).toInt())
+                            val h = maxOf(1, (page.height * scale).toInt())
+                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            try {
+                                Canvas(bmp).drawColor(Color.WHITE)
+                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                val out = ByteArrayOutputStream(32768)
+                                bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                                out.toByteArray()
+                            } finally {
+                                bmp.recycle()
+                            }
+                        }
+                        val imgPath = "images/page$pageNum.jpg"
+                        val xhtmlPath = "page$pageNum.xhtml"
+                        zos.putNextEntry(ZipEntry("OEBPS/$imgPath")); zos.write(jpgBytes); zos.closeEntry()
+                        writeTxt("OEBPS/$xhtmlPath",
+                            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"en\"><head><title>${esc(title)} - Page $pageNum</title><style>html,body{margin:0;padding:0;background:#fff;text-align:center}img{max-width:100%;max-height:100vh;width:auto;height:auto;display:block;margin:0 auto}</style></head><body><img src=\"$imgPath\" alt=\"Page $pageNum\"/></body></html>\n")
+                        val covProp = if (pageNum == 1) " properties=\"cover-image\"" else ""
+                        manifest.append("    <item id=\"img$pageNum\" href=\"$imgPath\" media-type=\"image/jpeg\"$covProp/>\n")
+                        manifest.append("    <item id=\"pg$pageNum\" href=\"$xhtmlPath\" media-type=\"application/xhtml+xml\"/>\n")
+                        spine.append("    <itemref idref=\"pg$pageNum\"/>\n")
+                        nav.append("      <li><a href=\"$xhtmlPath\">Page $pageNum</a></li>\n")
+                        ncx.append("    <navPoint id=\"np$pageNum\" playOrder=\"$pageNum\"><navLabel><text>Page $pageNum</text></navLabel><content src=\"$xhtmlPath\"/></navPoint>\n")
+                    }
+                    writeTxt("OEBPS/nav.xhtml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"en\"><head><title>Contents</title></head><body><nav epub:type=\"toc\"><h1>${esc(title)}</h1><ol>\n$nav</ol></nav></body></html>\n")
+                    writeTxt("OEBPS/toc.ncx", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\" version=\"2005-1\"><head><meta name=\"dtb:uid\" content=\"urn:uuid:$uid\"/></head><docTitle><text>${esc(title)}</text></docTitle><navMap>\n$ncx</navMap></ncx>\n")
+                    writeTxt("OEBPS/content.opf", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<package xmlns=\"http://www.idpf.org/opf\" version=\"3.0\" unique-identifier=\"bookid\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"bookid\">urn:uuid:$uid</dc:identifier><dc:title>${esc(title)}</dc:title><dc:creator>${esc(author)}</dc:creator><dc:language>en</dc:language><meta name=\"cover\" content=\"img1\"/></metadata><manifest><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/><item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>\n$manifest</manifest><spine toc=\"ncx\">\n$spine</spine></package>\n")
+                }
+            }
+        }
+        return baos.toByteArray()
     }
 
     fun fetchAll(site: URI): List<SyncedProgressRecord> {

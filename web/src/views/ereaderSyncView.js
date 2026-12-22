@@ -14,7 +14,7 @@ import {
   saveEreaderConfig,
   syncAllOfflineBooksToEreaders,
   uploadLocalBookToEreaders,
-} from '../services/ereaderSync.js?v=15';
+} from '../services/ereaderSync.js?v=16';
 import { setTopbarAddAction } from '../services/navigation.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
 import { registerLocalFile } from '../state.js?v=3';
@@ -349,11 +349,11 @@ export function renderEreaderSyncView(root) {
                   <h3 class="card-title">${esc(b.title)}</h3>
                   <div class="card-author">${esc(b.author || 'Inkframe Library')}</div>
                   <div class="card-meta">
-                    ${esc((b.format || 'epub').toUpperCase())}${b.sizeBytes ? ` · ${formatBytes(b.sizeBytes)}` : ''}${b.genre ? ` · ${esc(b.genre)}` : ''}
+                    ${esc((b.format || 'epub').toUpperCase())}${b.sizeBytes ? ` · ${formatBytes(b.sizeBytes)}` : ''}${b.genre ? ` · ${esc(b.genre)}` : ''}${b.koboReady ? ' · ✓ Kobo Wi-Fi Sync Ready' : ''}
                   </div>
                   <div class="card-actions">
                     <a class="btn btn-primary btn-sm" href="${esc(b.downloadUrl)}" download>Download ${esc((b.format || 'epub').toUpperCase())}</a>
-                    ${(b.format || 'epub') === 'epub' ? `<a class="btn btn-secondary btn-sm" href="${esc(b.kepubDownloadUrl)}" download>Kobo KEPUB</a>` : ''}
+                    ${((b.format || 'epub') === 'epub' || b.koboReady) ? `<a class="btn btn-secondary btn-sm" href="${esc(b.kepubDownloadUrl)}" download>Kobo KEPUB</a>` : ''}
                     ${status?.kindleEmail ? `<button type="button" class="btn btn-secondary btn-sm" data-er-email="${esc(b.uuid)}" data-er-target="kindle">📧 Kindle</button>` : ''}
                     ${status?.pocketbookEmail ? `<button type="button" class="btn btn-secondary btn-sm" data-er-email="${esc(b.uuid)}" data-er-target="pocketbook">📧 PocketBook</button>` : ''}
                     <button type="button" class="btn btn-secondary btn-sm" data-er-rm="${esc(b.uuid)}">Remove</button>

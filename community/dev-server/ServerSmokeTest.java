@@ -315,6 +315,32 @@ public class ServerSmokeTest {
         }
         check(htmlUp.getResponseCode() == 200 && readBody(htmlUp).contains("\"convertedToEpub\":true"), "Offline .html book auto-converts to EPUB3 on server");
 
+        // 13. Offline PDF + Companion Kobo EPUB3 syncs as EPUB3 on Kobo Clara BW
+        HttpURLConnection pdfUp = req(base + "/inkframe/ereader/upload?filename=My_Resume.pdf&title=My+Resume", "POST", "Content-Type", "application/octet-stream");
+        pdfUp.setDoOutput(true);
+        try (OutputStream os = pdfUp.getOutputStream()) { os.write("%PDF-1.4\n%TestPDF\n%%EOF".getBytes(StandardCharsets.UTF_8)); }
+        String pdfBody = readBody(pdfUp);
+        check(pdfUp.getResponseCode() == 200 && pdfBody.contains("\"format\":\"pdf\""), "Offline PDF uploads cleanly");
+        java.util.regex.Matcher mPdf = java.util.regex.Pattern.compile("\"uuid\":\"([^\"]+)\"").matcher(pdfBody);
+        check(mPdf.find(), "Extracted uploaded PDF UUID");
+        String pdfUuid = mPdf.group(1);
+
+        // Fetch valid EPUB bytes from fb2Uuid and attach as Kobo companion for pdfUuid
+        byte[] sampleEpubBytes;
+        HttpURLConnection dlEpub = req(base + "/inkframe/ereader/download/" + fb2Uuid + "/sample.epub", "GET", null, null);
+        try (InputStream is = dlEpub.getInputStream()) { sampleEpubBytes = is.readAllBytes(); }
+        HttpURLConnection koboComp = req(base + "/inkframe/ereader/kobo-epub?uuid=" + pdfUuid, "POST", "Content-Type", "application/epub+zip");
+        koboComp.setDoOutput(true);
+        try (OutputStream os = koboComp.getOutputStream()) { os.write(sampleEpubBytes); }
+        check(koboComp.getResponseCode() == 200 && readBody(koboComp).contains("\"koboReady\":true"), "POST /inkframe/ereader/kobo-epub attaches Kobo EPUB3 companion to PDF");
+
+        HttpURLConnection koboSyncPdf = req(base + "/kobo/inkframe-sync-token/v1/library/sync", "GET", null, null);
+        String kspBody = readBody(koboSyncPdf);
+        check(koboSyncPdf.getResponseCode() == 200 && kspBody.contains("My Resume") && kspBody.contains("variant=kobo"), "Kobo /v1/library/sync delivers PDF companion as EPUB3 with variant=kobo");
+
+        HttpURLConnection koboDlPdfComp = req(base + "/kobo/inkframe-sync-token/download/" + pdfUuid + "/My_Resume.epub?variant=kobo", "GET", null, null);
+        check(koboDlPdfComp.getResponseCode() == 200 && String.valueOf(koboDlPdfComp.getContentType()).contains("epub+zip"), "Kobo companion download serves valid application/epub+zip");
+
         System.out.println("ALL_SERVER_SMOKE_TESTS_PASSED=" + passed);
     }
 }

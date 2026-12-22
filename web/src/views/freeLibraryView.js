@@ -14,7 +14,7 @@ import {
   searchFreeMusicLive,
 } from '../services/api.js?v=3';
 import { playTrack } from '../services/audioPlayer.js?v=3';
-import { autoSyncRemoteBookIfEnabled, queueRemoteBookToEreaders } from '../services/ereaderSync.js?v=15';
+import { autoSyncRemoteBookIfEnabled, queueRemoteBookToEreaders } from '../services/ereaderSync.js?v=16';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
 import { saveMusicStream } from '../state.js?v=3';
 
