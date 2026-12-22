@@ -1,30 +1,49 @@
-// 100% Digital-Only Bookstore View — matches Android BookstoreActivity 1:1.
+// 100% Digital-Only Bookstore + Indie Originals Creator Marketplace View.
 import { CATALOGS } from '../../data/catalogs.js';
 import { esc, initialsOf, openModal, toast } from '../config.js';
-import { buildDigitalOffers, searchStoreLive, trackReferralClick } from '../services/api.js?v=3';
+import { buildDigitalOffers, fetchCreatorCatalog, searchStoreLive, trackReferralClick } from '../services/api.js?v=3';
+import { getGrowthSnapshot } from '../services/growthEngine.js';
+import { openCoinTopUpModal, openCreatorStudioModal, openIndieWorkReaderModal } from './proAndCreatorView.js';
 import { getState, isWishlisted, toggleWishlist, updateState } from '../state.js?v=3';
 
 let activeTab = 'book';
 let activeCategory = 'All';
 let searchQuery = '';
 let liveResults = null;
+let creatorWorks = null;
+let creatorLoading = false;
 
 export function renderBookstoreView(root, params) {
   const reqTab = params?.get('tab')?.toLowerCase();
-  if (reqTab && ['book', 'comic', 'audiobook', 'wishlist'].includes(reqTab)) {
+  if (reqTab && ['book', 'comic', 'audiobook', 'originals', 'wishlist'].includes(reqTab)) {
     activeTab = reqTab;
     activeCategory = 'All';
     liveResults = null;
   }
 
+  async function ensureCreatorWorks(force = false) {
+    if ((creatorWorks && !force) || creatorLoading) return;
+    creatorLoading = true;
+    try {
+      const data = await fetchCreatorCatalog();
+      creatorWorks = data.works || [];
+    } catch {
+      creatorWorks = creatorWorks || [];
+    } finally {
+      creatorLoading = false;
+      if (activeTab === 'originals' && root.isConnected) paint();
+    }
+  }
+
   function categoriesFor(tab) {
-    if (tab === 'wishlist') return [];
+    if (tab === 'wishlist' || tab === 'originals') return [];
     const items = CATALOGS.storeTitles.filter((t) => t.format === tab);
     return ['All', ...new Set(items.map((t) => t.category))];
   }
 
   function currentList() {
     if (activeTab === 'wishlist') return getState().wishlist || [];
+    if (activeTab === 'originals') return creatorWorks || [];
     if (liveResults) return liveResults;
     const base = CATALOGS.storeTitles.filter((t) => t.format === activeTab);
     return activeCategory === 'All' ? base : base.filter((t) => t.category === activeCategory);
@@ -32,63 +51,118 @@ export function renderBookstoreView(root, params) {
 
   function paint() {
     const s = getState();
+    const growth = getGrowthSnapshot();
     const list = currentList();
     const cats = categoriesFor(activeTab);
+    if (activeTab === 'originals' && !creatorWorks && !creatorLoading) ensureCreatorWorks();
 
     root.innerHTML = `
-      <div class="ribbon-note">
-        <span>100% Digital · ${s.region === 'IN' ? 'India' : 'Global'} store</span>
-        <div style="display:flex;gap:6px">
-          <button type="button" class="btn btn-secondary btn-sm" id="bs-region-toggle">${s.region === 'IN' ? 'Switch US' : 'Switch India'}</button>
+      <div class="ribbon-note" style="flex-wrap:wrap;gap:6px">
+        <span>100% Digital · ${s.region === 'IN' ? 'India' : 'Global'}</span>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">
+          <button type="button" class="btn btn-primary btn-sm" id="bs-coins-btn">🪙 ${growth.coins} Coins</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="bs-studio-btn">✍️ Creator Studio</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="bs-region-toggle">${s.region === 'IN' ? 'US' : 'India'}</button>
           <button type="button" class="btn btn-secondary btn-sm" id="bs-partners-btn">Partners</button>
         </div>
       </div>
 
       <div class="tabs-row">
+        <button type="button" class="tab-btn ${activeTab === 'originals' ? 'active' : ''}" data-bs-tab="originals">✨ Indie Originals</button>
         <button type="button" class="tab-btn ${activeTab === 'book' ? 'active' : ''}" data-bs-tab="book">eBooks</button>
         <button type="button" class="tab-btn ${activeTab === 'comic' ? 'active' : ''}" data-bs-tab="comic">Comics &amp; Manga</button>
         <button type="button" class="tab-btn ${activeTab === 'audiobook' ? 'active' : ''}" data-bs-tab="audiobook">Audiobooks</button>
         <button type="button" class="tab-btn ${activeTab === 'wishlist' ? 'active' : ''}" data-bs-tab="wishlist">Wishlist (${(s.wishlist || []).length})</button>
       </div>
 
-      ${activeTab !== 'wishlist' ? `
-        <form class="search-row" id="bs-search-form">
-          <input class="input" id="bs-search-input" value="${esc(searchQuery)}" placeholder="Search millions of eBooks, manga &amp; audiobooks…" />
-          <button type="submit" class="btn btn-primary">Search</button>
-          ${liveResults ? `<button type="button" class="btn btn-secondary" id="bs-clear">Clear</button>` : ''}
-        </form>
-        <div class="chips-row">
-          ${cats.map((c) => `<button type="button" class="chip ${!liveResults && activeCategory === c ? 'active' : ''}" data-bs-cat="${esc(c)}">${esc(c)}</button>`).join('')}
+      ${activeTab === 'originals' ? `
+        <div class="pro-hero-card" style="margin-bottom:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div>
+              <div class="pro-eyebrow">CREATOR-FIRST · 80% TO AUTHORS · 90% ON TIPS</div>
+              <div style="font-size:13px;color:var(--muted);margin-top:4px">Read Chapter 1 free. Unlock early-access chapters with earned Coins or publish your own series!</div>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="bs-orig-publish">+ Publish Yours</button>
+          </div>
         </div>
-      ` : ''}
-
-      <div class="cards-stack">
-        ${list.map((item, idx) => {
-          const saved = isWishlisted(item.id);
-          const color = item.format === 'comic' ? 'var(--comics)' : item.format === 'audiobook' ? 'var(--audio)' : 'var(--books)';
-          const meta = [item.category, item.priceLabel, item.ratingLabel, item.releaseYear].filter(Boolean).join(' · ');
-          return `
-            <article class="media-card">
-              <div class="cover-box" style="background:linear-gradient(135deg,${color},#1f2937)">
-                <span>${esc(initialsOf(item.title))}</span>
-                ${item.coverUrl ? `<img src="${esc(item.coverUrl)}" alt="" loading="lazy" onerror="this.remove()" />` : ''}
-              </div>
-              <div class="card-body">
-                <h3 class="card-title">${esc(item.title)}</h3>
-                <div class="card-author">${esc(item.author)}</div>
-                <div class="card-meta">${esc(meta)}</div>
-                <p class="card-desc">${esc(item.description)}</p>
-                <div class="card-actions">
-                  <button type="button" class="btn btn-primary btn-sm" data-buy-idx="${idx}">Buy Digital</button>
-                  <button type="button" class="btn btn-secondary btn-sm" data-wish-idx="${idx}">${saved ? 'Saved ★' : 'Save'}</button>
+        <div class="cards-stack">
+          ${creatorLoading && !list.length ? '<div class="loading-shell">Loading Indie Originals…</div>' : list.map((work, idx) => {
+            const chapters = work.chapters || [];
+            const lockedCh = chapters.find((c) => !c.unlocked && c.coinCost > 0 && !growth.unlockedChapters[`${work.id}:${c.id}`]);
+            const badge = work.publishedByMe ? 'Your Original' : lockedCh ? `Ch. 1 Free · Early Access ${lockedCh.coinCost}🪙` : 'All Chapters Unlocked ✓';
+            return `
+              <article class="media-card">
+                <div class="cover-box" style="background:linear-gradient(135deg,${esc(work.accentColor || '#0F766E')},#111827)">
+                  <span>${esc(initialsOf(work.title))}</span>
                 </div>
-              </div>
-            </article>
-          `;
-        }).join('') || `<div class="loading-shell">${activeTab === 'wishlist' ? 'Your wishlist is empty.' : 'No titles found.'}</div>`}
-      </div>
+                <div class="card-body">
+                  <h3 class="card-title">${esc(work.title)}</h3>
+                  <div class="card-author">${esc(work.author)} · ${esc(work.genre)}</div>
+                  <div class="card-meta">${esc(badge)} · ${Number(work.reads || 0).toLocaleString()} reads · 💛 ${work.tipsCoins || 0} tips</div>
+                  <p class="card-desc">${esc(work.synopsis)}</p>
+                  <div class="card-actions">
+                    <button type="button" class="btn btn-primary btn-sm" data-orig-read="${idx}">📖 Read / Unlock</button>
+                    <span class="indie-rev-pill">80% Creator Payout · ${work.creatorEarnedCoins || 0}🪙 earned</span>
+                  </div>
+                </div>
+              </article>
+            `;
+          }).join('') || '<div class="loading-shell">No Indie Originals available right now.</div>'}
+        </div>
+      ` : `
+        ${activeTab !== 'wishlist' ? `
+          <form class="search-row" id="bs-search-form">
+            <input class="input" id="bs-search-input" value="${esc(searchQuery)}" placeholder="Search millions of eBooks, manga &amp; audiobooks…" />
+            <button type="submit" class="btn btn-primary">Search</button>
+            ${liveResults ? `<button type="button" class="btn btn-secondary" id="bs-clear">Clear</button>` : ''}
+          </form>
+          <div class="chips-row">
+            ${cats.map((c) => `<button type="button" class="chip ${!liveResults && activeCategory === c ? 'active' : ''}" data-bs-cat="${esc(c)}">${esc(c)}</button>`).join('')}
+          </div>
+        ` : ''}
+
+        <div class="cards-stack">
+          ${list.map((item, idx) => {
+            const saved = isWishlisted(item.id);
+            const color = item.format === 'comic' ? 'var(--comics)' : item.format === 'audiobook' ? 'var(--audio)' : 'var(--books)';
+            const meta = [item.category, item.priceLabel, item.ratingLabel, item.releaseYear].filter(Boolean).join(' · ');
+            return `
+              <article class="media-card">
+                <div class="cover-box" style="background:linear-gradient(135deg,${color},#1f2937)">
+                  <span>${esc(initialsOf(item.title))}</span>
+                  ${item.coverUrl ? `<img src="${esc(item.coverUrl)}" alt="" loading="lazy" onerror="this.remove()" />` : ''}
+                </div>
+                <div class="card-body">
+                  <h3 class="card-title">${esc(item.title)}</h3>
+                  <div class="card-author">${esc(item.author)}</div>
+                  <div class="card-meta">${esc(meta)}</div>
+                  <p class="card-desc">${esc(item.description)}</p>
+                  <div class="card-actions">
+                    <button type="button" class="btn btn-primary btn-sm" data-buy-idx="${idx}">Buy Digital</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-wish-idx="${idx}">${saved ? 'Saved ★' : 'Save'}</button>
+                  </div>
+                </div>
+              </article>
+            `;
+          }).join('') || `<div class="loading-shell">${activeTab === 'wishlist' ? 'Your wishlist is empty.' : 'No titles found.'}</div>`}
+        </div>
+      `}
     `;
 
+    root.querySelector('#bs-coins-btn')?.addEventListener('click', () => openCoinTopUpModal(paint));
+    const openStudio = () => openCreatorStudioModal(() => {
+      activeTab = 'originals';
+      ensureCreatorWorks(true);
+    });
+    root.querySelector('#bs-studio-btn')?.addEventListener('click', openStudio);
+    root.querySelector('#bs-orig-publish')?.addEventListener('click', openStudio);
+    root.querySelectorAll('[data-orig-read]').forEach((b) => {
+      b.onclick = () => {
+        const w = list[Number(b.getAttribute('data-orig-read'))];
+        if (!w) return;
+        openIndieWorkReaderModal(w, () => ensureCreatorWorks(true));
+      };
+    });
     root.querySelector('#bs-region-toggle')?.addEventListener('click', () => {
       updateState((st) => { st.region = st.region === 'IN' ? 'US' : 'IN'; });
       paint();

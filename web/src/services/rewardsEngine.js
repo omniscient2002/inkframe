@@ -580,14 +580,17 @@ export function claimDailySweepChest(now = new Date()) {
 
   // Check if Quest Streaker unlocked
   recordRewardEvent('chest_eval', { xpOverride: 0, silent: true });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('inkframe-chest-unwrapped', { detail: { bonusXp, coins: 15 } }));
+  }
   showRewardToast({
     badge: '🎁',
-    title: 'Daily Chest Unwrapped!',
+    title: 'Daily Chest Unwrapped! (+15 Coins)',
     detail: perkLabel,
     xp: bonusXp,
     celebration: true,
   });
-  return { bonusXp, perkLabel };
+  return { bonusXp, perkLabel, bonusCoins: 15 };
 }
 
 if (typeof window !== 'undefined' && !window.__inkframeRewardsMinuteHooked) {

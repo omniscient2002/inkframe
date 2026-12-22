@@ -3,7 +3,10 @@ import { esc, getApiBaseUrl, openModal, setApiBaseUrl, toast } from '../config.j
 import { iconSvg } from '../icons.js?v=3';
 import { openShelfEntry } from '../services/localReader.js?v=3';
 import { checkBackendHealth } from '../services/api.js?v=3';
+import { getGrowthSnapshot } from '../services/growthEngine.js';
 import { getRewardsSnapshot, syncLeaderboardQuietly } from '../services/rewardsEngine.js';
+import { openQuoteCardStudio } from '../components/quoteCardStudio.js';
+import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js';
 import { getState, localShelfFiles, setAppearance, updateState } from '../state.js?v=3';
 import { COLOR_PRESETS, CUSTOM_ACCENT_SWATCHES } from '../theme.js?v=3';
 
@@ -26,6 +29,7 @@ export function renderProfileView(root) {
   function paint() {
     const profile = getState().profile;
     const rw = getRewardsSnapshot();
+    const growth = getGrowthSnapshot();
     const rarityOrder = { Obsidian: 4, Gold: 3, Silver: 2, Bronze: 1 };
     const showcased = rw.achievements
       .filter((a) => a.unlocked)
@@ -61,6 +65,24 @@ export function renderProfileView(root) {
             </div>
           ` : ''}
         </section>
+        <section class="profile-growth-grid">
+          <a class="profile-growth-tile ${growth.proActive ? 'pro-lit' : ''}" href="#/pro">
+            <strong>${growth.proActive ? '👑 Inkframe Pro' : '✨ Try Inkframe Pro'}</strong>
+            <small>${growth.proActive ? `${growth.proDaysLeft}d active · All perks` : `From ${growth.pricing.annualMonthlyEquiv} · 14d free`}</small>
+          </a>
+          <button type="button" class="profile-growth-tile" id="prof-wallet-btn">
+            <strong>🪙 ${growth.coins} Coins</strong>
+            <small>Unlock indie chapters &amp; tips</small>
+          </button>
+          <button type="button" class="profile-growth-tile" id="prof-ref-btn">
+            <strong>🤝 Invite Friends</strong>
+            <small>${growth.referredCount}/5 toward Free Pro Pass</small>
+          </button>
+          <button type="button" class="profile-growth-tile" id="prof-qc-btn">
+            <strong>🎨 Quote Card Studio</strong>
+            <small>Create 9:16 shareable PNGs</small>
+          </button>
+        </section>
         ${buckets.map(([bucket, title, icon]) => {
           const choices = localShelfFiles[bucket];
           const favorites = (profile.pins?.[bucket] || []).map((id) => choices.find((entry) => entry.id === id)).filter(Boolean);
@@ -79,6 +101,16 @@ export function renderProfileView(root) {
         }).join('')}
       </div>`;
     root.querySelector('#prof-edit-btn').onclick = () => editProfile({ ...profile });
+    root.querySelector('#prof-wallet-btn')?.addEventListener('click', () => openCoinTopUpModal(paint));
+    root.querySelector('#prof-ref-btn')?.addEventListener('click', () => openReferralModal(paint));
+    root.querySelector('#prof-qc-btn')?.addEventListener('click', () => {
+      const latestNote = (getState().notes || [])[0];
+      openQuoteCardStudio({
+        quote: latestNote?.text || 'Every quiet page changes how you see the world.',
+        source: latestNote?.context || profile.name || 'Inkframe Reader',
+        kind: latestNote ? 'Your Sticky Note' : 'Quote Card',
+      });
+    });
     for (const [bucket, title] of buckets) {
       root.querySelector(`[data-pin="${bucket}"]`)?.addEventListener('click', () => choosePins(bucket, title));
       root.querySelector(`[data-share="${bucket}"]`)?.addEventListener('click', () => shareShelf(bucket, title));
@@ -261,6 +293,14 @@ export function renderSettingsView(root, onThemeChanged) {
       `).join('')}
 
       <div class="settings-sec">Library &amp; Cloud Sync</div>
+      <a class="settings-row" href="#/pro" style="text-decoration:none;color:inherit">
+        <div><div class="settings-row-title">👑 Inkframe Pro &amp; Coin Wallet</div><div class="settings-row-sub">Web-Direct Pro trial, Coins &amp; Friend Referral rewards</div></div>
+        <span style="color:var(--accent);font-weight:700">›</span>
+      </a>
+      <button type="button" class="settings-row" id="set-personalize-btn">
+        <div><div class="settings-row-title">🧭 Personalize Reading Plan</div><div class="settings-row-sub">Pick favorite formats, daily goal &amp; signature theme</div></div>
+        <span style="color:var(--accent);font-weight:700">Open ›</span>
+      </button>
       <a class="settings-row" href="#/free-library" style="text-decoration:none;color:inherit">
         <div><div class="settings-row-title">Free Library</div><div class="settings-row-sub">30 Free Books · 20 Free Comics · 27 Free Audiobooks</div></div>
         <span style="color:var(--accent);font-weight:700">›</span>
@@ -323,6 +363,9 @@ export function renderSettingsView(root, onThemeChanged) {
         paint();
       };
     });
+    root.querySelector('#set-personalize-btn')?.addEventListener('click', () => {
+      openPersonalizePlanModal(() => { onThemeChanged?.(); paint(); });
+    });
     root.querySelector('#set-server-btn')?.addEventListener('click', () => {
       openModal({
         title: 'Cloud Backend Server',
@@ -373,7 +416,7 @@ export function renderSettingsView(root, onThemeChanged) {
         const incoming = parsed?.state;
         if (!incoming || typeof incoming !== 'object') throw new Error('Invalid backup file.');
         updateState((st) => {
-          for (const key of ['profile', 'activity', 'rewards', 'collections', 'wishlist', 'notes', 'followedPodcasts', 'savedEpisodes', 'podcastHistory', 'savedRadioStations', 'partners', 'colorPreset', 'themeMode', 'oledBlack', 'customAccent', 'customHeading', 'region']) {
+          for (const key of ['profile', 'activity', 'rewards', 'growth', 'collections', 'wishlist', 'notes', 'followedPodcasts', 'savedEpisodes', 'podcastHistory', 'savedRadioStations', 'partners', 'colorPreset', 'themeMode', 'oledBlack', 'customAccent', 'customHeading', 'region']) {
             if (incoming[key] !== undefined) st[key] = incoming[key];
           }
         });

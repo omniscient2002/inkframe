@@ -188,6 +188,46 @@ public class ServerSmokeTest {
         try (OutputStream os = delOwn.getOutputStream()) { os.write(("id=" + pollPostId).getBytes(StandardCharsets.UTF_8)); }
         check(delOwn.getResponseCode() == 200 && readBody(delOwn).contains("\"deleted\":true"), "POST /inkframe/posts/delete deletes own post cleanly");
 
+        // 10. Indie Creator Marketplace, Coin Chapter Unlocks, Creator Tips & Viral Referral Ladder
+        HttpURLConnection catGet = req(base + "/inkframe/creator/catalog", "GET", null, null);
+        String catBody = readBody(catGet);
+        check(catGet.getResponseCode() == 200 && catBody.contains("orig-101") && catBody.contains("\"creatorPct\":80") && catBody.contains("\"unlocked\":false"), "GET /inkframe/creator/catalog returns seeded Indie Originals with 80/20 split & locked Ch. 2");
+
+        HttpURLConnection unlockCh = req(base + "/inkframe/creator/unlock", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        unlockCh.setDoOutput(true);
+        try (OutputStream os = unlockCh.getOutputStream()) { os.write("workId=orig-101&chapterId=ch-2".getBytes(StandardCharsets.UTF_8)); }
+        String unlockBody = readBody(unlockCh);
+        check(unlockCh.getResponseCode() == 200 && unlockBody.contains("\"unlocked\":true") && unlockBody.contains("\"creatorShare\":8") && unlockBody.contains("filter kaapi"), "POST /inkframe/creator/unlock unlocks paid chapter & credits 80% creator share");
+
+        HttpURLConnection tipCreator = req(base + "/inkframe/creator/tip", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        tipCreator.setDoOutput(true);
+        try (OutputStream os = tipCreator.getOutputStream()) { os.write("workId=orig-101&coins=20&sender=Alex+Reader&message=Loved+this+chapter!".getBytes(StandardCharsets.UTF_8)); }
+        String tipBody = readBody(tipCreator);
+        check(tipCreator.getResponseCode() == 200 && tipBody.contains("\"tipped\":true") && tipBody.contains("\"creatorShare\":18"), "POST /inkframe/creator/tip credits 90% tip share to creator");
+
+        HttpURLConnection pubWork = req(base + "/inkframe/creator/publish", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        pubWork.setDoOutput(true);
+        try (OutputStream os = pubWork.getOutputStream()) {
+            os.write("title=Starlight+Archivist&author=Alex+Reader&format=book&genre=Sci-Fi&ch1Title=Opening+Signal&ch1Content=Beyond+the+ring+station,+the+library+beacon+kept+pulsing+through+the+void.&ch2Title=The+Cipher&ch2Content=Inside+the+vault,+ten+thousand+forgotten+books+hummed+back+to+life.&ch2Coins=15".getBytes(StandardCharsets.UTF_8));
+        }
+        String pubBody = readBody(pubWork);
+        check(pubWork.getResponseCode() == 200 && pubBody.contains("\"created\":true") && pubBody.contains("Starlight Archivist"), "POST /inkframe/creator/publish creates live user Indie Original");
+
+        HttpURLConnection refGet = req(base + "/inkframe/referral/status?handle=alex_reader", "GET", null, null);
+        String refBody = readBody(refGet);
+        check(refGet.getResponseCode() == 200 && refBody.contains("\"code\":\"REF-") && refBody.contains("Founding Luminary"), "GET /inkframe/referral/status returns personal referral code & 3-tier milestone ladder");
+
+        HttpURLConnection refClaim = req(base + "/inkframe/referral/claim", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        refClaim.setDoOutput(true);
+        try (OutputStream os = refClaim.getOutputStream()) { os.write("code=REF-MAYA26&friendName=Maya+Lin".getBytes(StandardCharsets.UTF_8)); }
+        String claimBody = readBody(refClaim);
+        check(refClaim.getResponseCode() == 200 && claimBody.contains("\"claimed\":true") && claimBody.contains("\"bonusCoins\":25"), "POST /inkframe/referral/claim awards two-sided referral bonuses");
+
+        HttpURLConnection refDup = req(base + "/inkframe/referral/claim", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        refDup.setDoOutput(true);
+        try (OutputStream os = refDup.getOutputStream()) { os.write("code=REF-MAYA26&friendName=Maya+Lin".getBytes(StandardCharsets.UTF_8)); }
+        check(refDup.getResponseCode() == 409, "POST /inkframe/referral/claim rejects duplicate referral code (409)");
+
         System.out.println("ALL_SERVER_SMOKE_TESTS_PASSED=" + passed);
     }
 }

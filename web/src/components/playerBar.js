@@ -57,10 +57,12 @@ export function initPlayerBar() {
     if (!snap.track) {
       bar.classList.remove('radio-dock');
       bar.classList.add('hidden');
+      document.body.classList.remove('has-player-bar');
       bar.innerHTML = '';
       return;
     }
     bar.classList.remove('hidden');
+    document.body.classList.add('has-player-bar');
     const live = Boolean(snap.track.isLive);
     const station = snap.track.radioStation;
     bar.classList.toggle('radio-dock', Boolean(station));

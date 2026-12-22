@@ -1,6 +1,7 @@
 // Rewarding Activity, Reader Ranks, Daily Goal Ring, Daily Spark, Daily Quests,
 // Variable-Reward Sweep Chest, 21 Tiered+Secret Achievements & Shareable Wrapped Card.
 import { esc, openModal, toast } from '../config.js';
+import { openQuoteCardStudio } from '../components/quoteCardStudio.js';
 import { iconSvg } from '../icons.js?v=3';
 import { communityRequest } from '../services/api.js?v=3';
 import { activitySummary, dayKey, shiftDay } from '../services/activityClock.js';
@@ -28,6 +29,7 @@ export function openDailySparkModal(onReviewed) {
         <div class="spark-actions">
           <button type="button" class="btn btn-primary btn-sm" id="sp-review">✓ Keep &amp; Reflect (+25 XP)</button>
           <button type="button" class="btn btn-secondary btn-sm" id="sp-next">Another Spark ↻</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="sp-card">🎨 Quote Card</button>
           <button type="button" class="btn btn-secondary btn-sm" id="sp-share">Share to Community</button>
         </div>
       </div>
@@ -41,6 +43,10 @@ export function openDailySparkModal(onReviewed) {
     slot.querySelector('#sp-next').onclick = () => {
       sparkOffset++;
       paintSpark(slot, close);
+    };
+    slot.querySelector('#sp-card').onclick = () => {
+      close();
+      openQuoteCardStudio({ quote: spark.quote, source: spark.source, kind: spark.kind });
     };
     slot.querySelector('#sp-share').onclick = () => {
       close();
@@ -228,7 +234,10 @@ export function renderActivityView(root, params) {
       <blockquote class="spark-quote compact">“${esc(spark.quote)}”</blockquote>
       <div class="spark-footer">
         <small>— ${esc(spark.source)}</small>
-        <button type="button" class="btn btn-primary btn-sm" id="act-spark-done">✓ Reflect (+25 XP)</button>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="btn btn-secondary btn-sm" id="act-spark-card">🎨 Quote Card</button>
+          <button type="button" class="btn btn-primary btn-sm" id="act-spark-done">✓ Reflect (+25 XP)</button>
+        </div>
       </div>
     </section>
   `;
@@ -360,6 +369,9 @@ export function renderActivityView(root, params) {
   });
   root.querySelector('[data-quest-spark]')?.addEventListener('click', () => openDailySparkModal(() => renderActivityView(root)));
   root.querySelector('#act-spark-next')?.addEventListener('click', () => { sparkOffset++; renderActivityView(root); });
+  root.querySelector('#act-spark-card')?.addEventListener('click', () => {
+    openQuoteCardStudio({ quote: spark.quote, source: spark.source, kind: spark.kind });
+  });
   root.querySelector('#act-spark-done')?.addEventListener('click', () => {
     recordRewardEvent('spark_review');
     sparkOffset++;

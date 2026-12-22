@@ -69,4 +69,22 @@ class InkRewardsEngineTest {
         assertTrue(qOdd.first().completed)
         assertFalse(qOdd[1].completed)
     }
+
+    @Test
+    fun growthEngineComputesReferralCodesCreatorSplitsAndMilestones() {
+        assertEquals("REF-ALEXRE26", InkGrowthEngine.deriveReferralCode("alex_reader"))
+        assertEquals("REF-MAYA26", InkGrowthEngine.deriveReferralCode("maya"))
+        assertEquals("REF-INK26", InkGrowthEngine.deriveReferralCode(""))
+        assertEquals(8 to 2, InkGrowthEngine.creatorUnlockSplit(10))
+        assertEquals(12 to 3, InkGrowthEngine.creatorUnlockSplit(15))
+        assertEquals(18 to 2, InkGrowthEngine.creatorTipSplit(20))
+
+        val m0 = InkGrowthEngine.referralMilestones(0)
+        assertEquals(3, m0.size)
+        assertTrue(m0.none { it.reached })
+        val m3 = InkGrowthEngine.referralMilestones(3)
+        assertEquals(2, m3.count { it.reached })
+        val m5 = InkGrowthEngine.referralMilestones(5)
+        assertTrue(m5.all { it.reached })
+    }
 }

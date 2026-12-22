@@ -1,5 +1,6 @@
 // Draggable Floating Quick Notes Assistant — mirrors Android's StickyNotesAssistant.kt!
 import { esc, openModal, toast } from '../config.js';
+import { openQuoteCardStudio } from './quoteCardStudio.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
 import { addQuickNote, deleteQuickNote, getState, updateState } from '../state.js?v=3';
 
@@ -107,7 +108,10 @@ export function openQuickNotesDrawer(contextLabel = 'Library') {
               <button type="button" class="quick-note-card" data-edit-note="${esc(n.id)}">${esc(n.text)}</button>
               <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--muted)">
                 <span>${esc(n.context)} · ${esc(n.createdAt)}</span>
-                <button type="button" class="btn btn-ghost btn-sm" data-del-note="${esc(n.id)}">Delete</button>
+                <div style="display:flex;gap:4px">
+                  <button type="button" class="btn btn-ghost btn-sm" data-card-note="${esc(n.id)}">🎨 Card</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-del-note="${esc(n.id)}">Delete</button>
+                </div>
               </div>
             </div>
           `).join('')}
@@ -150,6 +154,13 @@ export function openQuickNotesDrawer(contextLabel = 'Library') {
           toast('Note saved.');
           slot.innerHTML = renderHtml();
           bind();
+        });
+        slot.querySelectorAll('[data-card-note]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const note = (getState().notes || []).find((n) => n.id === btn.dataset.cardNote);
+            if (!note) return;
+            openQuoteCardStudio({ quote: note.text, source: note.context || 'Sticky Note', kind: 'Sticky Note' });
+          });
         });
         slot.querySelectorAll('[data-del-note]').forEach((btn) => {
           btn.addEventListener('click', () => {

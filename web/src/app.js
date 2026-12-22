@@ -15,6 +15,7 @@ import { renderCommunityView } from './views/communityView.js?v=3';
 import { renderFocusView } from './views/focusAndShelfView.js?v=3';
 import { renderFreeLibraryView } from './views/freeLibraryView.js?v=3';
 import { renderHomeView } from './views/homeView.js?v=3';
+import { renderProView } from './views/proAndCreatorView.js';
 import { cleanupFeedsView, getFeedsContextLabel, renderFeedsView } from './views/feedsView.js';
 import { renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=3';
 import {
@@ -48,6 +49,7 @@ const ROUTES = {
   feeds: { title: 'Daily Reading', topLevel: false, render: renderFeedsView },
   'free-library': { title: 'Free Library', topLevel: false, render: renderFreeLibraryView },
   bookstore: { title: 'Digital Bookstore', topLevel: false, render: renderBookstoreView },
+  pro: { title: 'Inkframe Pro', topLevel: false, render: renderProView },
   focus: { title: 'Focus Studio', topLevel: false, render: renderFocusView },
   collections: { title: 'Collections', topLevel: false, render: renderCollectionsView },
   shared: { title: 'Shared', topLevel: false, render: renderSharedView },

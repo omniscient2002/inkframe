@@ -56,6 +56,12 @@ public class InkframeDevServer {
     static final List<Map<String, Object>> CLUB_INVITES = new CopyOnWriteArrayList<>();
     static final Map<Integer, List<Map<String, Object>>> CLUB_APPLICATIONS = new ConcurrentHashMap<>();
     static final List<Map<String, Object>> REPORTS = new CopyOnWriteArrayList<>();
+    static final List<Map<String, Object>> CREATOR_WORKS = new CopyOnWriteArrayList<>();
+    static final Map<String, Map<String, Object>> CREATOR_WORKS_BY_ID = new ConcurrentHashMap<>();
+    static final Set<String> UNLOCKED_CHAPTERS = ConcurrentHashMap.newKeySet();
+    static final List<Map<String, Object>> REFERRED_FRIENDS = new CopyOnWriteArrayList<>();
+    static final Set<String> CLAIMED_REFERRAL_CODES = ConcurrentHashMap.newKeySet();
+    static volatile String myClaimedReferralCode = "";
 
     static final AtomicInteger NEXT_CLUB_ID = new AtomicInteger(10);
     static final AtomicLong NEXT_POST_ID = new AtomicLong(200);
@@ -63,6 +69,7 @@ public class InkframeDevServer {
     static final AtomicLong NEXT_INBOX_ID = new AtomicLong(950);
     static final AtomicLong NEXT_INVITE_ID = new AtomicLong(300);
     static final AtomicLong NEXT_APP_ID = new AtomicLong(400);
+    static final AtomicInteger NEXT_WORK_ID = new AtomicInteger(200);
 
     // High-throughput response & media caches (versioned; invalidated atomically on writes)
     static final AtomicLong DATA_VERSION = new AtomicLong(1);
@@ -297,6 +304,7 @@ public class InkframeDevServer {
         INBOX.add(inbox(904, "Liked your post", "Maya Lin reacted 🔥 to your discussion", true, "2026-12-14 20:10:00", 35L, null));
 
         seedEngagementLoops();
+        seedCreatorMarketplace();
 
         KOSYNC_USERS.put("alex_reader", "inkframe");
         putSync("demo-alice-epub-md5", "Alice in Wonderland", 0.42, "Chapter 5 · Advice from a Caterpillar", "Kobo Libra Colour (KOReader)", "kobo-libra-01");
@@ -370,6 +378,195 @@ public class InkframeDevServer {
         LEADERBOARD.add(leaderRow(11L, "Devon Brooks", "devon_b", "Chapter Keeper", 4, 640, 6, 6, false));
         LEADERBOARD.add(leaderRow(13L, "Elena Vance", "elena_v", "Ink Apprentice", 3, 410, 4, 5, false));
         LEADERBOARD.add(leaderRow(1L, "Alex Reader", "alex_reader", "Page Explorer", 2, 220, 2, 3, true));
+    }
+
+    static Map<String, Object> creatorChapter(String id, int number, String title, int coinCost, int waitFreeHours, String teaser, String content) {
+        Map<String, Object> ch = new LinkedHashMap<>();
+        ch.put("id", id);
+        ch.put("number", number);
+        ch.put("title", title);
+        ch.put("coinCost", coinCost);
+        ch.put("waitFreeHours", waitFreeHours);
+        ch.put("teaser", teaser);
+        ch.put("content", content);
+        return ch;
+    }
+
+    static void addCreatorWork(String id, String title, String author, String handle, String format, String genre, String synopsis, String accent, int reads, int unlocks, int tips, boolean publishedByMe, List<Map<String, Object>> chapters) {
+        Map<String, Object> w = new ConcurrentHashMap<>();
+        w.put("id", id);
+        w.put("title", title);
+        w.put("author", author);
+        w.put("handle", handle);
+        w.put("format", format);
+        w.put("genre", genre);
+        w.put("synopsis", synopsis);
+        w.put("accentColor", accent);
+        w.put("reads", reads);
+        w.put("unlockCount", unlocks);
+        w.put("tipsCoins", tips);
+        int creatorFromUnlocks = Math.round(unlocks * 8.0f);
+        int creatorFromTips = Math.round(tips * 0.9f);
+        w.put("creatorEarnedCoins", creatorFromUnlocks + creatorFromTips);
+        w.put("platformEarnedCoins", (unlocks * 2) + (tips - creatorFromTips));
+        w.put("publishedByMe", publishedByMe);
+        w.put("createdAt", nowIso());
+        w.put("chapters", new CopyOnWriteArrayList<>(chapters));
+        CREATOR_WORKS.add(w);
+        CREATOR_WORKS_BY_ID.put(id, w);
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> creatorWorkView(Map<String, Object> w) {
+        String wid = String.valueOf(w.get("id"));
+        boolean mine = Boolean.TRUE.equals(w.get("publishedByMe"));
+        List<Map<String, Object>> rawChapters = (List<Map<String, Object>>) w.get("chapters");
+        List<Map<String, Object>> chaptersOut = new ArrayList<>();
+        for (Map<String, Object> ch : rawChapters) {
+            String cid = String.valueOf(ch.get("id"));
+            int cost = ((Number) ch.get("coinCost")).intValue();
+            boolean unlocked = cost == 0 || mine || UNLOCKED_CHAPTERS.contains(wid + ":" + cid);
+            Map<String, Object> copy = new LinkedHashMap<>();
+            copy.put("id", cid);
+            copy.put("number", ch.get("number"));
+            copy.put("title", ch.get("title"));
+            copy.put("coinCost", cost);
+            copy.put("waitFreeHours", ch.get("waitFreeHours"));
+            copy.put("unlocked", unlocked);
+            copy.put("teaser", ch.get("teaser"));
+            copy.put("content", unlocked ? ch.get("content") : "");
+            chaptersOut.add(copy);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", wid);
+        out.put("title", w.get("title"));
+        out.put("author", w.get("author"));
+        out.put("handle", w.get("handle"));
+        out.put("format", w.get("format"));
+        out.put("genre", w.get("genre"));
+        out.put("synopsis", w.get("synopsis"));
+        out.put("accentColor", w.get("accentColor"));
+        out.put("reads", w.get("reads"));
+        out.put("unlockCount", w.get("unlockCount"));
+        out.put("tipsCoins", w.get("tipsCoins"));
+        out.put("creatorEarnedCoins", w.get("creatorEarnedCoins"));
+        out.put("platformEarnedCoins", w.get("platformEarnedCoins"));
+        out.put("publishedByMe", mine);
+        out.put("createdAt", w.get("createdAt"));
+        out.put("chapters", chaptersOut);
+        return out;
+    }
+
+    static void seedCreatorMarketplace() {
+        addCreatorWork(
+            "orig-101",
+            "Glass Monsoons of Neo-Bengaluru",
+            "Ananya Deshmukh",
+            "ananya_writes",
+            "book",
+            "Solarpunk Sci-Fi",
+            "In 2084, atmospheric rainwater harvesters power a vertical garden metropolis — until an archivist finds a missing cloud ledger.",
+            "#0F766E",
+            1284, 84, 140, false,
+            Arrays.asList(
+                creatorChapter("ch-1", 1, "The Sky-Catcher's Ledger", 0, 0,
+                    "Every monsoon above the canopy gardens left behind silver condensation — and secrets nobody wanted indexed.",
+                    "At 05:14 above the Indiranagar Canopy, the brass anemometers began to hum in a key Mira had never heard before.\n\nShe leaned over the glass balustrade, her thumb smudging damp chalk across the rain-ledger. Down below, seven tiers of terraced bamboo bridges gleamed under amber fog lamps while commuter gliders whispered between banyan towers.\n\nFor twelve years, Neo-Bengaluru's Sky-Catchers had balanced every milliliter of cloud harvest with public precision. Every neighborhood got its cool water, its hydro-wattage, and its quiet evening mist. Yet on Page 408 of the municipal archive, three entire storms from last July had been erased — not corrupted, not flooded, simply lifted clean out of history.\n\nMira tapped her brass pen against the rail. Someone above Tier Nine was bottling the monsoon."),
+                creatorChapter("ch-2", 2, "Rain Over Indiranagar Spire", 10, 18,
+                    "The elevator to Tier Nine hadn't stopped for a municipal archivist in six years. Tonight, its copper doors slid open without a keycard.",
+                    "The elevator to Tier Nine hadn't stopped for a municipal archivist in six years. Tonight, its copper doors slid open without a keycard.\n\nInside the conservatory waited Kabir — former hydro-architect, current ghost — holding two steaming tumblers of filter kaapi beside a humming barometer the size of a cello.\n\n'You found the July gap,' Kabir said without turning around. Through the curved greenhouse dome, lightning forked silently across the Deccan cloudbank. 'Good. Because the city's reservoirs aren't losing water to drought, Mira. They're diverting it into an acoustic mirror suspended six kilometers overhead.'\n\nMira set her ledger on the slate bench. 'Why would anyone build a lens out of monsoon clouds?'\n\nKabir handed her a brass eyepiece and pointed straight up through the glass. 'Look at the stars tonight. Half of them are blinking back in Morse.'"),
+                creatorChapter("ch-3", 3, "The Quiet Frequency", 15, 42,
+                    "Across the silver cloud-mirror, a signal from an orbital relay older than the city itself began translating line by line.",
+                    "Across the silver cloud-mirror, a signal from an orbital relay older than the city itself began translating line by line.\n\nMira watched the copper needles scratch coordinates across waxed parchment. It wasn't a corporate siphon at all — it was an automated climate seed-vault left behind by the 2049 Monsoon Compact, waiting for two civic keys to open its next century of drought-resilient flora.\n\n'They didn't hide the storms to hoard them,' Mira whispered, her pulse steadying. 'They hid them so nobody could privatize the harvest before the vault woke up.'\n\nOutside, the first honest raindrops of the season struck the dome like applause.")
+            )
+        );
+
+        addCreatorWork(
+            "orig-102",
+            "Kintsugi Circuit: Episode Zero",
+            "Marcus Chen",
+            "marcus_c",
+            "comic",
+            "Indie Cyberpunk",
+            "A serialized indie graphic story about a Kyoto watchmaker who repairs cracked cybernetic memories with liquid gold.",
+            "#B45309",
+            940, 62, 110, false,
+            Arrays.asList(
+                creatorChapter("ch-1", 1, "Gold in the Fracture", 0, 0,
+                    "PANEL 1: Wide rain-slicked alley in Higashiyama. A warm lantern glows inside a cramped wooden repair shop.",
+                    "PANEL 1 (FULL-WIDTH SPLASH): Rain falls diagonally across wooden machiya eaves in Kyoto, neon kanji reflecting off wet cobblestones.\n\nPANEL 2 (CLOSE-UP): Kenji's gloved hands heat a tiny crucible of conductive lacquer mixed with 24k gold dust. CAPTION: 'Most clinics erase damaged memory cores. Erasure is cheap. Repair leaves a seam.'\n\nPANEL 3: The wooden sliding door rattles open. A courier in a drenched charcoal raincoat places a cracked ceramic drive onto the cedar counter.\n\nCOURIER: 'It holds the last song my sister recorded before the blackout. Every lab in Tokyo said it's dead.'\n\nPANEL 4 (EXTREME CLOSE-UP ON KENJI'S LOUPES): A golden spark bridges two hair-thin fractures. KENJI: 'Nothing broken is useless. Sit down — the tea is still hot.'"),
+                creatorChapter("ch-2", 2, "Shibuya Signal Tower", 10, 24,
+                    "PANEL 1: As the golden lacquer cools, the memory core projects a hidden rooftop concert nobody in Tokyo remembers.",
+                    "PANEL 1: As the golden lacquer cools, a faint holographic skyline rises from the cedar workbench — Shibuya in 2039, bathed in golden-hour twilight.\n\nPANEL 2: Through crackling static, a solo cello melody fills the tiny workshop. The courier freezes, tears catching the lantern light.\n\nPANEL 3 (WIDE REVEAL): Behind the cellist on the rooftop stands a broadcast antenna pulsing with an unencrypted archive key — the exact frequency the city's media syndicate tried to bury.\n\nKENJI: 'Your sister didn't just record a song, friend. She hid the entire city's public library inside the harmonics.'")
+            )
+        );
+
+        addCreatorWork(
+            "orig-103",
+            "Midnight Express to Shimla",
+            "Rohan Kulkarni",
+            "rohan_audio",
+            "audiobook",
+            "Serialized Mystery",
+            "A cozy locked-carriage detective audio-serial aboard the Kalka–Shimla mountain railway during a winter snowstorm.",
+            "#4F46E5",
+            760, 49, 95, false,
+            Arrays.asList(
+                creatorChapter("ch-1", 1, "Compartment 4B", 0, 0,
+                    "[SFX: Rhythmic narrow-gauge steam whistle echoing through Himalayan cedar valleys. Warm chai cups clinking.]",
+                    "[SFX: Narrow-gauge train wheels clacking steadily over steel trestles. Distant snowfall against frosted windowpanes.]\n\nNARRATOR: By the time the toy train cleared Tunnel 33, only four passengers remained awake in First Class.\n\nInspector Meera Sen folded her newspaper cleanly on her lap. Opposite her sat a retired botanist cradling a locked teak specimen box, an antique horologist polishing his spectacles, and a nervous journalist who had checked his watch six times since Barog station.\n\nThen the carriage lights flickered once — plunged into cedar-scented darkness for eleven seconds — and returned to reveal the teak box standing wide open, and a single pressed blue Himalayan poppy resting on Meera's newspaper."),
+                creatorChapter("ch-2", 2, "The Brass Pocket Watch", 10, 12,
+                    "[SFX: A faint metallic tick-tock inside the luggage rack — slightly too slow to be a standard timepiece.]",
+                    "[SFX: A faint metallic tick-tock inside the luggage rack — slightly too slow to be a standard timepiece.]\n\nMEERA SEN: 'Nobody left this carriage while the lights were out. And nobody needed to.'\n\nShe lifted the horologist's brass watch chain gently toward the gaslamp. Inside the hinged backplate wasn't a spring at all — it was a folded 1928 botanical map of the Spiti glacier seeds.\n\n'You didn't steal the poppy,' Meera smiled, pouring fresh ginger chai for the table. 'You swapped the map before we even boarded at Kalka — to keep it out of an auction house in London.'")
+            )
+        );
+
+        addCreatorWork(
+            "orig-104",
+            "Notes From a Slow Internet",
+            "Elena Vance",
+            "elena_v",
+            "book",
+            "Essays & Ideas",
+            "Short, practical essays on building calm digital libraries, RSS curation, and escaping algorithmic feeds.",
+            "#0369A1",
+            615, 38, 70, false,
+            Arrays.asList(
+                creatorChapter("ch-1", 1, "Why Digital Libraries Feel Different", 0, 0,
+                    "An endless scroll optimizes for your next three seconds; a personal library optimizes for your next ten years.",
+                    "Walk into a quiet second-hand bookshop and notice what happens to your breathing within thirty seconds. Nothing flashes red to demand urgency. No headline shouts that you are falling behind.\n\nMost modern apps treat reading like a slot machine. Yet the happiest readers on earth share one boring superpower: they replace infinite algorithmic feeds with finite, hand-picked shelves.\n\nFive RSS essays in the morning. One book chapter before sleep. A sticky note whenever a sentence rearranges how you see the world. When your media has edges, your attention returns home."),
+                creatorChapter("ch-2", 2, "Designing Tools That Calm the Mind", 5, 6,
+                    "Calm software isn't empty software — it's software where every button respects the reader's time and intelligence.",
+                    "Calm software isn't empty software — it's software where every button respects the reader's time and intelligence.\n\nConsider the difference between a guilt-inducing streak counter and a streak paired with an auto-equipping Streak Shield. One punishes you for having a busy Tuesday; the other celebrates returning on Wednesday.\n\nWhen indie creators and readers transact directly — with transparent 80/20 splits, no dark patterns, and zero ad surveillance — the incentives of the tool finally match the wellbeing of the person holding it.")
+            )
+        );
+    }
+
+    static String makeReferralCode(String handle) {
+        String clean = (handle == null ? "ALEX" : handle.replaceAll("[^A-Za-z0-9]", "").toUpperCase(Locale.ROOT));
+        if (clean.length() > 6) clean = clean.substring(0, 6);
+        if (clean.length() < 3) clean = (clean + "INK").substring(0, 3);
+        return "REF-" + clean + "26";
+    }
+
+    static Map<String, Object> buildReferralPayload(String handle) {
+        String code = makeReferralCode(handle);
+        int count = REFERRED_FRIENDS.size();
+        List<Map<String, Object>> milestones = Arrays.asList(
+            map("target", 1, "title", "Community Ambassador", "reward", "Ambassador Badge + 200 XP + 1 Streak Shield", "reached", count >= 1),
+            map("target", 3, "title", "Patron Circle", "reward", "+50 Inkframe Coins & Pro Theme Preview", "reached", count >= 3),
+            map("target", 5, "title", "Founding Luminary", "reward", "30-Day Inkframe Pro Pass (Free)", "reached", count >= 5)
+        );
+        return map(
+            "version", 1,
+            "code", code,
+            "sharePath", "#/home?ref=" + code,
+            "referredCount", count,
+            "referredFriends", new ArrayList<>(REFERRED_FRIENDS),
+            "claimedCode", myClaimedReferralCode,
+            "milestones", milestones,
+            "csrf", CSRF
+        );
     }
 
     static void addChallenge(String id, String title, String subtitle, String unit, int communityProgress, int communityGoal, int myProgress, int myGoal, int participants, boolean joined, int xpReward, String badgeLabel) {
@@ -663,7 +860,9 @@ public class InkframeDevServer {
                     "artworkCached", ARTWORK_CACHE.size(),
                     "rssProxyCacheEntries", RSS_PROXY_CACHE.size(),
                     "rssProxyHits", RSS_PROXY_HITS.get(),
-                    "storeReferrals", STORE_REFERRALS.get()
+                    "storeReferrals", STORE_REFERRALS.get(),
+                    "creatorWorksCount", CREATOR_WORKS.size(),
+                    "referredFriendsCount", REFERRED_FRIENDS.size()
                 ), acceptsGzip(ex));
                 return;
             }
@@ -1707,6 +1906,189 @@ public class InkframeDevServer {
                     for (Long id : BLOCKED) if (PEOPLE.containsKey(id)) list.add(map("id", id, "name", PEOPLE.get(id).get("name")));
                     return map("version", 1, "people", list, "next", null, "csrf", CSRF);
                 });
+                return;
+            }
+            // === Indie Creator Marketplace & Coin Economy (80% Creator / 20% Platform) ===
+            if (path.endsWith("/inkframe/creator/catalog")) {
+                serveCachedJson(ex, "creator-catalog", () -> {
+                    List<Map<String, Object>> list = new ArrayList<>();
+                    int totalCreatorCoins = 0;
+                    for (Map<String, Object> w : CREATOR_WORKS) {
+                        list.add(creatorWorkView(w));
+                        totalCreatorCoins += ((Number) w.getOrDefault("creatorEarnedCoins", 0)).intValue();
+                    }
+                    return map(
+                        "version", 1,
+                        "works", list,
+                        "totalWorks", list.size(),
+                        "totalCreatorCoins", totalCreatorCoins,
+                        "revenueSplit", map("creatorPct", 80, "platformPct", 20, "tipCreatorPct", 90),
+                        "csrf", CSRF
+                    );
+                });
+                return;
+            }
+            if (path.endsWith("/inkframe/creator/publish") && "POST".equalsIgnoreCase(method)) {
+                String title = form.getOrDefault("title", "").trim();
+                String author = form.getOrDefault("author", "Alex Reader").trim();
+                String handle = form.getOrDefault("handle", "alex_reader").trim().replaceAll("[^a-zA-Z0-9_]", "");
+                String format = form.getOrDefault("format", "book").trim().toLowerCase(Locale.ROOT);
+                String genre = form.getOrDefault("genre", "Indie Original").trim();
+                String synopsis = form.getOrDefault("synopsis", "").trim();
+                String ch1Title = form.getOrDefault("ch1Title", "Chapter 1: Opening").trim();
+                String ch1Content = form.getOrDefault("ch1Content", "").trim();
+                String ch2Title = form.getOrDefault("ch2Title", "").trim();
+                String ch2Content = form.getOrDefault("ch2Content", "").trim();
+                int ch2Coins = Math.max(5, Math.min(50, safeInt(form.get("ch2Coins"), 10)));
+
+                if (title.length() < 3) { sendJsonRaw(ex, 400, map("error", "Title must be at least 3 characters."), false); return; }
+                if (ch1Content.length() < 20) { sendJsonRaw(ex, 400, map("error", "Free preview chapter must be at least 20 characters."), false); return; }
+                if (!Arrays.asList("book", "comic", "audiobook").contains(format)) format = "book";
+                if (author.isEmpty()) author = "Alex Reader";
+                if (handle.isEmpty()) handle = "alex_reader";
+                if (genre.isEmpty()) genre = "Indie Original";
+                if (synopsis.isEmpty()) synopsis = ch1Content.substring(0, Math.min(140, ch1Content.length()));
+                if (ch1Title.isEmpty()) ch1Title = "Chapter 1: Free Preview";
+
+                String wid = "orig-" + NEXT_WORK_ID.incrementAndGet();
+                List<Map<String, Object>> chapters = new ArrayList<>();
+                chapters.add(creatorChapter("ch-1", 1, ch1Title, 0, 0,
+                    ch1Content.substring(0, Math.min(120, ch1Content.length())), ch1Content));
+                if (ch2Content.length() >= 10) {
+                    String c2t = ch2Title.isEmpty() ? "Chapter 2: Early Access" : ch2Title;
+                    chapters.add(creatorChapter("ch-2", 2, c2t, ch2Coins, 24,
+                        ch2Content.substring(0, Math.min(120, ch2Content.length())), ch2Content));
+                }
+                String accent = "comic".equals(format) ? "#B45309" : "audiobook".equals(format) ? "#4F46E5" : "#0F766E";
+                addCreatorWork(wid, title, author, handle, format, genre, synopsis, accent, 1, 0, 0, true, chapters);
+                // Put newly published work at the top of the catalog
+                Map<String, Object> created = CREATOR_WORKS_BY_ID.get(wid);
+                CREATOR_WORKS.remove(created);
+                CREATOR_WORKS.add(0, created);
+                INBOX.add(0, inbox(NEXT_INBOX_ID.incrementAndGet(),
+                    "Published Indie Original: " + title,
+                    "Live in Inkframe Bookstore with 80% creator payout!",
+                    false, nowIso(), null, null));
+                addMeLeaderboardXp(60);
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map("version", 1, "created", true, "work", creatorWorkView(created), "csrf", CSRF), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/creator/unlock") && "POST".equalsIgnoreCase(method)) {
+                String workId = form.getOrDefault("workId", "").trim();
+                String chapterId = form.getOrDefault("chapterId", "").trim();
+                Map<String, Object> work = CREATOR_WORKS_BY_ID.get(workId);
+                if (work == null) { sendJsonRaw(ex, 404, map("error", "Indie Original not found."), false); return; }
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> chapters = (List<Map<String, Object>>) work.get("chapters");
+                Map<String, Object> target = null;
+                for (Map<String, Object> ch : chapters) {
+                    if (Objects.equals(ch.get("id"), chapterId)) { target = ch; break; }
+                }
+                if (target == null) { sendJsonRaw(ex, 404, map("error", "Chapter not found."), false); return; }
+                int cost = ((Number) target.get("coinCost")).intValue();
+                boolean already = UNLOCKED_CHAPTERS.contains(workId + ":" + chapterId) || cost == 0;
+                int creatorShare = 0;
+                int platformShare = 0;
+                if (!already) {
+                    UNLOCKED_CHAPTERS.add(workId + ":" + chapterId);
+                    creatorShare = Math.round(cost * 0.8f);
+                    platformShare = cost - creatorShare;
+                    synchronized (work) {
+                        work.put("reads", ((Number) work.get("reads")).intValue() + 1);
+                        work.put("unlockCount", ((Number) work.get("unlockCount")).intValue() + 1);
+                        work.put("creatorEarnedCoins", ((Number) work.get("creatorEarnedCoins")).intValue() + creatorShare);
+                        work.put("platformEarnedCoins", ((Number) work.get("platformEarnedCoins")).intValue() + platformShare);
+                    }
+                    addMeLeaderboardXp(25);
+                    invalidateReadCache();
+                }
+                Map<String, Object> unlockedChapter = new LinkedHashMap<>(target);
+                unlockedChapter.put("unlocked", true);
+                sendJsonRaw(ex, 200, map(
+                    "version", 1,
+                    "unlocked", true,
+                    "alreadyUnlocked", already,
+                    "coinCost", already ? 0 : cost,
+                    "creatorShare", creatorShare,
+                    "platformShare", platformShare,
+                    "chapter", unlockedChapter,
+                    "work", creatorWorkView(work),
+                    "csrf", CSRF
+                ), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/creator/tip") && "POST".equalsIgnoreCase(method)) {
+                String workId = form.getOrDefault("workId", "").trim();
+                int coins = Math.max(5, Math.min(500, safeInt(form.get("coins"), 10)));
+                String sender = form.getOrDefault("sender", "Alex Reader").trim();
+                String message = form.getOrDefault("message", "").trim();
+                Map<String, Object> work = CREATOR_WORKS_BY_ID.get(workId);
+                if (work == null) { sendJsonRaw(ex, 404, map("error", "Indie Original not found."), false); return; }
+                int creatorShare = Math.round(coins * 0.9f);
+                int platformShare = coins - creatorShare;
+                synchronized (work) {
+                    work.put("tipsCoins", ((Number) work.get("tipsCoins")).intValue() + coins);
+                    work.put("creatorEarnedCoins", ((Number) work.get("creatorEarnedCoins")).intValue() + creatorShare);
+                    work.put("platformEarnedCoins", ((Number) work.get("platformEarnedCoins")).intValue() + platformShare);
+                }
+                INBOX.add(0, inbox(NEXT_INBOX_ID.incrementAndGet(),
+                    "Tipped " + work.get("author") + " " + coins + " Coins",
+                    (message.isEmpty() ? "90% (" + creatorShare + " Coins) went directly to the creator of " + work.get("title") : message),
+                    false, nowIso(), null, null));
+                addMeLeaderboardXp(30);
+                invalidateReadCache();
+                sendJsonRaw(ex, 200, map(
+                    "version", 1,
+                    "tipped", true,
+                    "coins", coins,
+                    "creatorShare", creatorShare,
+                    "totalTips", work.get("tipsCoins"),
+                    "creatorEarnedCoins", work.get("creatorEarnedCoins"),
+                    "sender", sender,
+                    "csrf", CSRF
+                ), acceptsGzip(ex));
+                return;
+            }
+            // === Viral Two-Sided Friend Referral Ladder ===
+            if (path.endsWith("/inkframe/referral/status")) {
+                String handle = q.getOrDefault("handle", "alex_reader");
+                serveCachedJson(ex, "referral:" + handle, () -> buildReferralPayload(handle));
+                return;
+            }
+            if (path.endsWith("/inkframe/referral/claim") && "POST".equalsIgnoreCase(method)) {
+                String code = form.getOrDefault("code", "").trim().toUpperCase(Locale.ROOT);
+                String friendName = form.getOrDefault("friendName", "Invited Reader").trim();
+                if (friendName.isEmpty()) friendName = "Invited Reader";
+                if (!code.matches("REF-[A-Z0-9]{4,14}")) {
+                    sendJsonRaw(ex, 400, map("error", "Enter a valid referral code (example: REF-MAYA26)."), false);
+                    return;
+                }
+                if (CLAIMED_REFERRAL_CODES.contains(code)) {
+                    sendJsonRaw(ex, 409, map("error", "Referral code " + code + " has already been claimed."), false);
+                    return;
+                }
+                CLAIMED_REFERRAL_CODES.add(code);
+                myClaimedReferralCode = code;
+                REFERRED_FRIENDS.add(0, map(
+                    "code", code,
+                    "name", friendName,
+                    "joinedAt", nowIso(),
+                    "reward", "+200 XP · +25 Coins · +1 Shield"
+                ));
+                INBOX.add(0, inbox(NEXT_INBOX_ID.incrementAndGet(),
+                    "Referral Reward Unlocked!",
+                    "Code " + code + " claimed — +200 XP, +25 Coins & +1 Streak Shield awarded!",
+                    false, nowIso(), null, null));
+                addMeLeaderboardXp(200);
+                invalidateReadCache();
+                Map<String, Object> payload = new LinkedHashMap<>(buildReferralPayload(form.getOrDefault("handle", "alex_reader")));
+                payload.put("claimed", true);
+                payload.put("claimedNow", code);
+                payload.put("bonusXp", 200);
+                payload.put("bonusCoins", 25);
+                payload.put("bonusShields", 1);
+                sendJsonRaw(ex, 200, payload, acceptsGzip(ex));
                 return;
             }
             if (webRootDir != null && ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method)) && !path.startsWith("/inkframe/") && !path.startsWith("/kosync/")) {

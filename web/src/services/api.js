@@ -240,6 +240,97 @@ export async function pushSyncProgress({ document: doc, title, percentage, locat
   return await res.json();
 }
 
+// === Indie Creator Marketplace & Viral Referral APIs ===
+export async function fetchCreatorCatalog() {
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/creator/catalog`, {}, 8000);
+  if (!res.ok) throw new Error(`Creator catalog returned ${res.status}`);
+  return await res.json();
+}
+
+export async function publishCreatorWork(payload) {
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/creator/publish`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(payload),
+  }, 9000);
+  const data = await res.json();
+  if (!res.ok || data.error) throw new Error(data.error || `Publish returned ${res.status}`);
+  return data;
+}
+
+export async function unlockCreatorChapter({ workId, chapterId }) {
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/creator/unlock`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ workId, chapterId }),
+  }, 8000);
+  const data = await res.json();
+  if (!res.ok || data.error) throw new Error(data.error || `Unlock returned ${res.status}`);
+  return data;
+}
+
+export async function tipCreatorWork({ workId, coins, sender, message = '' }) {
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/creator/tip`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ workId, coins: String(coins), sender, message }),
+  }, 8000);
+  const data = await res.json();
+  if (!res.ok || data.error) throw new Error(data.error || `Tip returned ${res.status}`);
+  return data;
+}
+
+export async function fetchReferralStatus(handle = 'alex_reader') {
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/referral/status?handle=${encodeURIComponent(handle)}`, {}, 8000);
+  if (!res.ok) throw new Error(`Referral server returned ${res.status}`);
+  return await res.json();
+}
+
+export async function claimReferralCode({ code, friendName = 'Alex Reader', handle = 'alex_reader' }) {
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/referral/claim`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ code, friendName, handle }),
+  }, 8000);
+  const data = await res.json();
+  if (!res.ok || data.error) throw new Error(data.error || `Referral claim returned ${res.status}`);
+  return data;
+}
+
+export async function searchFreeMusicLive(query) {
+  return cachedJson(`iamusic:${query.toLowerCase()}`, 10 * 60_000, async () => {
+    const q = `(${query}) AND (collection:netlabels OR collection:audio_music OR collection:opensource_audio) AND mediatype:audio`;
+    const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(q)}&fl[]=identifier,title,creator,date,description&rows=18&page=1&output=json`;
+    const res = await fetchWithTimeout(url, {}, 9000);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.response?.docs || []).filter((d) => d.identifier && d.title).map((d) => ({
+      id: `ia-mus-${d.identifier}`,
+      identifier: String(d.identifier),
+      title: String(d.title),
+      artist: Array.isArray(d.creator) ? d.creator[0] : (d.creator || 'Open-License Artist'),
+      genre: 'Creative Commons / Netlabel',
+      year: String(d.date || '').slice(0, 4) || 'Free',
+      coverUrl: `https://archive.org/services/img/${encodeURIComponent(d.identifier)}`,
+      archiveUrl: `https://archive.org/details/${encodeURIComponent(d.identifier)}`,
+      streamUrl: '',
+    }));
+  });
+}
+
+export async function resolveArchiveAudioStream(identifier) {
+  return cachedJson(`iameta:${identifier}`, 30 * 60_000, async () => {
+    const res = await fetchWithTimeout(`https://archive.org/metadata/${encodeURIComponent(identifier)}/files`, {}, 9000);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const files = Array.isArray(data.result) ? data.result : [];
+    const mp3 = files.find((f) => /\.mp3$/i.test(f.name || '') && !/64kb/i.test(f.name || ''))
+      || files.find((f) => /\.(mp3|ogg)$/i.test(f.name || ''));
+    if (!mp3?.name) return null;
+    return `https://archive.org/download/${encodeURIComponent(identifier)}/${encodeURIComponent(mp3.name).replace(/%2F/g, '/')}`;
+  });
+}
+
 export async function searchStoreLive(query, format) {
   return cachedJson(`store:${format}:${query.toLowerCase()}`, 10 * 60_000, async () => {
     if (format === 'audiobook') {

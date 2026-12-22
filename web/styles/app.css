@@ -606,6 +606,8 @@ a { color: var(--accent); text-decoration: none; }
   user-select: none;
 }
 .sticky-fab.no-bottom-bar { bottom: 18px; }
+body.has-player-bar .sticky-fab { bottom: 162px; }
+body.has-player-bar .sticky-fab.no-bottom-bar { bottom: 96px; }
 @media (min-width: 920px) {
   .sticky-fab { left: 20px; }
 }
@@ -2095,3 +2097,187 @@ body.feeds-area { background: var(--feeds-bg, var(--bg)); }
 .cm-check-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); flex: 0 0 auto; }
 .cm-reply-row { align-items: flex-start; gap: 10px; }
 .muted-note { font-size: 13px; color: var(--muted); }
+
+/* Entrepreneur Growth, Pro Membership, Coin Wallet, Indie Originals & 9:16 Quote Card Studio */
+.pro-hero-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, var(--surface)), var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--rule));
+}
+.pro-eyebrow {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  color: var(--accent);
+  text-transform: uppercase;
+}
+.pro-perks-mini {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.pro-perks-mini span {
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+}
+.pro-active-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.pro-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 10.5px;
+  font-weight: 800;
+  vertical-align: middle;
+}
+.ob-sub { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
+.ob-label { font-size: 12.5px; font-weight: 700; color: var(--ink); }
+.coin-ledger-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 12.5px;
+}
+.ref-code-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px dashed var(--accent);
+}
+.ref-code-box strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 18px;
+  letter-spacing: 1.4px;
+  color: var(--accent);
+}
+.profile-growth-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+.profile-growth-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  color: var(--ink);
+  text-align: left;
+  text-decoration: none;
+  transition: transform 90ms ease, border-color 120ms ease;
+}
+.profile-growth-tile:hover { border-color: var(--accent); }
+.profile-growth-tile:active { transform: scale(0.98); }
+.profile-growth-tile.pro-lit {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+.profile-growth-tile strong { font-size: 13.5px; }
+.profile-growth-tile small { font-size: 11.5px; color: var(--muted); }
+
+/* Indie Originals Reader & Blurred Early-Access Paywall */
+.indie-head-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--rule);
+}
+.indie-chapter-text {
+  font-family: var(--font-serif);
+  font-size: 15.5px;
+  line-height: 1.68;
+  color: var(--ink);
+}
+.indie-chapter-text p { margin: 0 0 12px; }
+.indie-split-note {
+  margin-top: 12px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--muted);
+}
+.indie-rev-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.indie-teaser-box {
+  position: relative;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+}
+.indie-teaser-blur {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  line-height: 1.6;
+  margin: 0 0 12px;
+  filter: blur(2.6px);
+  user-select: none;
+  opacity: 0.72;
+}
+.indie-lock-panel {
+  text-align: center;
+  padding: 14px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--rule));
+}
+
+/* 9:16 Shareable Quote Card Studio */
+.qc-studio { display: flex; flex-direction: column; gap: 6px; }
+.qc-preview-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+}
+.qc-canvas {
+  width: 196px;
+  height: 348px;
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+

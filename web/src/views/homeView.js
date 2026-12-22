@@ -5,7 +5,9 @@ import { activitySummary } from '../services/activityClock.js';
 import { getFeedsSummary } from '../services/feedsEngine.js';
 import { openShelfEntry } from '../services/localReader.js?v=3';
 import { getRewardsSnapshot, getSurprisePick } from '../services/rewardsEngine.js';
+import { getGrowthSnapshot } from '../services/growthEngine.js';
 import { openDailySparkModal } from './activityView.js?v=3';
+import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js';
 import { getActiveFocusTimer } from './focusAndShelfView.js?v=3';
 import { iconSvg } from '../icons.js?v=3';
 import { applyCurrentAppearance, getState, localShelfFiles } from '../state.js?v=3';
@@ -13,10 +15,11 @@ import { blendHex, readableOn, tileStyleForCategory } from '../theme.js?v=3';
 
 const WAVEFORM_SVG = `<svg viewBox="0 0 80 60" width="76" height="58" aria-hidden="true" style="opacity:0.22"><rect x="6" y="22" width="4" height="16" rx="2" fill="currentColor"/><rect x="15" y="14" width="4" height="32" rx="2" fill="currentColor"/><rect x="24" y="6" width="4" height="48" rx="2" fill="currentColor"/><rect x="33" y="18" width="4" height="24" rx="2" fill="currentColor"/><rect x="42" y="10" width="4" height="40" rx="2" fill="currentColor"/><rect x="51" y="16" width="4" height="28" rx="2" fill="currentColor"/><rect x="60" y="22" width="4" height="16" rx="2" fill="currentColor"/></svg>`;
 
-export function renderHomeView(root) {
+export function renderHomeView(root, params) {
   const s = getState();
   const { streak: rawStreak } = activitySummary();
   const rw = getRewardsSnapshot();
+  const growth = getGrowthSnapshot();
   const streak = Math.max(rawStreak, rw.streak);
   const feedsSummary = getFeedsSummary();
   const focusTimer = getActiveFocusTimer();
@@ -69,6 +72,10 @@ export function renderHomeView(root) {
       <a class="ribbon-pill highlight" href="#/activity">⭐ Lv ${rw.rank.level} · ${rw.rank.xp} XP</a>
       ${streak > 0 ? `<a class="ribbon-pill highlight" href="#/activity">🔥 ${streak}d${rw.shields > 0 ? ` · 🛡️${rw.shields}` : ''}</a>` : ''}
       <a class="ribbon-pill ${rw.dailyQuests.chestReady ? 'highlight' : ''}" href="#/activity">${rw.dailyQuests.chestReady ? '🎁 Chest ready!' : `🎯 ${rw.dailyQuests.completedCount}/${rw.dailyQuests.quests.length} quests`}</a>
+      ${!growth.onboarding.completed
+        ? `<button type="button" class="ribbon-pill highlight" id="home-plan-pill">🧭 Personalize (+50 🪙)</button>`
+        : `<button type="button" class="ribbon-pill" id="home-coins-pill">🪙 ${growth.coins}</button>`}
+      <a class="ribbon-pill ${growth.proActive ? 'highlight' : ''}" href="#/pro">${growth.proActive ? '👑 Pro' : '✨ Pro'}</a>
       <button type="button" class="ribbon-pill" id="home-spark-pill">✨ Daily Spark</button>
       <a class="ribbon-pill" href="#/feeds">📰 ${feedsSummary.unreadCount > 0 ? `${feedsSummary.unreadCount} unread` : `${feedsSummary.sourceCount} feeds`}</a>
       <button type="button" class="ribbon-pill" id="home-surprise-pill">🎲 Surprise</button>
@@ -166,6 +173,15 @@ export function renderHomeView(root) {
   root.querySelector('#home-notes-pill')?.addEventListener('click', () => {
     document.getElementById('sticky-fab')?.click();
   });
+  root.querySelector('#home-plan-pill')?.addEventListener('click', () => {
+    openPersonalizePlanModal(() => renderHomeView(root));
+  });
+  root.querySelector('#home-coins-pill')?.addEventListener('click', () => {
+    openCoinTopUpModal(() => renderHomeView(root));
+  });
+  if (params?.get('ref')) {
+    setTimeout(() => openReferralModal(() => renderHomeView(root)), 120);
+  }
   root.querySelector('#home-spark-pill')?.addEventListener('click', () => {
     openDailySparkModal(() => renderHomeView(root));
   });

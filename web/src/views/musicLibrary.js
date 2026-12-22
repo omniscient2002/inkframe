@@ -1,13 +1,27 @@
 import { esc, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=3';
+import { resolveArchiveAudioStream, searchFreeMusicLive } from '../services/api.js?v=3';
+import { playTrack, updateMusicQueueDetails } from '../services/audioPlayer.js?v=3';
+import { recordRewardEvent } from '../services/rewardsEngine.js';
 import { getState, localShelfFiles, registerLocalFile, saveMusicStream, updateState } from '../state.js?v=3';
 import { fallback, loadMusicDetails, startMusic } from '../services/musicTracks.js';
-import { updateMusicQueueDetails } from '../services/audioPlayer.js?v=3';
 import { openMusicNowPlaying } from '../components/musicNowPlaying.js';
 
-const TABS = ['Home','Search','Tracks','Albums','Artists','Folders','Top','Favorites','Recent','Playlists'];
+const TABS = ['Home','Discover','Search','Tracks','Albums','Artists','Folders','Top','Favorites','Recent','Playlists'];
 let activeTab = 'Home';
+let discoverQuery = '';
+let discoverLiveResults = null;
+let discoverLoading = false;
 const sortTitle = new Intl.Collator(undefined,{ numeric:true,sensitivity:'base' }).compare;
+
+const CURATED_FREE_MUSIC = [
+  { id: 'cur-goldberg', identifier: 'OpenGoldbergVariations-BWV988', title: 'Goldberg Variations (CC0 Piano)', artist: 'Kimiko Ishizaka · J.S. Bach', genre: 'CC0 Classical Focus', year: '2012', color: '#0F766E' },
+  { id: 'cur-lofi-ambient', identifier: 'ambient-study-music', title: 'Ambient Study & Deep Reading', artist: 'Internet Archive Netlabels', genre: 'Ambient / Focus', year: 'CC', color: '#4F46E5' },
+  { id: 'cur-satie', identifier: 'GymnopedieNo1', title: 'Gymnopédie No. 1 (Calm Piano)', artist: 'Erik Satie · Public Domain', genre: 'Public Domain Piano', year: '1888', color: '#B45309' },
+  { id: 'cur-debussy', identifier: 'DebussyClairDeLune', title: 'Clair de Lune (Nocturne)', artist: 'Claude Debussy · Public Domain', genre: 'Public Domain Piano', year: '1905', color: '#0369A1' },
+  { id: 'cur-chopin', identifier: 'ChopinNocturneOp9No2', title: 'Nocturne in E-flat Major, Op. 9', artist: 'Frédéric Chopin · Public Domain', genre: 'Public Domain Piano', year: '1832', color: '#7C3AED' },
+  { id: 'cur-jazz-lounge', identifier: '78rpm_jazz_classics', title: 'Vintage Midnight Jazz Lounge', artist: 'Public Domain Jazz Archive', genre: 'Classic Jazz', year: '1930s', color: '#BE123C' },
+];
 
 export function renderMusicLibrary(root) {
   const details = new Map();
@@ -51,9 +65,47 @@ export function renderMusicLibrary(root) {
         ${items.length ? `<div class="music-card-strip">${items.slice(0,8).map((entry) => row(entry,true)).join('')}</div>` : '<p>No tracks yet.</p>'}
       </section>`;
       scope = tracks;
-      body = `<div class="music-shortcuts"><button class="btn btn-secondary" type="button" data-music-tab="Playlists">Playlists</button><a class="btn btn-secondary" href="#/radio">Live Radio</a></div>
+      body = `<div class="music-shortcuts">
+          <button class="btn btn-primary" type="button" data-music-tab="Discover">✨ Discover Free Music</button>
+          <button class="btn btn-secondary" type="button" data-music-tab="Playlists">Playlists</button>
+          <a class="btn btn-secondary" href="#/radio">Live Radio</a>
+        </div>
         ${shelf('Recently played',recent,'Recent','View all')}
         ${shelf('Recently added',tracks,'Tracks','All tracks')}`;
+    } else if (activeTab === 'Discover') {
+      const discItems = discoverLiveResults || CURATED_FREE_MUSIC;
+      const vibes = ['ambient', 'lofi', 'piano', 'jazz', 'synthwave', 'classical'];
+      body = `<section class="music-shelf">
+        <header><h2>Free &amp; Open-License Music</h2></header>
+        <p style="margin:0 0 10px;color:var(--muted);font-size:13px">Stream Creative Commons &amp; Public Domain study tracks from Internet Archive directly in Inkframe’s player, or save streams to your Music shelf.</p>
+        <form class="search-row" id="music-disc-form" style="margin-bottom:8px">
+          <input class="input" id="music-disc-q" value="${esc(discoverQuery)}" placeholder="Search free ambient, lo-fi, jazz, classical…" />
+          <button type="submit" class="btn btn-primary">Search</button>
+          ${discoverLiveResults ? '<button type="button" class="btn btn-secondary" id="music-disc-clear">Reset</button>' : ''}
+        </form>
+        <div class="chips-row" style="margin-bottom:10px">
+          ${vibes.map((v) => `<button type="button" class="chip ${discoverQuery.toLowerCase() === v ? 'active' : ''}" data-disc-vibe="${v}">${v.charAt(0).toUpperCase() + v.slice(1)}</button>`).join('')}
+        </div>
+        <div class="cards-stack">
+          ${discoverLoading ? '<div class="loading-shell">Searching Internet Archive Music…</div>' : discItems.map((item, idx) => `
+            <article class="media-card">
+              <div class="cover-box square" style="background:linear-gradient(135deg,${esc(item.color || 'var(--music)')},#111827)">
+                <span>${iconSvg('note', 24)}</span>
+                ${item.coverUrl ? `<img src="${esc(item.coverUrl)}" alt="" loading="lazy" onerror="this.remove()" />` : ''}
+              </div>
+              <div class="card-body">
+                <h3 class="card-title">${esc(item.title)}</h3>
+                <div class="card-author">${esc(item.artist)}</div>
+                <div class="card-meta">${esc(item.genre)} · ${esc(item.year || 'Open License')}</div>
+                <div class="card-actions">
+                  <button type="button" class="btn btn-primary btn-sm" data-disc-play="${idx}">▶ Play</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-disc-save="${idx}">+ Save to Music</button>
+                </div>
+              </div>
+            </article>
+          `).join('') || '<div class="loading-shell">No open-license tracks found for that search.</div>'}
+        </div>
+      </section>`;
     } else if (activeTab === 'Playlists') {
       const playlist = playlists.find((item) => item.id === selection);
       if (playlist) {
@@ -122,6 +174,96 @@ export function renderMusicLibrary(root) {
     });
     screen.querySelector('#music-new-playlist')?.addEventListener('click', () => playlistEditor(null,tracks));
     screen.querySelector('#music-edit-playlist')?.addEventListener('click', () => playlistEditor(playlists.find((item) => item.id === selection),tracks));
+
+    async function runDiscoverSearch(q) {
+      const term = String(q || '').trim();
+      discoverQuery = term;
+      if (term.length < 2) { discoverLiveResults = null; paint(); return; }
+      discoverLoading = true;
+      paint();
+      try {
+        discoverLiveResults = await searchFreeMusicLive(term);
+      } catch {
+        discoverLiveResults = [];
+      } finally {
+        discoverLoading = false;
+        if (screen.isConnected) paint();
+      }
+    }
+
+    async function resolvePlayableUrl(item) {
+      let url = item.streamUrl || await resolveArchiveAudioStream(item.identifier).catch(() => null);
+      if (!url) {
+        const hits = await searchFreeMusicLive(item.title.split('(')[0].trim()).catch(() => []);
+        for (const h of hits.slice(0, 3)) {
+          url = await resolveArchiveAudioStream(h.identifier).catch(() => null);
+          if (url) break;
+        }
+      }
+      return url;
+    }
+
+    screen.querySelector('#music-disc-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      runDiscoverSearch(screen.querySelector('#music-disc-q')?.value || '');
+    });
+    screen.querySelector('#music-disc-clear')?.addEventListener('click', () => {
+      discoverQuery = '';
+      discoverLiveResults = null;
+      paint();
+    });
+    screen.querySelectorAll('[data-disc-vibe]').forEach((b) => {
+      b.onclick = () => runDiscoverSearch(b.getAttribute('data-disc-vibe'));
+    });
+    const activeDiscList = discoverLiveResults || CURATED_FREE_MUSIC;
+    screen.querySelectorAll('[data-disc-play]').forEach((b) => {
+      b.onclick = async (e) => {
+        const btn = e.currentTarget;
+        const item = activeDiscList[Number(btn.getAttribute('data-disc-play'))];
+        if (!item) return;
+        btn.disabled = true;
+        btn.textContent = 'Loading…';
+        try {
+          const url = await resolvePlayableUrl(item);
+          if (!url) {
+            toast('No direct MP3 found — try another track.');
+            return;
+          }
+          playTrack({
+            title: item.title,
+            subtitle: item.artist,
+            src: url,
+            coverUrl: `https://archive.org/services/img/${encodeURIComponent(item.identifier)}`,
+            isLive: false,
+            route: '#/music',
+          });
+          recordRewardEvent('music_discover', { xpOverride: 10, silent: true });
+          toast(`Now playing: ${item.title}`);
+        } finally {
+          if (btn.isConnected) { btn.disabled = false; btn.textContent = '▶ Play'; }
+        }
+      };
+    });
+    screen.querySelectorAll('[data-disc-save]').forEach((b) => {
+      b.onclick = async (e) => {
+        const btn = e.currentTarget;
+        const item = activeDiscList[Number(btn.getAttribute('data-disc-save'))];
+        if (!item) return;
+        btn.disabled = true;
+        btn.textContent = 'Saving…';
+        try {
+          const url = await resolvePlayableUrl(item);
+          if (!url) { toast('Could not resolve direct stream link.'); return; }
+          const saved = await saveMusicStream(url, `${item.title} — ${item.artist}`);
+          await readDetails(saved);
+          toast(`Saved “${item.title}” to Music!`);
+        } catch (err) {
+          toast(err?.message || 'Already in your Music library.');
+        } finally {
+          if (btn.isConnected) { btn.disabled = false; btn.textContent = '+ Save to Music'; }
+        }
+      };
+    });
     const files = screen.querySelector('#music-files');
     const folder = screen.querySelector('#music-folder');
     screen.querySelector('#music-add').onclick = () => openModal({
