@@ -78,7 +78,14 @@ public class InkframeDevServer {
     static final Map<String, Object> EREADER_CONFIG = new ConcurrentHashMap<>();
     static final AtomicLong EREADER_SYNC_REV = new AtomicLong(1);
     static final AtomicLong EREADER_DELIVERIES = new AtomicLong();
+    static final List<String> EREADER_ACCESS_LOG = new CopyOnWriteArrayList<>();
     static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
+    static void recordEreaderAccess(String method, String path, int status, String ua) {
+        String shortUa = ua == null ? "" : (ua.length() > 48 ? ua.substring(0, 48) : ua);
+        EREADER_ACCESS_LOG.add(0, nowIso() + " " + method + " " + path + " -> " + status + (shortUa.isEmpty() ? "" : (" [" + shortUa + "]")));
+        while (EREADER_ACCESS_LOG.size() > 25) EREADER_ACCESS_LOG.remove(EREADER_ACCESS_LOG.size() - 1);
+    }
 
     static final AtomicInteger NEXT_CLUB_ID = new AtomicInteger(10);
     static final AtomicLong NEXT_POST_ID = new AtomicLong(200);
@@ -1902,6 +1909,7 @@ public class InkframeDevServer {
                 out.put("deliveriesCount", EREADER_DELIVERIES.get());
                 out.put("maxUploadMb", MAX_UPLOAD_BOOK_BYTES / (1024 * 1024));
                 out.put("supportedFormats", Arrays.asList("EPUB", "PDF", "CBZ", "CBR", "MOBI", "AZW3", "FB2", "DOCX", "HTML", "RTF", "TXT", "MD"));
+                out.put("recentDeviceActivity", new ArrayList<>(EREADER_ACCESS_LOG));
                 out.put("books", activeEreaderBooksJson(base));
                 sendJsonRaw(ex, 200, out, acceptsGzip(ex));
                 return;
@@ -2123,7 +2131,7 @@ public class InkframeDevServer {
                 return;
             }
 
-            // === PROTOCOL 2: Stock Kobo Nickel Sync API (Full Spec for Kobo Clara BW & All Kobo eReaders) ===
+            // === PROTOCOL 2: Stock Kobo Nickel Sync API (Full Spec for Kobo Clara BW 4.45+ & All Kobo eReaders) ===
             if (path.startsWith("/kobo/")) {
                 String afterKobo = path.substring("/kobo/".length());
                 int slashIdx = afterKobo.indexOf('/');
@@ -2131,6 +2139,8 @@ public class InkframeDevServer {
                 String subPath = slashIdx > 0 ? afterKobo.substring(slashIdx) : "/";
                 String baseUrl = publicBaseUrl(ex);
                 String koboBase = baseUrl + "/kobo/" + token;
+                String ua = ex.getRequestHeaders().getFirst("User-Agent");
+                recordEreaderAccess(method, subPath, 200, ua);
 
                 if (subPath.startsWith("/download/")) {
                     String rest = subPath.substring("/download/".length());
@@ -2146,22 +2156,43 @@ public class InkframeDevServer {
                     sendBookCover(ex, uuid);
                     return;
                 }
+                if (subPath.contains("/v1/auth/device") || subPath.contains("/v1/auth/refresh")) {
+                    sendJsonRaw(ex, 200, map(
+                        "AccessToken", "inkframe-kobo-access-" + token,
+                        "RefreshToken", "inkframe-kobo-refresh-" + token,
+                        "TokenType", "Bearer",
+                        "TrackingId", "00000000-0000-0000-0000-000000000001",
+                        "UserKey", "inkframe-user-" + token
+                    ), acceptsGzip(ex));
+                    return;
+                }
                 if (subPath.contains("/v1/initialization")) {
                     Map<String, Object> resources = new LinkedHashMap<>();
                     resources.put("library_sync", koboBase + "/v1/library/sync");
                     resources.put("library_state", koboBase + "/v1/library/{Ids}/state");
                     resources.put("library_metadata", koboBase + "/v1/library/{Ids}/metadata");
                     resources.put("library_items", koboBase + "/v1/user/library");
+                    resources.put("library_stack", koboBase + "/v1/library/stack");
                     resources.put("user_profile", koboBase + "/v1/user/profile");
                     resources.put("user_wishlist", koboBase + "/v1/user/wishlist");
                     resources.put("user_recommendations", koboBase + "/v1/user/recommendations");
                     resources.put("user_loyalty_benefits", koboBase + "/v1/user/loyalty/benefits");
+                    resources.put("user_reviews", koboBase + "/v1/user/reviews");
+                    resources.put("user_ratings", koboBase + "/v1/user/ratings");
                     resources.put("analytics_event", koboBase + "/v1/analytics/event");
                     resources.put("get_tests_request", koboBase + "/v1/analytics/gettests");
+                    resources.put("notifications_registration_issue", koboBase + "/v1/notifications/register");
                     resources.put("image_host", koboBase);
-                    resources.put("image_url_template", koboBase + "/cover/{ImageId}");
-                    resources.put("image_url_quality_template", koboBase + "/cover/{ImageId}");
+                    resources.put("image_url_template", koboBase + "/cover/{ImageId}/{Width}/{Height}/false/image.jpg");
+                    resources.put("image_url_quality_template", koboBase + "/cover/{ImageId}/{Width}/{Height}/{Quality}/{IsGreyscale}/image.jpg");
+                    resources.put("oauth_host", "https://oauth.kobo.com");
                     resources.put("reading_services_host", baseUrl);
+                    resources.put("store_host", "www.kobo.com");
+                    resources.put("store_home", "www.kobo.com/{region}/{language}");
+                    resources.put("eula_page", "https://www.kobo.com/termsofuse?style=onestore");
+                    resources.put("privacy_page", "https://www.kobo.com/privacypolicy?style=onestore");
+                    resources.put("dictionary_host", "https://ereaderfiles.kobo.com");
+                    resources.put("userguide_host", "https://ereaderfiles.kobo.com");
                     sendJsonRaw(ex, 200, map("Resources", resources), acceptsGzip(ex));
                     return;
                 }
