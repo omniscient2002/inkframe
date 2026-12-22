@@ -100,6 +100,7 @@ internal object CommunityLinks {
     fun ereaderQueue(server: URI): URI = route(server, "inkframe/ereader/queue")
     fun ereaderUpload(server: URI): URI = route(server, "inkframe/ereader/upload")
     fun ereaderRemove(server: URI): URI = route(server, "inkframe/ereader/remove")
+    fun ereaderClear(server: URI): URI = route(server, "inkframe/ereader/clear")
 
     fun reports(server: URI): URI = route(server, "inkframe/reports")
 

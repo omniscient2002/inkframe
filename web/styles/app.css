@@ -849,23 +849,21 @@ body.has-player-bar .sticky-fab.no-bottom-bar { bottom: 96px; }
 .cm-form label :is(input:not([type=checkbox]), textarea) { display: block; }
 .cm-form label select { white-space: nowrap; text-overflow: ellipsis; }
 
-.reading-shelf { --shelf-accent: light-dark(#2a547a, #a2c6ee); margin-inline: 2px; }
-.reading-shelf[data-reading-shelf="comics"] { --shelf-accent: light-dark(#9d3d36, #ffa9a1); }
-.reading-shelf[data-reading-shelf="audiobooks"] { --shelf-accent: light-dark(#744713, #efbb7b); }
+.reading-shelf { --shelf-accent: var(--accent); margin-inline: 2px; }
 .reading-feature { display: flex; align-items: center; gap: 14px; width: 100%; text-align: start; background: var(--surface); padding: 10px; border-radius: 8px; margin: 13px 0 20px; }
 .reading-feature .reading-cover { flex: 0 0 60px; }
 .reading-feature > span:last-child { min-width: 0; }
 .reading-feature :is(small, strong, span > span) { display: block; }
 .reading-feature strong { font: var(--weight-heading) 20px/1.2 var(--font-heading); margin: 8px 0; overflow-wrap: anywhere; }
-.reading-feature small, .reading-shelf-control { color: var(--shelf-accent); font-weight: 600; font-size: 14px; }
+.reading-feature small, .reading-shelf-control { color: var(--accent); font-weight: 600; font-size: 13.5px; }
 .reading-feature > span:last-child > span { color: var(--muted); font-size: 13px; }
-.reading-shelf-heading { display: flex; align-items: center; gap: 6px; margin: 12px 0; }
-.reading-shelf-heading h1 { flex: 1; margin: 0; font: var(--weight-heading) clamp(19px, 6vw, 27px)/1.12 var(--font-heading); min-width: 0; overflow-wrap: anywhere; }
-.reading-shelf-control { display: grid; place-items: center; min-height: 48px; padding: 0 10px; border-radius: 10px; text-decoration: none; background: var(--surface); }
+.reading-shelf-heading { display: flex; align-items: center; gap: 8px; margin: 12px 0; flex-wrap: wrap; }
+.reading-shelf-heading h1, .reading-shelf-heading h2 { flex: 1; margin: 0; font: var(--weight-heading) clamp(19px, 5vw, 24px)/1.15 var(--font-heading); min-width: 0; overflow-wrap: anywhere; }
+.reading-shelf-control { display: inline-flex; align-items: center; justify-content: center; min-height: 38px; padding: 0 12px; border-radius: 10px; text-decoration: none; background: var(--surface); border: 1px solid var(--rule); color: var(--accent); white-space: nowrap; }
 .reading-search input { width: 100%; background: var(--surface); color: var(--ink); border: 0; border-radius: 10px; padding: 0 14px; height: 48px; font: inherit; }
 .reading-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
-.reading-filters button { background: var(--surface); border-radius: 14px; padding: 8px 11px; font-weight: 600; }
-.reading-filters button[aria-pressed=true] { background: var(--shelf-accent); color: light-dark(white, #101010); }
+.reading-filters button { background: var(--surface); border-radius: 14px; padding: 8px 11px; font-weight: 600; color: var(--ink); }
+.reading-filters button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
 .reading-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 14px 10px; }
 .reading-tile { position: relative; min-width: 0; }
 .reading-open { display: grid; gap: 7px; width: 100%; min-width: 0; text-align: start; }
@@ -885,7 +883,7 @@ body.has-player-bar .sticky-fab.no-bottom-bar { bottom: 96px; }
 .reading-new-collection { margin-bottom: 10px; }
 .reading-new-collection input { min-width: 0; flex: 1; }
 
-.audio-now { --audio-accent: light-dark(#744713, #efbb7b); max-width: 480px; margin: auto; text-align: center; }
+.audio-now { --audio-accent: var(--accent); max-width: 480px; margin: auto; text-align: center; }
 .modal-card:has(.audio-now) { width: 100%; max-width: 560px; height: 100dvh; max-height: 100dvh; border-radius: 0; border: none; }
 .modal-root:has(.audio-now) { padding: 0; }
 .modal-card:has(.audio-now) .modal-head { flex-direction: row-reverse; justify-content: start; border: none; }
@@ -897,7 +895,7 @@ body.has-player-bar .sticky-fab.no-bottom-bar { bottom: 96px; }
 .audio-now-time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .audio-transport, .audio-options { display: grid; align-items: center; gap: 10px; margin: 16px 0; grid-template-columns: 1fr auto 1fr; }
 .audio-transport .btn { min-height: 48px; }
-.audio-now-play { display: grid; place-items: center; width: 70px; height: 70px; border-radius: 50%; background: var(--audio-accent); color: light-dark(white, #15110b); }
+.audio-now-play { display: grid; place-items: center; width: 70px; height: 70px; border-radius: 50%; background: var(--accent); color: var(--on-accent); }
 .audio-options { grid-template-columns: 1fr 1fr; }
 .audio-options label > span { position: absolute; clip-path: inset(50%); }
 .audio-options select { width: 100%; padding: 12px; border: 0; border-radius: 10px; background: var(--surface); color: var(--ink); }

@@ -6,7 +6,7 @@ import { checkBackendHealth } from '../services/api.js?v=3';
 import { getGrowthSnapshot } from '../services/growthEngine.js';
 import { getRewardsSnapshot, syncLeaderboardQuietly } from '../services/rewardsEngine.js';
 import { openQuoteCardStudio } from '../components/quoteCardStudio.js';
-import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=16';
+import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=17';
 import { getState, localShelfFiles, setAppearance, updateState } from '../state.js?v=3';
 import { COLOR_PRESETS, CUSTOM_ACCENT_SWATCHES } from '../theme.js?v=3';
 

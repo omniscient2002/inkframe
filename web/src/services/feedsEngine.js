@@ -2,7 +2,7 @@
 // Zero fabricated articles or summaries: every card comes verbatim from live publisher RSS/Atom feeds.
 import { CATALOGS } from '../../data/catalogs.js';
 import { getApiBaseUrl } from '../config.js';
-import { autoSyncImportedFileIfEnabled } from './ereaderSync.js?v=16';
+import { autoSyncImportedFileIfEnabled } from './ereaderSync.js?v=17';
 import { registerLocalFile } from '../state.js?v=3';
 
 export const DEFAULT_DAILY_TARGET = 14;

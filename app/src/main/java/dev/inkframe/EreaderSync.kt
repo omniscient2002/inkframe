@@ -64,6 +64,7 @@ internal data class EreaderHubSnapshot(
 
 internal object EreaderSync {
     private const val PREF_AUTO_SEND = "ereader_auto_send"
+    private const val PREF_SYNC_MODE = "ereader_sync_mode" // new_only | all | manual
     private const val PREF_SYNCED_KEYS = "ereader_synced_offline_keys"
     private const val MAX_UPLOAD_BYTES = 50L * 1024L * 1024L
     private val ALLOWED_EXTS = setOf(
@@ -71,13 +72,25 @@ internal object EreaderSync {
     )
     private val backgroundSyncRunning = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    fun isAutoSendEnabled(context: Context): Boolean =
-        context.getSharedPreferences("reader", Context.MODE_PRIVATE).getBoolean(PREF_AUTO_SEND, true)
+    fun getSyncMode(context: Context): String {
+        val prefs = context.getSharedPreferences("reader", Context.MODE_PRIVATE)
+        val saved = prefs.getString(PREF_SYNC_MODE, null)
+        if (saved in setOf("new_only", "all", "manual")) return saved!!
+        return if (prefs.getBoolean(PREF_AUTO_SEND, true)) "new_only" else "manual"
+    }
+
+    fun setSyncMode(context: Context, mode: String) {
+        val clean = if (mode in setOf("new_only", "all", "manual")) mode else "new_only"
+        context.getSharedPreferences("reader", Context.MODE_PRIVATE).edit()
+            .putString(PREF_SYNC_MODE, clean)
+            .putBoolean(PREF_AUTO_SEND, clean != "manual")
+            .apply()
+    }
+
+    fun isAutoSendEnabled(context: Context): Boolean = getSyncMode(context) != "manual"
 
     fun setAutoSendEnabled(context: Context, enabled: Boolean) {
-        context.getSharedPreferences("reader", Context.MODE_PRIVATE).edit()
-            .putBoolean(PREF_AUTO_SEND, enabled)
-            .apply()
+        setSyncMode(context, if (enabled) "new_only" else "manual")
     }
 
     private fun syncKey(file: File): String = "${file.name}:${file.length()}"
@@ -116,7 +129,7 @@ internal object EreaderSync {
      * (including books added while offline or before today) to Kobo Clara BW, Kindle, PocketBook, OPDS & Inbox.
      */
     fun syncAllOfflineShelfBooks(context: Context, forceAll: Boolean = false) {
-        if (!forceAll && !isAutoSendEnabled(context)) return
+        if (!forceAll && getSyncMode(context) != "all") return
         val site = context.connectedCommunity() ?: return
         if (!backgroundSyncRunning.compareAndSet(false, true)) return
         Thread({
@@ -204,37 +217,49 @@ internal object EreaderSync {
         val shelf = LocalShelf(activity.getSharedPreferences("reader", Context.MODE_PRIVATE))
 
         var latestHub: EreaderHubSnapshot? = null
-        var autoSend = isAutoSendEnabled(activity)
+        var syncMode = getSyncMode(activity)
 
         val autoToggleBtn = activity.homeText(
-            if (autoSend) "Auto-Sync ON · Tap to pause" else "Auto-Sync OFF · Tap to enable",
+            "",
             13f,
-            if (autoSend) CommunityStyle.onAccent else CommunityStyle.ink,
+            CommunityStyle.onAccent,
             "sans-serif-medium",
         ).apply {
             gravity = Gravity.CENTER
             setPadding(activity.dp(12), activity.dp(9), activity.dp(12), activity.dp(9))
-            background = activity.pressable(if (autoSend) CommunityStyle.accent else CommunityStyle.surfaceAlt, 10)
+            background = activity.pressable(CommunityStyle.accent, 10)
         }
 
         fun refreshAutoToggleUi() {
-            autoToggleBtn.text = if (autoSend) "Auto-Sync ON · New books mirror to eReaders" else "Auto-Sync OFF · Tap to enable"
-            autoToggleBtn.setTextColor(if (autoSend) CommunityStyle.onAccent else CommunityStyle.ink)
-            autoToggleBtn.background = activity.pressable(if (autoSend) CommunityStyle.accent else CommunityStyle.surfaceAlt, 10)
+            val label = when (syncMode) {
+                "all" -> "Sync Mode: All Offline Books · Tap to switch"
+                "manual" -> "Sync Mode: Manual Only · Tap to switch"
+                else -> "Sync Mode: New Books Only (No Double-Sync)"
+            }
+            val active = syncMode != "manual"
+            autoToggleBtn.text = label
+            autoToggleBtn.setTextColor(if (active) CommunityStyle.onAccent else CommunityStyle.ink)
+            autoToggleBtn.background = activity.pressable(if (active) CommunityStyle.accent else CommunityStyle.surfaceAlt, 10)
         }
+        refreshAutoToggleUi()
 
         autoToggleBtn.setOnClickListener {
-            autoSend = !autoSend
-            setAutoSendEnabled(activity, autoSend)
+            syncMode = when (syncMode) {
+                "new_only" -> "all"
+                "all" -> "manual"
+                else -> "new_only"
+            }
+            setSyncMode(activity, syncMode)
             refreshAutoToggleUi()
             Thread {
-                runCatching { saveConfig(site, autoSend = autoSend) }
+                runCatching { saveConfig(site, syncMode = syncMode) }
             }.start()
-            Toast.makeText(
-                activity,
-                if (autoSend) "Auto-Sync ON! Downloads will sync to Kobo & all eReaders." else "Auto-Sync paused.",
-                Toast.LENGTH_SHORT,
-            ).show()
+            val msg = when (syncMode) {
+                "all" -> "Sync Mode: All Offline Books"
+                "manual" -> "Sync Mode: Manual Only"
+                else -> "Sync Mode: New Books Only (previous books won’t double-sync)"
+            }
+            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
         }
 
         val kindleInput = EditText(activity).apply {
@@ -321,28 +346,72 @@ internal object EreaderSync {
             }, LinearLayout.LayoutParams(-1, activity.dp(210)))
         }
 
+        lateinit var refreshSyncFn: (Boolean) -> Unit
+
         fun renderRecords(hub: EreaderHubSnapshot?, records: List<SyncedProgressRecord>) {
             latestHub = hub
             if (hub != null) {
-                autoSend = hub.autoSend
-                setAutoSendEnabled(activity, autoSend)
-                refreshAutoToggleUi()
                 if (kindleInput.text.isNullOrBlank() && hub.kindleEmail.isNotBlank()) kindleInput.setText(hub.kindleEmail)
                 if (pbInput.text.isNullOrBlank() && hub.pocketbookEmail.isNotBlank()) pbInput.setText(hub.pocketbookEmail)
-                queueSummary.text = "${hub.books.size} books ready on Kobo / OPDS / Inbox · Code: ${hub.pairCode}"
+                queueSummary.text = "${hub.books.size} books in active sync queue · Code: ${hub.pairCode}"
             }
             listBox.removeAllViews()
             if (hub != null && hub.books.isNotEmpty()) {
-                listBox.addView(activity.homeText("Queued for eReader Auto-Download", 12.5f, CommunityStyle.accent, "sans-serif-medium").apply {
-                    setPadding(0, 0, 0, activity.dp(4))
-                })
-                for (b in hub.books.take(6)) {
+                val headRow = LinearLayout(activity).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, 0, 0, activity.dp(6))
+                    addView(activity.homeText("Active eReader Sync Queue (${hub.books.size})", 12.5f, CommunityStyle.accent, "sans-serif-medium"),
+                        LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(activity.homeText("Clear Queue", 12f, CommunityStyle.ink, "sans-serif-medium").apply {
+                        setPadding(activity.dp(10), activity.dp(5), activity.dp(10), activity.dp(5))
+                        background = activity.pressable(CommunityStyle.surfaceAlt, 8)
+                        setOnClickListener {
+                            Thread {
+                                val ok = runCatching { clearQueue(site, mode = "queue") }.getOrDefault(false)
+                                activity.runOnUiThread {
+                                    if (activity.isDestroyed || activity.isFinishing) return@runOnUiThread
+                                    Toast.makeText(
+                                        activity,
+                                        if (ok) "Queue cleared! Books on Kobo stay safe — only your next new book will sync." else "Couldn’t clear queue.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                    if (ok) refreshSyncFn(false)
+                                }
+                            }.start()
+                        }
+                    })
+                }
+                listBox.addView(headRow)
+                for (b in hub.books) {
                     val bCard = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
                         setPadding(activity.dp(10), activity.dp(8), activity.dp(10), activity.dp(8))
                         background = activity.surface(CommunityStyle.surfaceAlt, 10, CommunityStyle.rule)
-                        addView(activity.homeText(b.title, 14f, CommunityStyle.ink, "sans-serif-medium"))
-                        addView(activity.homeText("${b.author} · ${b.format.uppercase(Locale.ROOT)} · Ready for Kobo & All Readers", 12f, CommunityStyle.muted))
+                        val infoCol = LinearLayout(activity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            addView(activity.homeText(b.title, 14f, CommunityStyle.ink, "sans-serif-medium"))
+                            addView(activity.homeText("${b.author} · ${b.format.uppercase(Locale.ROOT)}", 12f, CommunityStyle.muted))
+                        }
+                        addView(infoCol, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = activity.dp(8) })
+                        addView(activity.homeText("Remove", 12f, CommunityStyle.accent, "sans-serif-medium").apply {
+                            setPadding(activity.dp(9), activity.dp(6), activity.dp(9), activity.dp(6))
+                            background = activity.pressable(CommunityStyle.surface, 8)
+                            setOnClickListener {
+                                Thread {
+                                    val ok = runCatching { removeBook(site, b.uuid, mode = "queue") }.getOrDefault(false)
+                                    activity.runOnUiThread {
+                                        if (activity.isDestroyed || activity.isFinishing) return@runOnUiThread
+                                        Toast.makeText(
+                                            activity,
+                                            if (ok) "Removed “${b.title}” from queue (kept on Kobo)." else "Couldn’t remove book.",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                        if (ok) refreshSyncFn(false)
+                                    }
+                                }.start()
+                            }
+                        })
                     }
                     listBox.addView(bCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = activity.dp(6) })
                 }
@@ -431,7 +500,7 @@ internal object EreaderSync {
                                 }.getOrDefault("/body/DocFragment[${item.page + 1}]/body")
                             } else "${item.page + 1}"
                             pushProgress(site, hash, item.displayTitle, pct, locator, deviceName)
-                            if (!item.audiobook && isOfflineBookSyncable(file)) {
+                            if (syncMode == "all" && !item.audiobook && isOfflineBookSyncable(file)) {
                                 runCatching {
                                     if (uploadLocalBook(site, file, item.displayTitle, deviceName, externalId = "android:${item.id}")) {
                                         markSynced(activity.applicationContext, file)
@@ -454,11 +523,13 @@ internal object EreaderSync {
             }.start()
         }
 
+        refreshSyncFn = ::refreshSync
+
         val dialog = AlertDialog.Builder(activity)
-            .setTitle("eReader Auto-Delivery & Sync")
+            .setTitle("eReader Sync & Queue Manager")
             .setView(root)
             .setNegativeButton("Close", null)
-            .setPositiveButton("Sync All", null)
+            .setPositiveButton("Sync Progress", null)
             .inkShow(DialogPalette.Home)
 
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
@@ -504,7 +575,7 @@ internal object EreaderSync {
         )
     }
 
-    fun saveConfig(site: URI, autoSend: Boolean? = null, kindleEmail: String? = null, pocketbookEmail: String? = null) {
+    fun saveConfig(site: URI, autoSend: Boolean? = null, syncMode: String? = null, kindleEmail: String? = null, pocketbookEmail: String? = null) {
         val endpoint = CommunityLinks.ereaderConfig(site).toASCIIString()
         val conn = URL(endpoint).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
@@ -515,12 +586,43 @@ internal object EreaderSync {
         fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
         val parts = mutableListOf<String>()
         autoSend?.let { parts += "autoSendOnDownload=${if (it) "1" else "0"}" }
+        syncMode?.let { parts += "syncMode=${enc(it)}" }
         kindleEmail?.let { parts += "kindleEmail=${enc(it)}" }
         pocketbookEmail?.let { parts += "pocketbookEmail=${enc(it)}" }
         conn.outputStream.use { it.write(parts.joinToString("&").toByteArray(Charsets.UTF_8)) }
         val code = conn.responseCode
         conn.disconnect()
         check(code in 200..299) { "Config save returned HTTP $code" }
+    }
+
+    fun removeBook(site: URI, uuid: String, mode: String = "queue"): Boolean {
+        val endpoint = CommunityLinks.ereaderRemove(site).toASCIIString()
+        val conn = URL(endpoint).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.connectTimeout = 8000
+        conn.readTimeout = 8000
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+        val body = "uuid=${URLEncoder.encode(uuid, "UTF-8")}&mode=${URLEncoder.encode(mode, "UTF-8")}"
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        conn.disconnect()
+        return code in 200..299
+    }
+
+    fun clearQueue(site: URI, mode: String = "queue"): Boolean {
+        val endpoint = CommunityLinks.ereaderClear(site).toASCIIString()
+        val conn = URL(endpoint).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.connectTimeout = 8000
+        conn.readTimeout = 8000
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+        val body = "mode=${URLEncoder.encode(mode, "UTF-8")}"
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        conn.disconnect()
+        return code in 200..299
     }
 
     fun queueRemoteBook(

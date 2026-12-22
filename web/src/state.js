@@ -189,6 +189,23 @@ export async function registerLocalFile(file, preferredBucket) {
   return entry;
 }
 
+export async function deleteLocalFile(entryId) {
+  if (!entryId) return false;
+  await shelfRequest('readwrite', (store) => store.delete(entryId));
+  for (const list of Object.values(localShelfFiles)) {
+    const idx = list.findIndex((item) => item.id === entryId);
+    if (idx >= 0) list.splice(idx, 1);
+  }
+  updateState((s) => {
+    s.recentItems = (s.recentItems || []).filter((r) => r.localId !== entryId);
+    if (s.recentItem?.localId === entryId) s.recentItem = s.recentItems[0] || null;
+    if (s.shelfProgress) delete s.shelfProgress[entryId];
+    if (s.ereaderSyncedEntries) delete s.ereaderSyncedEntries[entryId];
+    if (s.ereaderSkippedEntries) delete s.ereaderSkippedEntries[entryId];
+  });
+  return true;
+}
+
 
 export async function saveMusicStream(sourceUrl, title, existingId) {
   const address = new URL(sourceUrl);

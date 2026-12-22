@@ -348,6 +348,7 @@ public class InkframeDevServer {
         EREADER_CONFIG.put("koboToken", "inkframe-sync-token");
         EREADER_CONFIG.put("pairCode", "K7M4");
         EREADER_CONFIG.put("autoSendOnDownload", true);
+        EREADER_CONFIG.put("syncMode", "new_only"); // new_only | all | manual
         EREADER_CONFIG.put("selectedDevice", "kobo-clara-bw");
         EREADER_CONFIG.put("kindleEmail", "");
         EREADER_CONFIG.put("pocketbookEmail", "");
@@ -2098,6 +2099,7 @@ public class InkframeDevServer {
                 out.put("inboxUrl", base + "/ereader");
                 out.put("pairCode", EREADER_CONFIG.getOrDefault("pairCode", "K7M4"));
                 out.put("autoSendOnDownload", Boolean.TRUE.equals(EREADER_CONFIG.get("autoSendOnDownload")));
+                out.put("syncMode", EREADER_CONFIG.getOrDefault("syncMode", "new_only"));
                 out.put("selectedDevice", EREADER_CONFIG.getOrDefault("selectedDevice", "kobo-clara-bw"));
                 out.put("kindleEmail", EREADER_CONFIG.getOrDefault("kindleEmail", ""));
                 out.put("pocketbookEmail", EREADER_CONFIG.getOrDefault("pocketbookEmail", ""));
@@ -2116,6 +2118,13 @@ public class InkframeDevServer {
                 if (form.containsKey("autoSendOnDownload")) {
                     String v = form.get("autoSendOnDownload");
                     EREADER_CONFIG.put("autoSendOnDownload", "1".equals(v) || "true".equalsIgnoreCase(v));
+                }
+                if (form.containsKey("syncMode")) {
+                    String sm = form.get("syncMode").trim().toLowerCase(Locale.ROOT);
+                    if (Arrays.asList("new_only", "all", "manual").contains(sm)) {
+                        EREADER_CONFIG.put("syncMode", sm);
+                        EREADER_CONFIG.put("autoSendOnDownload", !"manual".equals(sm));
+                    }
                 }
                 if (form.containsKey("selectedDevice")) {
                     String dev = form.get("selectedDevice").trim().replaceAll("[^a-zA-Z0-9_-]", "");
@@ -2142,6 +2151,7 @@ public class InkframeDevServer {
                 }
                 sendJsonRaw(ex, 200, map("saved", true, "pairCode", EREADER_CONFIG.get("pairCode"),
                     "autoSendOnDownload", EREADER_CONFIG.get("autoSendOnDownload"),
+                    "syncMode", EREADER_CONFIG.getOrDefault("syncMode", "new_only"),
                     "selectedDevice", EREADER_CONFIG.get("selectedDevice"),
                     "kindleEmail", EREADER_CONFIG.get("kindleEmail"),
                     "pocketbookEmail", EREADER_CONFIG.get("pocketbookEmail")), acceptsGzip(ex));
@@ -2202,14 +2212,51 @@ public class InkframeDevServer {
             }
             if (path.endsWith("/inkframe/ereader/remove") && "POST".equalsIgnoreCase(method)) {
                 String uuid = form.getOrDefault("uuid", "").trim();
+                String mode = form.getOrDefault("mode", "queue").trim().toLowerCase(Locale.ROOT);
                 Map<String, Object> book = EREADER_BOOKS_BY_UUID.get(uuid);
                 if (book == null) { sendJsonRaw(ex, 404, map("error", "book-not-found"), false); return; }
+                boolean deleteFromKobo = "device".equals(mode) || "kobo".equals(mode);
                 book.put("removed", true);
-                book.put("updatedRev", EREADER_SYNC_REV.incrementAndGet());
+                book.put("deleteFromKobo", deleteFromKobo);
+                if (deleteFromKobo) {
+                    book.put("updatedRev", EREADER_SYNC_REV.incrementAndGet());
+                }
                 book.put("updatedAt", nowIso());
                 deleteEreaderStoredFile(uuid);
+                EREADER_COVERS.remove(uuid);
+                if (!deleteFromKobo) {
+                    EREADER_BOOKS.remove(book);
+                    EREADER_BOOKS_BY_UUID.remove(uuid);
+                }
                 String base = publicBaseUrl(ex);
-                sendJsonRaw(ex, 200, map("removed", true, "uuid", uuid, "books", activeEreaderBooksJson(base)), acceptsGzip(ex));
+                sendJsonRaw(ex, 200, map("removed", true, "uuid", uuid, "mode", deleteFromKobo ? "device" : "queue",
+                    "books", activeEreaderBooksJson(base)), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/ereader/clear") && "POST".equalsIgnoreCase(method)) {
+                String mode = form.getOrDefault("mode", "queue").trim().toLowerCase(Locale.ROOT);
+                boolean deleteFromKobo = "device".equals(mode) || "kobo".equals(mode);
+                int cleared = 0;
+                for (Map<String, Object> book : new ArrayList<>(EREADER_BOOKS)) {
+                    if (Boolean.TRUE.equals(book.get("removed"))) continue;
+                    String uuid = String.valueOf(book.get("uuid"));
+                    book.put("removed", true);
+                    book.put("deleteFromKobo", deleteFromKobo);
+                    if (deleteFromKobo) {
+                        book.put("updatedRev", EREADER_SYNC_REV.incrementAndGet());
+                    }
+                    book.put("updatedAt", nowIso());
+                    deleteEreaderStoredFile(uuid);
+                    EREADER_COVERS.remove(uuid);
+                    if (!deleteFromKobo) {
+                        EREADER_BOOKS.remove(book);
+                        EREADER_BOOKS_BY_UUID.remove(uuid);
+                    }
+                    cleared++;
+                }
+                String base = publicBaseUrl(ex);
+                sendJsonRaw(ex, 200, map("cleared", cleared, "mode", deleteFromKobo ? "device" : "queue",
+                    "books", activeEreaderBooksJson(base)), acceptsGzip(ex));
                 return;
             }
             if (path.endsWith("/inkframe/ereader/email") && "POST".equalsIgnoreCase(method)) {
@@ -2406,7 +2453,7 @@ public class InkframeDevServer {
                         boolean removed = Boolean.TRUE.equals(book.get("removed"));
                         if (clientRev > 0 && bookRev <= clientRev) continue;
                         if (removed) {
-                            if (clientRev > 0) {
+                            if (clientRev > 0 && Boolean.TRUE.equals(book.get("deleteFromKobo"))) {
                                 syncItems.add(map("ChangedEntitlement", map(
                                     "BookEntitlement", buildKoboEntitlement(book)
                                 )));
@@ -2469,6 +2516,7 @@ public class InkframeDevServer {
                     Map<String, Object> book = EREADER_BOOKS_BY_UUID.get(uuid);
                     if (book != null) {
                         book.put("removed", true);
+                        book.put("deleteFromKobo", true);
                         book.put("updatedRev", EREADER_SYNC_REV.incrementAndGet());
                         book.put("updatedAt", nowIso());
                     }

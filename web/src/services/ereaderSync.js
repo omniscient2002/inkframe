@@ -1,6 +1,5 @@
-// Universal eReader Auto-Delivery & Offline-First Sync Client
-// Mirrors ANY offline book (EPUB, PDF, CBZ, CBR, FB2, DOCX, HTML, RTF, TXT, MD, MOBI, AZW3 up to 50 MB)
-// automatically to Kobo Clara BW, Kindle, PocketBook, KOReader/OPDS & Wireless E-Ink Inbox — including automatic retry on reconnect!
+// Universal eReader Auto-Delivery & Smart Queue Manager (Zero Unnecessary Double-Sync!)
+// Sync Modes: 'new_only' (default — only syncs newly added books), 'all' (syncs all non-skipped offline books), 'manual' (send only books you pick).
 import { getApiBaseUrl, toast } from '../config.js';
 import { convertPdfFileToKoboEpubBlob } from './pdfToEpub.js?v=16';
 import { getState, localShelfFiles, updateState } from '../state.js?v=3';
@@ -16,8 +15,12 @@ let autoSyncListenersBound = false;
 
 export function getEreaderPrefs() {
   const saved = getState().ereader || {};
+  const mode = ['new_only', 'all', 'manual'].includes(saved.syncMode)
+    ? saved.syncMode
+    : (saved.autoSendOnDownload === false ? 'manual' : 'new_only');
   return {
-    autoSendOnDownload: saved.autoSendOnDownload !== false,
+    autoSendOnDownload: mode !== 'manual',
+    syncMode: mode,
     selectedDevice: saved.selectedDevice || 'kobo-clara-bw',
     kindleEmail: saved.kindleEmail || '',
     pocketbookEmail: saved.pocketbookEmail || '',
@@ -26,12 +29,27 @@ export function getEreaderPrefs() {
 
 export function setEreaderPrefsLocal(patch) {
   updateState((s) => {
-    s.ereader = { ...getEreaderPrefs(), ...patch };
+    const next = { ...getEreaderPrefs(), ...patch };
+    if (patch.syncMode) next.autoSendOnDownload = patch.syncMode !== 'manual';
+    s.ereader = next;
   });
 }
 
 export function getSyncedOfflineEntryMap() {
   return getState().ereaderSyncedEntries || {};
+}
+
+export function getSkippedOfflineEntryMap() {
+  return getState().ereaderSkippedEntries || {};
+}
+
+export function setOfflineEntrySkipped(entryId, skipped) {
+  if (!entryId) return;
+  updateState((s) => {
+    s.ereaderSkippedEntries ??= {};
+    if (skipped) s.ereaderSkippedEntries[entryId] = true;
+    else delete s.ereaderSkippedEntries[entryId];
+  });
 }
 
 export function markOfflineEntrySynced(entryId, meta) {
@@ -45,15 +63,31 @@ export function markOfflineEntrySynced(entryId, meta) {
       convertedToEpub: Boolean(meta?.convertedToEpub),
       syncedAt: Date.now(),
     };
+    if (s.ereaderSkippedEntries) delete s.ereaderSkippedEntries[entryId];
   });
 }
 
-export function unmarkOfflineEntryByUuid(uuid) {
+export function markRemovedUuidAsSkipped(uuid) {
   if (!uuid) return;
   updateState((s) => {
     if (!s.ereaderSyncedEntries) return;
-    for (const [k, v] of Object.entries(s.ereaderSyncedEntries)) {
-      if (v?.uuid === uuid) delete s.ereaderSyncedEntries[k];
+    s.ereaderSkippedEntries ??= {};
+    for (const [entryId, info] of Object.entries(s.ereaderSyncedEntries)) {
+      if (info?.uuid === uuid) {
+        delete s.ereaderSyncedEntries[entryId];
+        s.ereaderSkippedEntries[entryId] = true;
+      }
+    }
+  });
+}
+
+export function skipAllExistingOfflineEntries() {
+  const all = [...(localShelfFiles.books || []), ...(localShelfFiles.comics || [])];
+  updateState((s) => {
+    s.ereaderSyncedEntries = {};
+    s.ereaderSkippedEntries ??= {};
+    for (const entry of all) {
+      if (entry?.id) s.ereaderSkippedEntries[entry.id] = true;
     }
   });
 }
@@ -73,9 +107,10 @@ async function fetchJson(url, opts = {}, timeoutMs = 15000) {
 
 export async function fetchEreaderStatus() {
   const data = await fetchJson(`${getApiBaseUrl()}/inkframe/ereader/status`, {}, 10000);
+  const localPrefs = getEreaderPrefs();
   setEreaderPrefsLocal({
-    autoSendOnDownload: Boolean(data.autoSendOnDownload),
-    selectedDevice: data.selectedDevice || getEreaderPrefs().selectedDevice,
+    syncMode: ['new_only', 'all', 'manual'].includes(data.syncMode) ? data.syncMode : localPrefs.syncMode,
+    selectedDevice: data.selectedDevice || localPrefs.selectedDevice,
     kindleEmail: data.kindleEmail || '',
     pocketbookEmail: data.pocketbookEmail || '',
   });
@@ -84,7 +119,13 @@ export async function fetchEreaderStatus() {
 
 export async function saveEreaderConfig(patch) {
   const body = new URLSearchParams();
-  if (patch.autoSendOnDownload !== undefined) body.set('autoSendOnDownload', patch.autoSendOnDownload ? '1' : '0');
+  if (patch.syncMode !== undefined) {
+    body.set('syncMode', patch.syncMode);
+    body.set('autoSendOnDownload', patch.syncMode === 'manual' ? '0' : '1');
+  } else if (patch.autoSendOnDownload !== undefined) {
+    body.set('autoSendOnDownload', patch.autoSendOnDownload ? '1' : '0');
+    body.set('syncMode', patch.autoSendOnDownload ? 'new_only' : 'manual');
+  }
   if (patch.selectedDevice !== undefined) body.set('selectedDevice', patch.selectedDevice);
   if (patch.kindleEmail !== undefined) body.set('kindleEmail', patch.kindleEmail);
   if (patch.pocketbookEmail !== undefined) body.set('pocketbookEmail', patch.pocketbookEmail);
@@ -95,7 +136,7 @@ export async function saveEreaderConfig(patch) {
     body,
   });
   setEreaderPrefsLocal({
-    autoSendOnDownload: Boolean(data.autoSendOnDownload),
+    syncMode: data.syncMode || (data.autoSendOnDownload ? 'new_only' : 'manual'),
     selectedDevice: data.selectedDevice || getEreaderPrefs().selectedDevice,
     kindleEmail: data.kindleEmail || '',
     pocketbookEmail: data.pocketbookEmail || '',
@@ -172,13 +213,23 @@ export async function uploadLocalBookToEreaders(file, { title, author, entryId }
   return res;
 }
 
-export async function removeEreaderBook(uuid) {
+export async function removeEreaderBook(uuid, mode = 'queue') {
   const res = await fetchJson(`${getApiBaseUrl()}/inkframe/ereader/remove`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ uuid }),
+    body: new URLSearchParams({ uuid, mode }),
   });
-  unmarkOfflineEntryByUuid(uuid);
+  markRemovedUuidAsSkipped(uuid);
+  return res;
+}
+
+export async function clearEreaderQueue(mode = 'queue') {
+  const res = await fetchJson(`${getApiBaseUrl()}/inkframe/ereader/clear`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ mode }),
+  });
+  skipAllExistingOfflineEntries();
   return res;
 }
 
@@ -198,6 +249,7 @@ export function isEreaderCompatibleFile(file) {
 
 export function getAllOfflineEreaderEntries() {
   const syncedMap = getSyncedOfflineEntryMap();
+  const skippedMap = getSkippedOfflineEntryMap();
   const all = [...(localShelfFiles.books || []), ...(localShelfFiles.comics || [])];
   return all
     .filter((entry) => isEreaderCompatibleFile(entry?.file))
@@ -205,13 +257,17 @@ export function getAllOfflineEreaderEntries() {
       entry,
       title: (entry.name || entry.file?.name || 'Offline Book').replace(/\.[^.]+$/, ''),
       synced: Boolean(syncedMap[entry.id]),
+      skipped: Boolean(skippedMap[entry.id]),
       syncInfo: syncedMap[entry.id] || null,
     }));
 }
 
-export async function syncAllOfflineBooksToEreaders({ onlyUnsynced = true, silent = false, onProgress } = {}) {
+export async function syncAllOfflineBooksToEreaders({ onlyUnsynced = true, includeSkipped = false, silent = false, onProgress } = {}) {
   if (backgroundSyncRunning) return { syncedCount: 0, failedCount: 0, total: 0 };
-  const items = getAllOfflineEreaderEntries().filter((it) => (!onlyUnsynced || !it.synced));
+  const items = getAllOfflineEreaderEntries().filter((it) => {
+    if (!includeSkipped && it.skipped) return false;
+    return !onlyUnsynced || !it.synced;
+  });
   if (!items.length) return { syncedCount: 0, failedCount: 0, total: 0 };
   backgroundSyncRunning = true;
   let syncedCount = 0;
@@ -237,7 +293,8 @@ export async function syncAllOfflineBooksToEreaders({ onlyUnsynced = true, silen
 }
 
 export function autoSyncImportedFileIfEnabled(entry, onSynced) {
-  if (!getEreaderPrefs().autoSendOnDownload) return;
+  const { syncMode } = getEreaderPrefs();
+  if (syncMode === 'manual') return;
   const file = entry?.file;
   if (!isEreaderCompatibleFile(file)) return;
   const title = (entry.name || file.name).replace(/\.[^.]+$/, '');
@@ -249,12 +306,13 @@ export function autoSyncImportedFileIfEnabled(entry, onSynced) {
       onSynced?.(res);
     })
     .catch(() => {
-      // Stays unmarked in local IndexedDB — automatically retried when online / backend wakes!
+      // Stays unsynced locally so user can retry or reconnect!
     });
 }
 
 export function autoSyncRemoteBookIfEnabled(book) {
-  if (!getEreaderPrefs().autoSendOnDownload) return;
+  const { syncMode } = getEreaderPrefs();
+  if (syncMode === 'manual') return;
   const src = book?.epubUrl || book?.sourceUrl || '';
   if (!src.startsWith('https://')) return;
   queueRemoteBookToEreaders(book)
@@ -266,12 +324,13 @@ export function initOfflineEreaderAutoSync() {
   if (!autoSyncListenersBound) {
     autoSyncListenersBound = true;
     window.addEventListener('online', () => {
-      if (getEreaderPrefs().autoSendOnDownload) {
+      if (getEreaderPrefs().syncMode === 'all') {
         syncAllOfflineBooksToEreaders({ onlyUnsynced: true, silent: false }).catch(() => {});
       }
     });
   }
-  if (getEreaderPrefs().autoSendOnDownload && navigator.onLine) {
+  // Only bulk-upload previous offline books when Sync Mode is explicitly 'all' (prevents unnecessary double-sync!)
+  if (getEreaderPrefs().syncMode === 'all' && navigator.onLine) {
     syncAllOfflineBooksToEreaders({ onlyUnsynced: true, silent: true }).catch(() => {});
   }
 }

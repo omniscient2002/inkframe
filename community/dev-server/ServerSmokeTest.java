@@ -341,6 +341,24 @@ public class ServerSmokeTest {
         HttpURLConnection koboDlPdfComp = req(base + "/kobo/inkframe-sync-token/download/" + pdfUuid + "/My_Resume.epub?variant=kobo", "GET", null, null);
         check(koboDlPdfComp.getResponseCode() == 200 && String.valueOf(koboDlPdfComp.getContentType()).contains("epub+zip"), "Kobo companion download serves valid application/epub+zip");
 
+        // 14. Queue Management: syncMode, safe Remove from Queue (keep on Kobo) & Clear Queue (prevent double sync)
+        HttpURLConnection smCfg = req(base + "/inkframe/ereader/config", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        smCfg.setDoOutput(true);
+        try (OutputStream os = smCfg.getOutputStream()) { os.write("syncMode=new_only".getBytes(StandardCharsets.UTF_8)); }
+        check(smCfg.getResponseCode() == 200 && readBody(smCfg).contains("\"syncMode\":\"new_only\""), "POST /inkframe/ereader/config saves syncMode=new_only");
+
+        HttpURLConnection rmQueue = req(base + "/inkframe/ereader/remove", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        rmQueue.setDoOutput(true);
+        try (OutputStream os = rmQueue.getOutputStream()) { os.write(("uuid=" + pdfUuid + "&mode=queue").getBytes(StandardCharsets.UTF_8)); }
+        String rmQBody = readBody(rmQueue);
+        check(rmQueue.getResponseCode() == 200 && rmQBody.contains("\"mode\":\"queue\"") && !rmQBody.contains("My Resume"), "POST /inkframe/ereader/remove (mode=queue) removes book from queue without deleting from Kobo");
+
+        HttpURLConnection clearQ = req(base + "/inkframe/ereader/clear", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        clearQ.setDoOutput(true);
+        try (OutputStream os = clearQ.getOutputStream()) { os.write("mode=queue".getBytes(StandardCharsets.UTF_8)); }
+        String clearBody = readBody(clearQ);
+        check(clearQ.getResponseCode() == 200 && clearBody.contains("\"books\":[]"), "POST /inkframe/ereader/clear empties sync queue cleanly so only next new book syncs");
+
         System.out.println("ALL_SERVER_SMOKE_TESTS_PASSED=" + passed);
     }
 }

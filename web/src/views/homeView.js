@@ -7,7 +7,7 @@ import { openShelfEntry } from '../services/localReader.js?v=3';
 import { getRewardsSnapshot, getSurprisePick } from '../services/rewardsEngine.js';
 import { getGrowthSnapshot } from '../services/growthEngine.js';
 import { openDailySparkModal } from './activityView.js?v=3';
-import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=16';
+import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=17';
 import { getActiveFocusTimer } from './focusAndShelfView.js?v=12';
 import { iconSvg } from '../icons.js?v=3';
 import { applyCurrentAppearance, getState, localShelfFiles } from '../state.js?v=3';

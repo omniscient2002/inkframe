@@ -175,6 +175,7 @@ export function applyInkframePalette(presetId, mode = 'system', oledBlack = fals
   const p = resolvePalette(presetId, mode, oledBlack, customAccent, customHeading);
   const feeds = resolveAreaPalette(5, presetId, mode, oledBlack, customAccent, customHeading);
   const root = document.documentElement.style;
+  root.colorScheme = p.light ? 'light' : 'dark';
   root.setProperty('--bg', p.bg);
   root.setProperty('--home-tile-radius', (p.preset.tileRadius || 13) + 'px');
   root.setProperty('--surface', p.surface);

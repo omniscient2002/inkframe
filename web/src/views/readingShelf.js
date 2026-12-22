@@ -4,13 +4,15 @@ import { iconSvg } from '../icons.js?v=3';
 import { loadShelfCover, openShelfEntry } from '../services/localReader.js?v=3';
 import {
   autoSyncImportedFileIfEnabled,
+  getSkippedOfflineEntryMap,
   getSyncedOfflineEntryMap,
   isEreaderCompatibleFile,
+  removeEreaderBook,
   syncAllOfflineBooksToEreaders,
   uploadLocalBookToEreaders,
-} from '../services/ereaderSync.js?v=16';
+} from '../services/ereaderSync.js?v=17';
 import { setTopbarAddAction } from '../services/navigation.js';
-import { getState, localShelfFiles, registerLocalFile, updateState } from '../state.js?v=3';
+import { deleteLocalFile, getState, localShelfFiles, registerLocalFile, updateState } from '../state.js?v=3';
 import { editReadingLog } from './activityView.js?v=3';
 
 const SORTS = [['recent','Recently opened'],['added','Recently added'],['progress','Most progress'],
@@ -78,8 +80,9 @@ export function renderReadingShelf(root, { bucket, title, accept, freeRoute, ico
     });
     const groups = sort === 'series' ? seriesGroups(matches) : [{ entries: matches }];
     const syncedMap = getSyncedOfflineEntryMap();
+    const skippedMap = getSkippedOfflineEntryMap();
     const isEreaderShelf = bucket === 'books' || bucket === 'comics';
-    const unsyncedOnShelf = isEreaderShelf ? all.filter((e) => isEreaderCompatibleFile(e?.file) && !syncedMap[e.id]).length : 0;
+    const unsyncedOnShelf = isEreaderShelf ? all.filter((e) => isEreaderCompatibleFile(e?.file) && !syncedMap[e.id] && !skippedMap[e.id]).length : 0;
     const cover = (entry) => `<span class="reading-cover" data-cover="${esc(entry.id)}"><span>${bucket === 'audiobooks' ? waveform : iconSvg(icon, 28)}</span></span>`;
     const subtitle = (entry) => {
       const baseSub = progress(entry)?.subtitle || (bucket === 'comics' ? 'Page 1' : entry.ext === 'epub' ? 'Chapter 1' : 'Offline book');
@@ -220,13 +223,16 @@ export function renderReadingShelf(root, { bucket, title, accept, freeRoute, ico
 
   function showTitleActions(entry) {
     const canSend = isEreaderCompatibleFile(entry?.file);
-    const alreadySynced = Boolean(getSyncedOfflineEntryMap()[entry?.id]);
+    const syncInfo = getSyncedOfflineEntryMap()[entry?.id];
+    const alreadySynced = Boolean(syncInfo);
     openModal({
       title: shelfTitle(entry),
       bodyHtml: `<div class="reading-sort">
-        ${canSend ? `<button type="button" class="settings-row" data-send-ereader>${alreadySynced ? '✓ Re-send to Kobo &amp; eReaders' : '📲 Send to Kobo &amp; eReaders'}</button>` : ''}
+        ${canSend ? `<button type="button" class="settings-row" data-send-ereader>${alreadySynced ? '✓ Re-send ONLY this to Kobo &amp; eReaders' : '📲 Send ONLY this to Kobo &amp; eReaders'}</button>` : ''}
+        ${alreadySynced ? '<button type="button" class="settings-row" data-unsync-ereader>⊘ Remove from eReader Sync Queue</button>' : ''}
         <button type="button" class="settings-row" data-journal>Reading log</button>
         <button type="button" class="settings-row" data-collect>Add to collection</button>
+        <button type="button" class="settings-row" data-del-book>🗑 Delete from this device</button>
       </div>`,
       onMount(slot, close) {
         slot.querySelector('[data-send-ereader]')?.addEventListener('click', async (e) => {
@@ -243,8 +249,28 @@ export function renderReadingShelf(root, { bucket, title, accept, freeRoute, ico
           } catch (err) {
             toast(err?.message || 'Could not sync to eReaders.');
             btn.disabled = false;
-            btn.textContent = '📲 Send to Kobo & eReaders';
+            btn.textContent = '📲 Send ONLY this to Kobo & eReaders';
           }
+        });
+        slot.querySelector('[data-unsync-ereader]')?.addEventListener('click', async (e) => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          try {
+            if (syncInfo?.uuid) await removeEreaderBook(syncInfo.uuid, 'queue');
+            toast(`Removed “${shelfTitle(entry)}” from sync queue (kept on your Kobo).`);
+            close();
+            paint();
+          } catch (err) {
+            toast(err?.message || 'Could not remove from sync queue.');
+            btn.disabled = false;
+          }
+        });
+        slot.querySelector('[data-del-book]')?.addEventListener('click', async () => {
+          if (syncInfo?.uuid) await removeEreaderBook(syncInfo.uuid, 'queue').catch(() => {});
+          await deleteLocalFile(entry.id).catch(() => {});
+          toast(`Deleted “${shelfTitle(entry)}” from this device.`);
+          close();
+          paint();
         });
         slot.querySelector('[data-journal]').onclick = () => editReadingLog(entry, paint);
         slot.querySelector('[data-collect]').onclick = () => chooseCollection(entry);

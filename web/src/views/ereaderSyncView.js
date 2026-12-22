@@ -1,10 +1,10 @@
-// Universal eReader Auto-Delivery & Cross-Device Sync Hub:
-// Works for ANY offline book the user has (EPUB, PDF, CBZ, CBR, FB2, DOCX, HTML, RTF, TXT, MD, MOBI, AZW3 up to 50 MB)
-// across Kobo Clara BW (Native Kobo Sync API + Zero-USB Browser), Kindle (@kindle.com), PocketBook (@pbsync.com),
-// KOReader / Onyx Boox (OPDS 1.2 + KoSync), reMarkable, Tolino, Apple Books & any Wi-Fi eReader!
+// Universal eReader Auto-Delivery & Smart Queue Manager:
+// Manage synced books individually (Remove from Queue without wiping Kobo, Clear Queue, Delete from Device,
+// Sync Mode: New Books Only / All Offline / Manual Only — zero unnecessary double-sync!).
 import { esc, formatBytes, getApiBaseUrl, openModal, toast } from '../config.js';
 import { fetchSyncProgress, pushSyncProgress } from '../services/api.js?v=3';
 import {
+  clearEreaderQueue,
   EREADER_ACCEPT_ATTR,
   emailBookToEreader,
   fetchEreaderStatus,
@@ -12,12 +12,13 @@ import {
   getEreaderPrefs,
   removeEreaderBook,
   saveEreaderConfig,
+  setOfflineEntrySkipped,
   syncAllOfflineBooksToEreaders,
   uploadLocalBookToEreaders,
-} from '../services/ereaderSync.js?v=16';
+} from '../services/ereaderSync.js?v=17';
 import { setTopbarAddAction } from '../services/navigation.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
-import { registerLocalFile } from '../state.js?v=3';
+import { deleteLocalFile, registerLocalFile } from '../state.js?v=3';
 
 const DEVICE_GUIDES = [
   { id: 'kobo-clara-bw', label: 'Kobo (Clara BW & All)', badge: 'Full Wi-Fi Sync' },
@@ -25,6 +26,12 @@ const DEVICE_GUIDES = [
   { id: 'pocketbook', label: 'PocketBook', badge: 'Email + OPDS' },
   { id: 'koreader-boox', label: 'KOReader & Boox', badge: 'OPDS + KoSync' },
   { id: 'other', label: 'Any eReader', badge: 'No-USB Inbox' },
+];
+
+const SYNC_MODES = [
+  { id: 'new_only', label: 'New Books Only', desc: 'Auto-syncs ONLY newly added books. Previous books are never double-synced.' },
+  { id: 'all', label: 'All Offline Books', desc: 'Automatically mirrors all non-skipped offline books on this device.' },
+  { id: 'manual', label: 'Manual Only', desc: 'Nothing auto-syncs — send only the exact book(s) you tap.' },
 ];
 
 function copyText(text, label) {
@@ -106,21 +113,21 @@ export function renderEreaderSyncView(root) {
             <span class="ereader-pill-ok">Free · No Kobo Plus Required</span>
           </div>
           <p class="ereader-note">
-            Two wireless ways to auto-download <strong>any offline book</strong> (EPUB, PDF, FB2, DOCX, HTML, RTF, TXT, MD — auto-converted to EPUB3) onto your <strong>Kobo Clara BW</strong>:
+            Two wireless ways to sync your chosen offline books (EPUB, PDF, CBZ, FB2, DOCX, HTML, RTF, TXT, MD — PDFs &amp; docs auto-convert to crisp Kobo EPUB3) onto your <strong>Kobo Clara BW</strong>:
           </p>
 
           <div class="ereader-method">
-            <div class="ereader-method-title">Method 1 · Automatic Wi-Fi Sync (Recommended — Books, Covers &amp; Progress)</div>
+            <div class="ereader-method-title">Method 1 · Automatic Wi-Fi Sync (Books, Covers &amp; Two-Way Progress)</div>
             <ol class="ereader-steps">
-              <li>Connect your Kobo Clara BW to a computer once via USB and open the hidden file <code>.kobo/Kobo/Kobo eReader.conf</code>.</li>
-              <li>Under <code>[OneStoreServices]</code>, set <code>api_endpoint</code> to the line below, save, and eject safely:</li>
+              <li>Connect your Kobo Clara BW via USB once and open <code>.kobo/Kobo/Kobo eReader.conf</code>.</li>
+              <li>Under <code>[OneStoreServices]</code>, set <code>api_endpoint</code> to the line below, save, and safely eject:</li>
             </ol>
             <pre class="ereader-code" id="er-kobo-conf">${esc(koboConf)}</pre>
             <div class="card-actions">
               <button type="button" class="btn btn-primary btn-sm" id="er-copy-kobo">Copy Kobo Config</button>
               <button type="button" class="btn btn-secondary btn-sm" id="er-copy-opds-inline">Copy OPDS (KOReader)</button>
             </div>
-            <p class="ereader-tiny">From then on, whenever you add any offline book in Inkframe (even while offline — it auto-syncs when back online!), tap <strong>Sync</strong> on your Kobo Clara BW and it downloads automatically over Wi-Fi!</p>
+            <p class="ereader-tiny">Tip: Tap <strong>Clear Queue</strong> before adding a single new book if you only want that one book in the active sync queue (already-downloaded books on your Kobo stay safe!).</p>
           </div>
 
           <div class="ereader-method">
@@ -135,7 +142,6 @@ export function renderEreaderSyncView(root) {
               <a class="btn btn-secondary btn-sm" href="${esc(inboxUrl)}" target="_blank" rel="noopener">Preview E-Ink Inbox ›</a>
               <button type="button" class="btn btn-secondary btn-sm" id="er-regen-code">New Code</button>
             </div>
-            <p class="ereader-tiny">Includes direct <strong>Kobo KEPUB (.kepub.epub)</strong> &amp; <strong>EPUB</strong> buttons tailored for Kobo Clara BW.</p>
           </div>
         </div>
       `;
@@ -158,8 +164,7 @@ export function renderEreaderSyncView(root) {
           </form>
           <ol class="ereader-steps">
             <li>In Amazon’s <strong>Manage Your Content &amp; Devices → Preferences → Personal Document Settings</strong>, add <code>${esc(sender)}</code> to your <em>Approved Personal Document E-mail List</em>.</li>
-            <li>Every offline book up to <strong>50 MB</strong> (EPUB, PDF, DOCX, FB2, HTML, RTF, TXT, MD) is packaged cleanly and ready to send over Wi-Fi.</li>
-            <li>No email setup? Open <code>${esc(inboxUrl)}</code> in Kindle’s Web Browser (Code: <strong>${esc(pairCode)}</strong>).</li>
+            <li>Send any queued offline book up to <strong>50 MB</strong> directly over Wi-Fi, or open <code>${esc(inboxUrl)}</code> in Kindle’s Web Browser (Code: <strong>${esc(pairCode)}</strong>).</li>
           </ol>
           <div class="card-actions">
             <button type="button" class="btn btn-secondary btn-sm" id="er-copy-sender">Copy ${esc(sender)}</button>
@@ -184,7 +189,7 @@ export function renderEreaderSyncView(root) {
               </div>
             </label>
           </form>
-          <p class="ereader-tiny">Approve <code>${esc(sender)}</code> once when PocketBook sends a confirmation email, OR add Inkframe’s OPDS feed directly inside PocketBook Reader:</p>
+          <p class="ereader-tiny">Approve <code>${esc(sender)}</code> once when PocketBook confirms, OR add Inkframe’s OPDS catalog inside PocketBook Reader:</p>
           <div class="ereader-url-row"><code>${esc(opdsUrl)}</code></div>
           <div class="card-actions" style="margin-top:8px">
             <button type="button" class="btn btn-primary btn-sm" id="er-copy-opds-inline">Copy OPDS URL</button>
@@ -202,10 +207,10 @@ export function renderEreaderSyncView(root) {
             <span class="ereader-pill-ok">OPDS 1.2 + KoSync</span>
           </div>
           <p class="ereader-note">
-            <strong>Onyx Boox / Meebook / Bigme (Android E-Ink):</strong> You can install Inkframe’s Android app directly on your tablet, OR browse all your synced offline books via OPDS in NeoReader / KOReader / Moon+!
+            <strong>Onyx Boox / Meebook / Bigme (Android E-Ink):</strong> Install Inkframe Android directly, OR browse your eReader sync queue via OPDS in NeoReader / KOReader / Moon+!
           </p>
           <div class="ereader-method">
-            <div class="ereader-method-title">1. OPDS 1.2 Book Catalog (Auto-Download Offline Books)</div>
+            <div class="ereader-method-title">1. OPDS 1.2 Book Catalog</div>
             <div class="ereader-url-row"><code>${esc(opdsUrl)}</code></div>
             <div class="card-actions" style="margin-top:6px">
               <button type="button" class="btn btn-primary btn-sm" id="er-copy-opds-inline">Copy OPDS URL</button>
@@ -213,7 +218,7 @@ export function renderEreaderSyncView(root) {
             </div>
           </div>
           <div class="ereader-method">
-            <div class="ereader-method-title">2. KoSync Server (Two-Way Reading Progress)</div>
+            <div class="ereader-method-title">2. KoSync Server (Two-Way Progress)</div>
             <div class="ereader-url-row"><code>${esc(kosyncUrl)}</code></div>
             <div class="card-actions" style="margin-top:6px">
               <button type="button" class="btn btn-secondary btn-sm" id="er-copy-kosync">Copy KoSync URL</button>
@@ -230,7 +235,7 @@ export function renderEreaderSyncView(root) {
           <span class="ereader-pill-ok">Universal Zero-Cable Delivery</span>
         </div>
         <p class="ereader-note">
-          Works on <strong>every eReader or tablet with a web browser</strong> — no cables, no plugins, no subscriptions. Supports any offline EPUB, PDF, CBZ, FB2, DOCX, HTML, RTF, TXT or MD book up to 50 MB.
+          Works on <strong>every eReader or tablet with a web browser</strong> — high-contrast black-on-white e-ink layout with direct DRM-free EPUB &amp; PDF downloads up to 50 MB.
         </p>
         <div class="ereader-url-row">
           <code>${esc(inboxUrl)}</code>
@@ -248,18 +253,19 @@ export function renderEreaderSyncView(root) {
   function paint() {
     const base = getApiBaseUrl();
     const prefs = getEreaderPrefs();
-    const autoOn = status ? Boolean(status.autoSendOnDownload) : prefs.autoSendOnDownload;
+    const syncMode = status?.syncMode && ['new_only', 'all', 'manual'].includes(status.syncMode) ? status.syncMode : prefs.syncMode;
+    const modeInfo = SYNC_MODES.find((m) => m.id === syncMode) || SYNC_MODES[0];
     const books = status?.books || [];
     const pairCode = status?.pairCode || 'K7M4';
     const offlineEntries = getAllOfflineEreaderEntries();
-    const unsyncedCount = offlineEntries.filter((x) => !x.synced).length;
+    const pendingUnsynced = offlineEntries.filter((x) => !x.synced && !x.skipped).length;
 
     setTopbarAddAction(activeTab === 'devices' ? triggerBookUploadPicker : openLogProgressModal);
 
     root.innerHTML = `
       <div class="detail-page">
         <div class="tabs-row" style="margin-bottom:12px">
-          <button type="button" class="tab-btn ${activeTab === 'devices' ? 'active' : ''}" data-er-tab="devices">eReader Delivery (${books.length})</button>
+          <button type="button" class="tab-btn ${activeTab === 'devices' ? 'active' : ''}" data-er-tab="devices">eReader Sync Queue (${books.length})</button>
           <button type="button" class="tab-btn ${activeTab === 'progress' ? 'active' : ''}" data-er-tab="progress">Reading Progress</button>
         </div>
 
@@ -267,20 +273,20 @@ export function renderEreaderSyncView(root) {
           <section class="ereader-hero">
             <div class="ereader-hero-row">
               <div>
-                <div class="ereader-hero-title">Auto-Download Any Offline Book to Your eReaders</div>
-                <div class="ereader-hero-sub">
-                  ${autoOn
-                    ? 'ON · Every offline book on your shelf (EPUB, PDF, CBZ, FB2, DOCX, HTML, RTF, TXT, MD, MOBI, AZW3 · up to 50 MB) automatically mirrors to Kobo Clara BW, Kindle, PocketBook, KOReader/OPDS &amp; Wireless Inbox — even if added while offline.'
-                    : 'OFF · Turn on to automatically mirror all offline books to your eReaders.'}
-                </div>
+                <div class="ereader-hero-title">Manage eReader Book Sync</div>
+                <div class="ereader-hero-sub">${esc(modeInfo.desc)}</div>
               </div>
-              <button type="button" class="btn ${autoOn ? 'btn-primary' : 'btn-secondary'} btn-sm" id="er-auto-toggle" aria-pressed="${autoOn}">
-                ${autoOn ? 'Auto-Sync ON' : 'Auto-Sync OFF'}
-              </button>
+            </div>
+            <div class="chips-row wrap-chips" style="margin:0;padding:0">
+              ${SYNC_MODES.map((m) => `
+                <button type="button" class="chip ${syncMode === m.id ? 'active' : ''}" data-er-mode="${m.id}">
+                  ${syncMode === m.id ? '✓ ' : ''}${esc(m.label)}
+                </button>
+              `).join('')}
             </div>
             <div class="ereader-stats-strip">
-              <span>📚 ${books.length} ready on eReaders</span>
-              <span>💾 ${offlineEntries.length} offline on device${unsyncedCount > 0 ? ` (${unsyncedCount} pending)` : ''}</span>
+              <span>📚 ${books.length} in active sync queue</span>
+              <span>💾 ${offlineEntries.length} offline on device</span>
               <span>🔑 Code: <strong>${esc(pairCode)}</strong></span>
               <span>📦 Up to ${status?.maxUploadMb || 50} MB/book</span>
             </div>
@@ -288,37 +294,85 @@ export function renderEreaderSyncView(root) {
 
           <section class="ereader-guide-card" style="margin-bottom:14px">
             <div class="ereader-guide-head">
-              <strong>Your Offline Books on This Device (${offlineEntries.length})</strong>
+              <strong>Active eReader Sync Queue (${books.length})</strong>
               <div style="display:flex;gap:6px;flex-wrap:wrap">
-                <button type="button" class="btn btn-primary btn-sm" id="er-upload-btn">+ Pick Offline Books</button>
-                ${offlineEntries.length ? `<button type="button" class="btn btn-secondary btn-sm" id="er-sync-all-offline" ${syncingAllLabel ? 'disabled' : ''}>${esc(syncingAllLabel || (unsyncedCount > 0 ? `🔄 Sync ${unsyncedCount} Pending` : `🔄 Re-sync All (${offlineEntries.length})`))}</button>` : ''}
+                <button type="button" class="btn btn-primary btn-sm" id="er-upload-btn">+ Sync New Book</button>
+                ${books.length ? `<button type="button" class="btn btn-secondary btn-sm" id="er-clear-queue">Clear Queue</button>` : ''}
               </div>
             </div>
             <p class="ereader-tiny">
-              Select any offline book files from your phone or computer — Inkframe adds them to your offline library AND converts/syncs them wirelessly to Kobo Clara BW &amp; every eReader.
+              Only the books listed below sync when you tap <strong>Sync (↻)</strong> on your Kobo Clara BW (or open OPDS / Inbox). Removing a book from the queue stops it from double-syncing while <strong>keeping your downloaded copy safe on your Kobo</strong>.
             </p>
             <input type="file" id="er-upload-input" accept="${EREADER_ACCEPT_ATTR}" multiple hidden />
+
+            ${loadError && !status ? `<div class="loading-shell">Could not reach Inkframe sync server (${esc(loadError)}).</div>` : ''}
+            ${!status && !loadError ? '<div class="loading-shell">Loading your active eReader queue…</div>' : ''}
+            ${status && books.length === 0 ? '<div class="loading-shell">Sync queue is clean! Tap <strong>+ Sync New Book</strong> above (or <strong>Send Only This</strong> on any offline book below) to sync just that single book.</div>' : ''}
+            <div class="cards-stack">
+              ${books.map((b) => `
+                <article class="media-card">
+                  <div class="cover-box" style="background:linear-gradient(135deg,var(--books),#1f2937)">
+                    <span>📖</span>
+                    ${b.coverUrl ? `<img src="${esc(b.coverUrl)}" alt="" loading="lazy" onerror="this.remove()" />` : ''}
+                  </div>
+                  <div class="card-body">
+                    <h3 class="card-title">${esc(b.title)}</h3>
+                    <div class="card-author">${esc(b.author || 'Inkframe Library')}</div>
+                    <div class="card-meta">
+                      ${esc((b.format || 'epub').toUpperCase())}${b.sizeBytes ? ` · ${formatBytes(b.sizeBytes)}` : ''}${b.koboReady ? ' · ✓ Kobo Wi-Fi Ready' : ''}
+                    </div>
+                    <div class="card-actions">
+                      <button type="button" class="btn btn-secondary btn-sm" data-er-rm="${esc(b.uuid)}" data-er-rm-mode="queue" title="Remove from sync queue — keeps downloaded book on Kobo">Remove from Queue</button>
+                      <a class="btn btn-primary btn-sm" href="${esc(b.downloadUrl)}" download>Download</a>
+                      ${((b.format || 'epub') === 'epub' || b.koboReady) ? `<a class="btn btn-secondary btn-sm" href="${esc(b.kepubDownloadUrl)}" download>KEPUB</a>` : ''}
+                      ${status?.kindleEmail ? `<button type="button" class="btn btn-secondary btn-sm" data-er-email="${esc(b.uuid)}" data-er-target="kindle">📧 Kindle</button>` : ''}
+                      ${status?.pocketbookEmail ? `<button type="button" class="btn btn-secondary btn-sm" data-er-email="${esc(b.uuid)}" data-er-target="pocketbook">📧 PocketBook</button>` : ''}
+                      <button type="button" class="btn btn-secondary btn-sm" data-er-rm="${esc(b.uuid)}" data-er-rm-mode="device" title="Also remove this book from your Kobo on next sync">Delete from Kobo</button>
+                    </div>
+                  </div>
+                </article>
+              `).join('')}
+            </div>
+          </section>
+
+          <section class="ereader-guide-card" style="margin-bottom:14px">
+            <div class="ereader-guide-head">
+              <strong>Your Offline Books on This Device (${offlineEntries.length})</strong>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                ${pendingUnsynced > 0 ? `<button type="button" class="btn btn-primary btn-sm" id="er-sync-pending" ${syncingAllLabel ? 'disabled' : ''}>${esc(syncingAllLabel || `Sync ${pendingUnsynced} Pending`)}</button>` : ''}
+                <a class="btn btn-secondary btn-sm" href="#/free-library?tab=books">+ Free Classics</a>
+              </div>
+            </div>
+            <p class="ereader-tiny">
+              Pick any single book to send by itself, mark old books as <strong>Skipped</strong> so they never double-sync, or <strong>Delete</strong> local copies you no longer need.
+            </p>
             ${offlineEntries.length ? `
               <div class="cards-stack" style="margin-top:4px">
                 ${offlineEntries.map((item, idx) => `
-                  <div class="settings-row" style="padding:9px 11px">
+                  <div class="settings-row" style="padding:10px 11px;flex-direction:column;align-items:stretch;gap:8px">
                     <div style="min-width:0">
                       <div class="settings-row-title">${esc(item.title)}</div>
                       <div class="settings-row-sub">
                         ${esc((item.entry.ext || 'book').toUpperCase())} · ${formatBytes(item.entry.size || item.entry.file?.size || 0)}
-                        · ${item.synced ? '✓ Synced to Kobo &amp; eReaders' : '⏳ Offline on device — ready to sync'}
+                        · ${item.synced ? '✓ In Sync Queue' : (item.skipped ? '⊘ Skipped (won’t re-sync)' : 'Offline on device')}
                       </div>
                     </div>
-                    <button type="button" class="btn ${item.synced ? 'btn-secondary' : 'btn-primary'} btn-sm" data-er-push-offline="${idx}">
-                      ${item.synced ? 'Re-sync' : 'Send Now'}
-                    </button>
+                    <div class="card-actions" style="margin:0">
+                      <button type="button" class="btn ${item.synced ? 'btn-secondary' : 'btn-primary'} btn-sm" data-er-push-offline="${idx}">
+                        ${item.synced ? 'Send Again' : 'Send Only This'}
+                      </button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-er-skip-offline="${idx}">
+                        ${item.skipped ? 'Include in Sync' : 'Skip Auto-Sync'}
+                      </button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-er-del-local="${idx}">Delete</button>
+                    </div>
                   </div>
                 `).join('')}
               </div>
-            ` : `<p class="ereader-tiny" style="opacity:0.85">No offline books imported on this device yet. Tap <strong>+ Pick Offline Books</strong> above (or import in Books / Comics) to sync your own offline files!</p>`}
+            ` : `<p class="ereader-tiny" style="opacity:0.85">No offline books saved on this device yet. Tap <strong>+ Sync New Book</strong> above to pick any offline book!</p>`}
           </section>
 
-          <div class="settings-sec">Choose Your eReader</div>
+          <div class="settings-sec">eReader Setup Guides</div>
           <div class="chips-row wrap-chips" style="margin:0 0 10px">
             ${DEVICE_GUIDES.map((d) => `
               <button type="button" class="chip ${selectedDevice === d.id ? 'active' : ''}" data-er-dev="${d.id}">
@@ -328,40 +382,6 @@ export function renderEreaderSyncView(root) {
           </div>
 
           ${renderDeviceInstructions(status)}
-
-          <div class="settings-sec" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:16px">
-            <span>Ready to Download on Your eReaders (${books.length})</span>
-            <a class="btn btn-secondary btn-sm" href="#/free-library?tab=books">+ Free Classics</a>
-          </div>
-
-          ${loadError && !status ? `<div class="loading-shell">Could not reach Inkframe sync server (${esc(loadError)}). Any offline books you add stay saved on this device and will auto-sync as soon as the server reconnects.</div>` : ''}
-
-          <div class="cards-stack">
-            ${!status && !loadError ? '<div class="loading-shell">Loading your eReader library…</div>' : ''}
-            ${status && books.length === 0 ? '<div class="loading-shell">No books queued yet. Tap <strong>+ Pick Offline Books</strong> above or browse <a href="#/free-library?tab=books">Free Library</a>!</div>' : ''}
-            ${books.map((b) => `
-              <article class="media-card">
-                <div class="cover-box" style="background:linear-gradient(135deg,var(--books),#1f2937)">
-                  <span>📖</span>
-                  ${b.coverUrl ? `<img src="${esc(b.coverUrl)}" alt="" loading="lazy" onerror="this.remove()" />` : ''}
-                </div>
-                <div class="card-body">
-                  <h3 class="card-title">${esc(b.title)}</h3>
-                  <div class="card-author">${esc(b.author || 'Inkframe Library')}</div>
-                  <div class="card-meta">
-                    ${esc((b.format || 'epub').toUpperCase())}${b.sizeBytes ? ` · ${formatBytes(b.sizeBytes)}` : ''}${b.genre ? ` · ${esc(b.genre)}` : ''}${b.koboReady ? ' · ✓ Kobo Wi-Fi Sync Ready' : ''}
-                  </div>
-                  <div class="card-actions">
-                    <a class="btn btn-primary btn-sm" href="${esc(b.downloadUrl)}" download>Download ${esc((b.format || 'epub').toUpperCase())}</a>
-                    ${((b.format || 'epub') === 'epub' || b.koboReady) ? `<a class="btn btn-secondary btn-sm" href="${esc(b.kepubDownloadUrl)}" download>Kobo KEPUB</a>` : ''}
-                    ${status?.kindleEmail ? `<button type="button" class="btn btn-secondary btn-sm" data-er-email="${esc(b.uuid)}" data-er-target="kindle">📧 Kindle</button>` : ''}
-                    ${status?.pocketbookEmail ? `<button type="button" class="btn btn-secondary btn-sm" data-er-email="${esc(b.uuid)}" data-er-target="pocketbook">📧 PocketBook</button>` : ''}
-                    <button type="button" class="btn btn-secondary btn-sm" data-er-rm="${esc(b.uuid)}">Remove</button>
-                  </div>
-                </div>
-              </article>
-            `).join('')}
-          </div>
         ` : `
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
             <p style="margin:0;font-size:13px;color:var(--muted)">Two-way reading progress synced across Inkframe Web, Android, Kobo Clara BW &amp; KOReader.</p>
@@ -397,6 +417,29 @@ export function renderEreaderSyncView(root) {
       b.onclick = () => { activeTab = b.getAttribute('data-er-tab'); paint(); };
     });
 
+    root.querySelectorAll('[data-er-mode]').forEach((b) => {
+      b.onclick = async () => {
+        const nextMode = b.getAttribute('data-er-mode');
+        try {
+          await saveEreaderConfig({ syncMode: nextMode });
+          if (status) {
+            status.syncMode = nextMode;
+            status.autoSendOnDownload = nextMode !== 'manual';
+          }
+          const lbl = SYNC_MODES.find((m) => m.id === nextMode)?.label || nextMode;
+          toast(`Sync Mode: ${lbl}`);
+          if (nextMode === 'all') {
+            syncAllOfflineBooksToEreaders({ onlyUnsynced: true, silent: false }).then(() => {
+              if (root.isConnected && window.location.hash === mountHash) loadAll();
+            });
+          }
+        } catch (err) {
+          toast(err.message || 'Could not save sync mode.');
+        }
+        if (root.isConnected && window.location.hash === mountHash) paint();
+      };
+    });
+
     root.querySelectorAll('[data-er-dev]').forEach((b) => {
       b.onclick = () => {
         selectedDevice = b.getAttribute('data-er-dev');
@@ -405,31 +448,27 @@ export function renderEreaderSyncView(root) {
       };
     });
 
-    root.querySelector('#er-auto-toggle')?.addEventListener('click', async (e) => {
+    root.querySelector('#er-clear-queue')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
-      const next = !autoOn;
+      btn.textContent = 'Clearing…';
       try {
-        await saveEreaderConfig({ autoSendOnDownload: next });
-        if (status) status.autoSendOnDownload = next;
-        toast(next ? 'Auto-Sync ON! Every offline book will sync to your eReaders.' : 'Auto-Sync paused.');
-        if (next) {
-          syncAllOfflineBooksToEreaders({ onlyUnsynced: true, silent: false }).then(() => {
-            if (root.isConnected && window.location.hash === mountHash) loadAll();
-          });
-        }
+        const res = await clearEreaderQueue('queue');
+        if (status && Array.isArray(res.books)) status.books = res.books;
+        toast('Sync queue cleared! Already-downloaded books stay safe on your Kobo — only your next new book will sync.');
+        if (root.isConnected && window.location.hash === mountHash) paint();
       } catch (err) {
-        toast(err.message || 'Could not update setting.');
+        toast(err.message || 'Could not clear queue.');
+        if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Clear Queue'; }
       }
-      if (root.isConnected && window.location.hash === mountHash) paint();
     });
 
-    root.querySelector('#er-sync-all-offline')?.addEventListener('click', async () => {
-      const onlyUnsynced = unsyncedCount > 0;
+    root.querySelector('#er-sync-pending')?.addEventListener('click', async () => {
       syncingAllLabel = 'Syncing…';
       paint();
-      const res = await syncAllOfflineBooksToEreaders({
-        onlyUnsynced,
+      await syncAllOfflineBooksToEreaders({
+        onlyUnsynced: true,
+        includeSkipped: false,
         silent: false,
         onProgress: (done, total) => {
           syncingAllLabel = `Syncing ${done}/${total}…`;
@@ -437,9 +476,6 @@ export function renderEreaderSyncView(root) {
         },
       });
       syncingAllLabel = '';
-      if (res.syncedCount === 0 && res.failedCount > 0) {
-        toast('Could not reach sync server — books remain queued offline and will retry automatically.');
-      }
       if (root.isConnected && window.location.hash === mountHash) loadAll();
     });
 
@@ -456,13 +492,40 @@ export function renderEreaderSyncView(root) {
             status.syncRevision = res.syncRevision || status.syncRevision;
           }
           toast(res.convertedToEpub
-            ? `Converted & sent “${item.title}” (EPUB3) to Kobo Clara BW & all eReaders!`
-            : `Sent “${item.title}” to Kobo Clara BW, OPDS & Inbox!`);
+            ? `Sent ONLY “${item.title}” (Kobo EPUB3 ready)! Tap Sync on your Kobo.`
+            : `Sent ONLY “${item.title}” to your eReader queue!`);
           if (root.isConnected && window.location.hash === mountHash) paint();
         } catch (err) {
           toast(err.message || 'Could not send offline book.');
-          if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Send Now'; }
+          if (btn.isConnected) { btn.disabled = false; btn.textContent = 'Send Only This'; }
         }
+      };
+    });
+
+    root.querySelectorAll('[data-er-skip-offline]').forEach((btn) => {
+      btn.onclick = () => {
+        const item = offlineEntries[Number(btn.getAttribute('data-er-skip-offline'))];
+        if (!item) return;
+        const nextSkip = !item.skipped;
+        setOfflineEntrySkipped(item.entry.id, nextSkip);
+        toast(nextSkip ? `Skipped “${item.title}” — won’t auto-sync.` : `Included “${item.title}” in sync.`);
+        paint();
+      };
+    });
+
+    root.querySelectorAll('[data-er-del-local]').forEach((btn) => {
+      btn.onclick = async () => {
+        const item = offlineEntries[Number(btn.getAttribute('data-er-del-local'))];
+        if (!item) return;
+        btn.disabled = true;
+        if (item.syncInfo?.uuid) {
+          await removeEreaderBook(item.syncInfo.uuid, 'queue').then((res) => {
+            if (status && Array.isArray(res.books)) status.books = res.books;
+          }).catch(() => {});
+        }
+        await deleteLocalFile(item.entry.id).catch(() => {});
+        toast(`Deleted “${item.title}” from this device.`);
+        if (root.isConnected && window.location.hash === mountHash) paint();
       };
     });
 
@@ -523,7 +586,7 @@ export function renderEreaderSyncView(root) {
       const files = Array.from(e.target.files || []);
       e.target.value = '';
       if (!files.length) return;
-      toast(`Saving & syncing ${files.length} offline ${files.length === 1 ? 'book' : 'books'} to your eReaders…`);
+      toast(`Syncing ONLY the ${files.length} selected ${files.length === 1 ? 'book' : 'books'}…`);
       let uploaded = 0;
       for (const file of files) {
         let savedEntry = null;
@@ -531,7 +594,7 @@ export function renderEreaderSyncView(root) {
           const ext = (file.name || '').split('.').pop().toLowerCase();
           const preferred = ['cbz', 'cbr', 'zip'].includes(ext) ? 'comics' : 'books';
           savedEntry = await registerLocalFile(file, preferred);
-        } catch { /* still allow direct eReader upload even if unsupported by in-browser reader */ }
+        } catch { /* direct upload still works */ }
         try {
           const res = await uploadLocalBookToEreaders(file, {
             title: file.name.replace(/\.[^.]+$/, ''),
@@ -548,7 +611,7 @@ export function renderEreaderSyncView(root) {
       }
       if (uploaded > 0) {
         recordRewardEvent('bookmark', { xpOverride: 15, silent: true });
-        toast(`Synced ${uploaded} offline ${uploaded === 1 ? 'book' : 'books'} to Kobo Clara BW, OPDS & Inbox!`);
+        toast(`Queued ${uploaded} new ${uploaded === 1 ? 'book' : 'books'} — tap Sync on your Kobo Clara BW!`);
       }
       if (root.isConnected && window.location.hash === mountHash) paint();
     });
@@ -568,10 +631,10 @@ export function renderEreaderSyncView(root) {
               bodyHtml: `
                 <p style="margin:0 0 10px;font-size:13.5px;color:var(--muted)">
                   Automatic background email relay activates once <code>INKFRAME_RESEND_API_KEY</code> is added on Render.
-                  Right now you can download the DRM-free EPUB below and email it directly to <strong>${esc(res.recipient)}</strong>!
+                  Right now you can download the DRM-free book below and email it directly to <strong>${esc(res.recipient)}</strong>!
                 </p>
                 <div style="display:flex;gap:8px;flex-wrap:wrap">
-                  <a class="btn btn-primary btn-sm" href="${esc(res.downloadUrl)}" download>1. Download EPUB</a>
+                  <a class="btn btn-primary btn-sm" href="${esc(res.downloadUrl)}" download>1. Download Book</a>
                   <a class="btn btn-secondary btn-sm" href="mailto:${encodeURIComponent(res.recipient)}?subject=Send%20to%20eReader">2. Open Email App ›</a>
                 </div>
               `,
@@ -588,11 +651,14 @@ export function renderEreaderSyncView(root) {
     root.querySelectorAll('[data-er-rm]').forEach((btn) => {
       btn.onclick = async () => {
         const uuid = btn.getAttribute('data-er-rm');
+        const mode = btn.getAttribute('data-er-rm-mode') || 'queue';
         btn.disabled = true;
         try {
-          const res = await removeEreaderBook(uuid);
+          const res = await removeEreaderBook(uuid, mode);
           if (status && Array.isArray(res.books)) status.books = res.books;
-          toast('Removed from eReader sync queue.');
+          toast(mode === 'device'
+            ? 'Marked for deletion on your Kobo on next Sync (and removed from queue).'
+            : 'Removed from sync queue! Already-downloaded copy stays safe on your Kobo and won’t double-sync.');
           if (root.isConnected && window.location.hash === mountHash) paint();
         } catch (err) {
           toast(err.message || 'Could not remove book.');

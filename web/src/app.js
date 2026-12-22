@@ -5,7 +5,7 @@ import { initStickyNotes } from './components/stickyNotes.js?v=12';
 import { esc, openModal, toast } from './config.js';
 import { iconSvg } from './icons.js?v=3';
 import { checkBackendHealth, syncRemotePartners } from './services/api.js?v=3';
-import { autoSyncImportedFileIfEnabled, initOfflineEreaderAutoSync } from './services/ereaderSync.js?v=16';
+import { autoSyncImportedFileIfEnabled, initOfflineEreaderAutoSync } from './services/ereaderSync.js?v=17';
 import { openShelfEntry } from './services/localReader.js?v=3';
 import { clearTopbarAddAction, goBack, recordRoute, triggerTopbarAddAction } from './services/navigation.js';
 import { applyCurrentAppearance, getState, localShelfFiles, registerLocalFile, restoreLocalShelf, SUPPORTED_LOCAL_EXTENSIONS } from './state.js?v=3';
@@ -16,7 +16,7 @@ import { renderMusicLibrary } from './views/musicLibrary.js';
 import { renderCinemaView } from './views/cinemaView.js';
 import { renderCommunityView } from './views/communityView.js?v=3';
 import { renderFocusView } from './views/focusAndShelfView.js?v=12';
-import { renderAudiobookChaptersView, renderFilmDetailView, renderFreeLibraryView } from './views/freeLibraryView.js?v=16';
+import { renderAudiobookChaptersView, renderFilmDetailView, renderFreeLibraryView } from './views/freeLibraryView.js?v=17';
 import { renderHomeView } from './views/homeView.js?v=15';
 import {
   renderCoinWalletView,
@@ -24,8 +24,8 @@ import {
   renderIndieOriginalView,
   renderProView,
   renderReferralsView,
-} from './views/proAndCreatorView.js?v=16';
-import { cleanupFeedsView, getFeedsContextLabel, renderFeedsView } from './views/feedsView.js?v=16';
+} from './views/proAndCreatorView.js?v=17';
+import { cleanupFeedsView, getFeedsContextLabel, renderFeedsView } from './views/feedsView.js?v=17';
 import { renderPodcastShowView, renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=3';
 import {
   renderAudiobooksShelf,
@@ -36,7 +36,7 @@ import {
   renderGlobalSearchModal,
   renderNotesView,
   renderSharedView,
-} from './views/shelvesView.js?v=16';
+} from './views/shelvesView.js?v=17';
 
 const DESTINATIONS = [
   { id: 'home', hash: '#/home', label: 'Library', icon: 'book' },
