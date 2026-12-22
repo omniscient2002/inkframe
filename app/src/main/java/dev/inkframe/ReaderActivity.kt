@@ -3101,6 +3101,7 @@ class ReaderActivity : Activity() {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
                     saved = shelf.add(name, displayedTitle)
                     check(saved) { "The book could not be saved." }
+                    EreaderSync.autoDeliverLocalBook(applicationContext, file, displayedTitle)
                     publish { openEpub(ShelfEntry(name, displayedTitle, 0, -1), book) }
                     return@submit
                 }
@@ -3228,6 +3229,9 @@ class ReaderActivity : Activity() {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 committed = imported.isEmpty() || shelf.addBatch(imported)
                 check(committed) { "The $media could not be saved." }
+                imported.take(10).forEach { (id, shelfTitle) ->
+                    EreaderSync.autoDeliverLocalBook(applicationContext, File(filesDir, id), shelfTitle)
+                }
                 publish {
                     switchLibrary(media)
                     search.setText("")
@@ -3278,6 +3282,7 @@ class ReaderActivity : Activity() {
         val loaded = readPage(book, 0, useGuided)
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         check(shelf.add(file.name, title)) { "The imported comic could not be saved." }
+        EreaderSync.autoDeliverLocalBook(applicationContext, file, title)
         publish { display(book, 0, loaded.image, loaded.panels, cropRect = loaded.cropRect) }
     }
 

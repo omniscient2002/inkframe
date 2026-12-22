@@ -7,7 +7,7 @@ import { openShelfEntry } from '../services/localReader.js?v=3';
 import { getRewardsSnapshot, getSurprisePick } from '../services/rewardsEngine.js';
 import { getGrowthSnapshot } from '../services/growthEngine.js';
 import { openDailySparkModal } from './activityView.js?v=3';
-import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js';
+import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=14';
 import { getActiveFocusTimer } from './focusAndShelfView.js?v=12';
 import { iconSvg } from '../icons.js?v=3';
 import { applyCurrentAppearance, getState, localShelfFiles } from '../state.js?v=3';
@@ -162,7 +162,7 @@ export function renderHomeView(root, params) {
     <div class="utility-row-4">
       <a class="utility-btn" href="#/focus">Focus</a>
       <a class="utility-btn" href="#/collections">Collections</a>
-      <a class="utility-btn" href="#/shared">Shared</a>
+      <a class="utility-btn" href="#/shared">eReaders</a>
       <a class="utility-btn" href="#/settings">Settings</a>
     </div>
   `;

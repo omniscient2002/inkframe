@@ -14,6 +14,7 @@ import {
   tipCreatorWork,
   unlockCreatorChapter,
 } from '../services/api.js?v=3';
+import { queueCreatorWorkToEreaders } from '../services/ereaderSync.js';
 import {
   activateProTrial,
   addCoins,
@@ -422,7 +423,8 @@ export function renderIndieOriginalView(root, params) {
             <div style="font-size:13.5px;font-weight:700;color:var(--accent)">${esc(work.author)} · @${esc(work.handle || 'creator')}</div>
             <div style="font-size:12px;color:var(--muted)">${esc(work.genre)} · ${Number(work.reads || 0).toLocaleString()} reads · 💛 ${work.tipsCoins || 0} tips</div>
           </div>
-          <div style="display:flex;gap:6px;align-items:center">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <button type="button" class="btn btn-secondary btn-sm" id="ir-ereader">📲 eReader</button>
             <a class="btn btn-secondary btn-sm" id="ir-wallet" href="#/wallet">🪙 ${snap.coins}</a>
             <button type="button" class="btn btn-secondary btn-sm" id="ir-tip">💛 Tip</button>
           </div>
@@ -482,6 +484,20 @@ export function renderIndieOriginalView(root, params) {
       } catch (err) {
         toast(err?.message || 'Could not unlock chapter.');
         btn.disabled = false;
+      }
+    });
+
+    root.querySelector('#ir-ereader')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = 'Packaging…';
+      try {
+        await queueCreatorWorkToEreaders(work.id);
+        toast(`Packaged “${work.title}” as EPUB3 for Kobo Clara BW & all eReaders!`);
+        if (btn.isConnected) btn.textContent = '✓ On eReader';
+      } catch (err) {
+        toast(err?.message || 'Could not send to eReader.');
+        if (btn.isConnected) { btn.disabled = false; btn.textContent = '📲 eReader'; }
       }
     });
 

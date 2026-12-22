@@ -95,6 +95,11 @@ internal object CommunityLinks {
     fun promptAnswer(server: URI): URI = route(server, "inkframe/prompt/answer")
     fun leaderboardSync(server: URI): URI = route(server, "inkframe/leaderboard/sync")
     fun syncProgress(server: URI): URI = route(server, "inkframe/sync/progress")
+    fun ereaderStatus(server: URI): URI = route(server, "inkframe/ereader/status")
+    fun ereaderConfig(server: URI): URI = route(server, "inkframe/ereader/config")
+    fun ereaderQueue(server: URI): URI = route(server, "inkframe/ereader/queue")
+    fun ereaderUpload(server: URI): URI = route(server, "inkframe/ereader/upload")
+    fun ereaderRemove(server: URI): URI = route(server, "inkframe/ereader/remove")
 
     fun reports(server: URI): URI = route(server, "inkframe/reports")
 

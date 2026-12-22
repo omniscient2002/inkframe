@@ -8,6 +8,7 @@ import android.content.Context
 import android.os.Build
 import android.view.Gravity
 import android.webkit.CookieManager
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -32,62 +33,236 @@ internal data class SyncedProgressRecord(
     val timestamp: Long,
 )
 
+internal data class EreaderQueueBook(
+    val uuid: String,
+    val title: String,
+    val author: String,
+    val format: String,
+)
+
+internal data class EreaderHubSnapshot(
+    val koboConfBlock: String,
+    val opdsUrl: String,
+    val kosyncUrl: String,
+    val inboxUrl: String,
+    val pairCode: String,
+    val autoSend: Boolean,
+    val kindleEmail: String,
+    val pocketbookEmail: String,
+    val books: List<EreaderQueueBook>,
+)
+
 internal object EreaderSync {
+    private const val PREF_AUTO_SEND = "ereader_auto_send"
+    private const val MAX_UPLOAD_BYTES = 24L * 1024L * 1024L
+    private val ALLOWED_EXTS = setOf("epub", "pdf", "cbz", "txt", "md")
+
+    fun isAutoSendEnabled(context: Context): Boolean =
+        context.getSharedPreferences("reader", Context.MODE_PRIVATE).getBoolean(PREF_AUTO_SEND, true)
+
+    fun setAutoSendEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences("reader", Context.MODE_PRIVATE).edit()
+            .putBoolean(PREF_AUTO_SEND, enabled)
+            .apply()
+    }
+
+    fun autoDeliverLocalBook(context: Context, file: File, title: String, author: String = "Inkframe Android") {
+        if (!isAutoSendEnabled(context)) return
+        if (!file.exists() || file.length() <= 0L || file.length() > MAX_UPLOAD_BYTES) return
+        val ext = file.extension.lowercase(Locale.ROOT)
+        if (ext !in ALLOWED_EXTS) return
+        val site = context.connectedCommunity() ?: return
+        Thread({
+            runCatching { uploadLocalBook(site, file, title, author) }
+        }, "InkframeEreaderUpload").apply { isDaemon = true }.start()
+    }
+
+    fun autoDeliverRemoteBook(
+        context: Context,
+        title: String,
+        author: String,
+        sourceUrl: String,
+        coverUrl: String = "",
+        format: String = "epub",
+        description: String = "",
+        genre: String = "Books",
+        externalId: String = "",
+        sizeBytes: Long = 0L,
+    ) {
+        if (!isAutoSendEnabled(context)) return
+        if (!sourceUrl.startsWith("https://", ignoreCase = true)) return
+        val site = context.connectedCommunity() ?: return
+        Thread({
+            runCatching {
+                queueRemoteBook(site, title, author, sourceUrl, coverUrl, format, description, genre, externalId, sizeBytes)
+            }
+        }, "InkframeEreaderQueue").apply { isDaemon = true }.start()
+    }
+
     fun showDialog(activity: Activity, library: List<ShelfEntry>) {
         val site = activity.connectedCommunity()
         if (site == null) {
             Toast.makeText(activity, "Connect your InkFrame server in Community first.", Toast.LENGTH_SHORT).show()
             return
         }
+        val baseUrl = site.toASCIIString().trimEnd('/')
         val listBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        val statusText = activity.homeText("Loading synced e-reader progress…", 14f, CommunityStyle.muted)
+        val statusText = activity.homeText("Loading eReader sync hub & progress…", 13.5f, CommunityStyle.muted)
+        val queueSummary = activity.homeText("Checking Kobo Clara BW, OPDS & Inbox queue…", 13f, CommunityStyle.ink, "sans-serif-medium")
         val deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}".trim()
         val localHashes = mutableMapOf<String, Pair<ShelfEntry, Int>>()
         val shelf = LocalShelf(activity.getSharedPreferences("reader", Context.MODE_PRIVATE))
 
-        val root = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(activity.dp(18), activity.dp(8), activity.dp(18), activity.dp(8))
-            addView(activity.homeText(
-                "Sync reading progress across Kobo (Stock Nickel & KOReader), Kindle, PocketBook, Boox E-Ink, Android & iOS.",
-                14f, CommunityStyle.muted,
-            ))
-            val quickRow = LinearLayout(activity).apply {
-                setPadding(0, activity.dp(10), 0, activity.dp(10))
-                val copyKoSync = activity.homeText("Copy KoSync URL", 13f, CommunityStyle.accent, "sans-serif-medium").apply {
-                    gravity = Gravity.CENTER
-                    setPadding(activity.dp(10), activity.dp(8), activity.dp(10), activity.dp(8))
-                    background = activity.pressable(CommunityStyle.surfaceAlt, 10)
-                    setOnClickListener {
-                        copyText(activity, "KoSync Server URL", site.toASCIIString().trimEnd('/'))
-                    }
-                }
-                val copyKobo = activity.homeText("Copy Kobo Config", 13f, CommunityStyle.accent, "sans-serif-medium").apply {
-                    gravity = Gravity.CENTER
-                    setPadding(activity.dp(10), activity.dp(8), activity.dp(10), activity.dp(8))
-                    background = activity.pressable(CommunityStyle.surfaceAlt, 10)
-                    setOnClickListener {
-                        val line = "[OneStoreServices]\napi_endpoint=${site.toASCIIString().trimEnd('/')}/kobo/inkframe-sync-token"
-                        copyText(activity, "Kobo eReader.conf", line)
-                    }
-                }
-                addView(copyKoSync, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = activity.dp(8) })
-                addView(copyKobo, LinearLayout.LayoutParams(0, -2, 1f))
-            }
-            addView(quickRow)
-            addView(statusText, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = activity.dp(8) })
-            addView(ScrollView(activity).apply {
-                addView(listBox)
-            }, LinearLayout.LayoutParams(-1, activity.dp(260)))
+        var latestHub: EreaderHubSnapshot? = null
+        var autoSend = isAutoSendEnabled(activity)
+
+        val autoToggleBtn = activity.homeText(
+            if (autoSend) "Auto-Sync ON · Tap to pause" else "Auto-Sync OFF · Tap to enable",
+            13f,
+            if (autoSend) CommunityStyle.onAccent else CommunityStyle.ink,
+            "sans-serif-medium",
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(activity.dp(12), activity.dp(9), activity.dp(12), activity.dp(9))
+            background = activity.pressable(if (autoSend) CommunityStyle.accent else CommunityStyle.surfaceAlt, 10)
         }
 
-        fun renderRecords(records: List<SyncedProgressRecord>) {
+        fun refreshAutoToggleUi() {
+            autoToggleBtn.text = if (autoSend) "Auto-Sync ON · New books mirror to eReaders" else "Auto-Sync OFF · Tap to enable"
+            autoToggleBtn.setTextColor(if (autoSend) CommunityStyle.onAccent else CommunityStyle.ink)
+            autoToggleBtn.background = activity.pressable(if (autoSend) CommunityStyle.accent else CommunityStyle.surfaceAlt, 10)
+        }
+
+        autoToggleBtn.setOnClickListener {
+            autoSend = !autoSend
+            setAutoSendEnabled(activity, autoSend)
+            refreshAutoToggleUi()
+            Thread {
+                runCatching { saveConfig(site, autoSend = autoSend) }
+            }.start()
+            Toast.makeText(
+                activity,
+                if (autoSend) "Auto-Sync ON! Downloads will sync to Kobo & all eReaders." else "Auto-Sync paused.",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+
+        val kindleInput = EditText(activity).apply {
+            hint = "Kindle email (name@kindle.com)"
+            setSingleLine()
+            textSize = 13.5f
+            setTextColor(CommunityStyle.ink)
+            setHintTextColor(CommunityStyle.muted)
+            setPadding(activity.dp(10), activity.dp(8), activity.dp(10), activity.dp(8))
+            background = activity.surface(CommunityStyle.surfaceAlt, 10, CommunityStyle.rule)
+        }
+        val pbInput = EditText(activity).apply {
+            hint = "PocketBook email (name@pbsync.com)"
+            setSingleLine()
+            textSize = 13.5f
+            setTextColor(CommunityStyle.ink)
+            setHintTextColor(CommunityStyle.muted)
+            setPadding(activity.dp(10), activity.dp(8), activity.dp(10), activity.dp(8))
+            background = activity.surface(CommunityStyle.surfaceAlt, 10, CommunityStyle.rule)
+        }
+
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(activity.dp(16), activity.dp(8), activity.dp(16), activity.dp(8))
+            addView(activity.homeText(
+                "Auto-deliver DRM-free books & sync progress across Kobo Clara BW (Wi-Fi Sync & Browser), Kindle, PocketBook, KOReader/OPDS, Boox & any Wi-Fi eReader.",
+                13.5f, CommunityStyle.muted,
+            ))
+            addView(autoToggleBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(10) })
+            addView(queueSummary, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(8) })
+
+            fun pillBtn(label: String, onClick: () -> Unit) =
+                activity.homeText(label, 12.5f, CommunityStyle.accent, "sans-serif-medium").apply {
+                    gravity = Gravity.CENTER
+                    setPadding(activity.dp(8), activity.dp(8), activity.dp(8), activity.dp(8))
+                    background = activity.pressable(CommunityStyle.surfaceAlt, 10)
+                    setOnClickListener { onClick() }
+                }
+
+            val row1 = LinearLayout(activity).apply {
+                setPadding(0, activity.dp(8), 0, activity.dp(4))
+                addView(pillBtn("Kobo Clara BW Config") {
+                    val conf = latestHub?.koboConfBlock ?: "[OneStoreServices]\napi_endpoint=$baseUrl/kobo/inkframe-sync-token"
+                    copyText(activity, "Kobo eReader.conf", conf)
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = activity.dp(6) })
+                addView(pillBtn("OPDS (KOReader/Boox)") {
+                    copyText(activity, "OPDS 1.2 Catalog URL", latestHub?.opdsUrl ?: "$baseUrl/opds")
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            val row2 = LinearLayout(activity).apply {
+                setPadding(0, activity.dp(2), 0, activity.dp(8))
+                addView(pillBtn("Wireless Inbox URL") {
+                    val code = latestHub?.pairCode ?: "K7M4"
+                    copyText(activity, "Wireless Inbox (Code $code)", latestHub?.inboxUrl ?: "$baseUrl/ereader")
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = activity.dp(6) })
+                addView(pillBtn("KoSync Progress URL") {
+                    copyText(activity, "KoSync Server URL", latestHub?.kosyncUrl ?: "$baseUrl/kosync")
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            addView(row1)
+            addView(row2)
+
+            addView(kindleInput, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = activity.dp(6) })
+            addView(pbInput, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = activity.dp(6) })
+            val saveEmailBtn = activity.homeText("Save Kindle / PocketBook Emails", 12.5f, CommunityStyle.accent, "sans-serif-medium").apply {
+                gravity = Gravity.CENTER
+                setPadding(activity.dp(10), activity.dp(7), activity.dp(10), activity.dp(7))
+                background = activity.pressable(CommunityStyle.surfaceAlt, 10)
+                setOnClickListener {
+                    val ke = kindleInput.text.toString().trim()
+                    val pe = pbInput.text.toString().trim()
+                    Thread {
+                        val ok = runCatching { saveConfig(site, kindleEmail = ke, pocketbookEmail = pe) }.isSuccess
+                        activity.runOnUiThread {
+                            Toast.makeText(activity, if (ok) "Saved eReader emails!" else "Enter a valid email address.", Toast.LENGTH_SHORT).show()
+                        }
+                    }.start()
+                }
+            }
+            addView(saveEmailBtn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = activity.dp(8) })
+            addView(statusText, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = activity.dp(6) })
+            addView(ScrollView(activity).apply {
+                addView(listBox)
+            }, LinearLayout.LayoutParams(-1, activity.dp(210)))
+        }
+
+        fun renderRecords(hub: EreaderHubSnapshot?, records: List<SyncedProgressRecord>) {
+            latestHub = hub
+            if (hub != null) {
+                autoSend = hub.autoSend
+                setAutoSendEnabled(activity, autoSend)
+                refreshAutoToggleUi()
+                if (kindleInput.text.isNullOrBlank() && hub.kindleEmail.isNotBlank()) kindleInput.setText(hub.kindleEmail)
+                if (pbInput.text.isNullOrBlank() && hub.pocketbookEmail.isNotBlank()) pbInput.setText(hub.pocketbookEmail)
+                queueSummary.text = "${hub.books.size} books ready on Kobo / OPDS / Inbox · Code: ${hub.pairCode}"
+            }
             listBox.removeAllViews()
+            if (hub != null && hub.books.isNotEmpty()) {
+                listBox.addView(activity.homeText("Queued for eReader Auto-Download", 12.5f, CommunityStyle.accent, "sans-serif-medium").apply {
+                    setPadding(0, 0, 0, activity.dp(4))
+                })
+                for (b in hub.books.take(6)) {
+                    val bCard = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(activity.dp(10), activity.dp(8), activity.dp(10), activity.dp(8))
+                        background = activity.surface(CommunityStyle.surfaceAlt, 10, CommunityStyle.rule)
+                        addView(activity.homeText(b.title, 14f, CommunityStyle.ink, "sans-serif-medium"))
+                        addView(activity.homeText("${b.author} · ${b.format.uppercase(Locale.ROOT)} · Ready for Kobo & All Readers", 12f, CommunityStyle.muted))
+                    }
+                    listBox.addView(bCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = activity.dp(6) })
+                }
+            }
+
             if (records.isEmpty()) {
-                statusText.text = "No synced e-reader records yet. Tap Sync Now!"
+                statusText.text = "No synced reading progress yet. Tap Sync All!"
                 return
             }
-            statusText.text = "${records.size} books synced across your devices"
+            statusText.text = "${records.size} synced progress records across devices"
             for (rec in records) {
                 val pct = (rec.percentage * 100.0).toInt().coerceIn(0, 100)
                 val card = LinearLayout(activity).apply {
@@ -119,9 +294,9 @@ internal object EreaderSync {
                         )
                         val label = if (localItem.ebook) {
                             val paraSuffix = parsed.paragraphIndex?.let { " · ¶$it" }.orEmpty()
-                            "Apply to Pixel (Ch ${parsed.chapterOrPage + 1}/$totalChapters$paraSuffix)"
+                            "Apply to Phone (Ch ${parsed.chapterOrPage + 1}/$totalChapters$paraSuffix)"
                         } else {
-                            "Apply to Pixel (Page ${parsed.chapterOrPage + 1})"
+                            "Apply to Phone (Page ${parsed.chapterOrPage + 1})"
                         }
                         val applyBtn = activity.homeText(label, 13f,
                             CommunityStyle.onAccent, "sans-serif-medium").apply {
@@ -146,7 +321,7 @@ internal object EreaderSync {
         }
 
         fun refreshSync(pushLocal: Boolean) {
-            statusText.text = if (pushLocal) "Syncing local library & e-readers…" else "Fetching synced progress…"
+            statusText.text = if (pushLocal) "Syncing books & progress to eReaders…" else "Fetching eReader hub & progress…"
             Thread {
                 val result = runCatching {
                     for (item in library.take(15)) {
@@ -166,14 +341,19 @@ internal object EreaderSync {
                                 }.getOrDefault("/body/DocFragment[${item.page + 1}]/body")
                             } else "${item.page + 1}"
                             pushProgress(site, hash, item.displayTitle, pct, locator, deviceName)
+                            if (!item.audiobook && autoSend && file.extension.lowercase(Locale.ROOT) in ALLOWED_EXTS && file.length() <= MAX_UPLOAD_BYTES) {
+                                runCatching { uploadLocalBook(site, file, item.displayTitle, deviceName) }
+                            }
                         }
                     }
-                    fetchAll(site)
+                    val hub = runCatching { fetchHubStatus(site) }.getOrNull()
+                    val prog = fetchAll(site)
+                    hub to prog
                 }
                 activity.runOnUiThread {
                     if (activity.isDestroyed || activity.isFinishing) return@runOnUiThread
                     result.fold(
-                        onSuccess = ::renderRecords,
+                        onSuccess = { (hub, recs) -> renderRecords(hub, recs) },
                         onFailure = { statusText.text = "Couldn’t reach sync server. Check connection." },
                     )
                 }
@@ -181,10 +361,10 @@ internal object EreaderSync {
         }
 
         val dialog = AlertDialog.Builder(activity)
-            .setTitle("E-Reader & Kobo Sync")
+            .setTitle("eReader Auto-Delivery & Sync")
             .setView(root)
             .setNegativeButton("Close", null)
-            .setPositiveButton("Sync Now", null)
+            .setPositiveButton("Sync All", null)
             .inkShow(DialogPalette.Home)
 
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
@@ -197,6 +377,101 @@ internal object EreaderSync {
         val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
         Toast.makeText(activity, "Copied $label!", Toast.LENGTH_SHORT).show()
+    }
+
+    fun fetchHubStatus(site: URI): EreaderHubSnapshot {
+        val endpoint = CommunityLinks.ereaderStatus(site).toASCIIString()
+        val conn = URL(endpoint).openConnection() as HttpURLConnection
+        conn.connectTimeout = 8000
+        conn.readTimeout = 8000
+        CookieManager.getInstance().getCookie(endpoint)?.let { conn.setRequestProperty("Cookie", it) }
+        val text = conn.inputStream.bufferedReader().use { it.readText() }
+        val json = JSONObject(text)
+        val arr = json.optJSONArray("books")
+        val books = if (arr != null) List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            EreaderQueueBook(
+                uuid = o.optString("uuid"),
+                title = o.optString("title"),
+                author = o.optString("author", "Inkframe Library"),
+                format = o.optString("format", "epub"),
+            )
+        } else emptyList()
+        return EreaderHubSnapshot(
+            koboConfBlock = json.optString("koboConfBlock"),
+            opdsUrl = json.optString("opdsUrl"),
+            kosyncUrl = json.optString("kosyncUrl"),
+            inboxUrl = json.optString("inboxUrl"),
+            pairCode = json.optString("pairCode", "K7M4"),
+            autoSend = json.optBoolean("autoSendOnDownload", true),
+            kindleEmail = json.optString("kindleEmail"),
+            pocketbookEmail = json.optString("pocketbookEmail"),
+            books = books,
+        )
+    }
+
+    fun saveConfig(site: URI, autoSend: Boolean? = null, kindleEmail: String? = null, pocketbookEmail: String? = null) {
+        val endpoint = CommunityLinks.ereaderConfig(site).toASCIIString()
+        val conn = URL(endpoint).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.connectTimeout = 8000
+        conn.readTimeout = 8000
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+        fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+        val parts = mutableListOf<String>()
+        autoSend?.let { parts += "autoSendOnDownload=${if (it) "1" else "0"}" }
+        kindleEmail?.let { parts += "kindleEmail=${enc(it)}" }
+        pocketbookEmail?.let { parts += "pocketbookEmail=${enc(it)}" }
+        conn.outputStream.use { it.write(parts.joinToString("&").toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        conn.disconnect()
+        check(code in 200..299) { "Config save returned HTTP $code" }
+    }
+
+    fun queueRemoteBook(
+        site: URI,
+        title: String,
+        author: String,
+        sourceUrl: String,
+        coverUrl: String = "",
+        format: String = "epub",
+        description: String = "",
+        genre: String = "Books",
+        externalId: String = "",
+        sizeBytes: Long = 0L,
+    ) {
+        val endpoint = CommunityLinks.ereaderQueue(site).toASCIIString()
+        val conn = URL(endpoint).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.connectTimeout = 8000
+        conn.readTimeout = 10000
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+        fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+        val body = "title=${enc(title)}&author=${enc(author)}&sourceUrl=${enc(sourceUrl)}&coverUrl=${enc(coverUrl)}&format=${enc(format)}&description=${enc(description)}&genre=${enc(genre)}&externalId=${enc(externalId)}&sizeBytes=$sizeBytes"
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        conn.responseCode
+        conn.disconnect()
+    }
+
+    fun uploadLocalBook(site: URI, file: File, title: String, author: String = "Inkframe Android") {
+        val base = CommunityLinks.ereaderUpload(site).toASCIIString()
+        fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+        val ext = file.extension.lowercase(Locale.ROOT).ifBlank { "epub" }
+        val safeName = title.replace(Regex("[^a-zA-Z0-9._-]+"), "_").take(64).ifBlank { "book" } + ".$ext"
+        val sep = if ('?' in base) "&" else "?"
+        val endpoint = "${base}${sep}filename=${enc(safeName)}&title=${enc(title)}&author=${enc(author)}"
+        val conn = URL(endpoint).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.connectTimeout = 10000
+        conn.readTimeout = 30000
+        conn.setRequestProperty("Content-Type", "application/octet-stream")
+        conn.setFixedLengthStreamingMode(file.length())
+        conn.outputStream.use { out -> file.inputStream().use { it.copyTo(out) } }
+        conn.responseCode
+        conn.disconnect()
     }
 
     fun fetchAll(site: URI): List<SyncedProgressRecord> {

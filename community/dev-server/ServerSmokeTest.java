@@ -228,6 +228,71 @@ public class ServerSmokeTest {
         try (OutputStream os = refDup.getOutputStream()) { os.write("code=REF-MAYA26&friendName=Maya+Lin".getBytes(StandardCharsets.UTF_8)); }
         check(refDup.getResponseCode() == 409, "POST /inkframe/referral/claim rejects duplicate referral code (409)");
 
+        // 11. Universal eReader Auto-Delivery (Kobo Clara BW Sync API, OPDS 1.2, Wireless E-Ink Inbox, Upload & Indie Original EPUB3)
+        HttpURLConnection erStatus = req(base + "/inkframe/ereader/status", "GET", null, null);
+        String erStatusBody = readBody(erStatus);
+        check(erStatus.getResponseCode() == 200 && erStatusBody.contains("\"koboApiEndpoint\"") && erStatusBody.contains("/opds\"") && erStatusBody.contains("\"pairCode\"") && erStatusBody.contains("Pride and Prejudice"), "GET /inkframe/ereader/status returns Kobo/OPDS/Inbox URLs & seeded books");
+
+        HttpURLConnection erCfg = req(base + "/inkframe/ereader/config", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        erCfg.setDoOutput(true);
+        try (OutputStream os = erCfg.getOutputStream()) { os.write("autoSendOnDownload=1&selectedDevice=kobo-clara-bw&kindleEmail=reader@kindle.com&pocketbookEmail=reader@pbsync.com".getBytes(StandardCharsets.UTF_8)); }
+        String erCfgBody = readBody(erCfg);
+        check(erCfg.getResponseCode() == 200 && erCfgBody.contains("\"saved\":true") && erCfgBody.contains("reader@kindle.com"), "POST /inkframe/ereader/config saves device & Kindle/PocketBook emails");
+
+        HttpURLConnection erUpload = req(base + "/inkframe/ereader/upload?filename=My_Notes_Guide.txt&title=My+Notes+Guide&author=Alex+Reader", "POST", "Content-Type", "application/octet-stream");
+        erUpload.setDoOutput(true);
+        try (OutputStream os = erUpload.getOutputStream()) { os.write("Chapter One\n\nInkframe wirelessly delivers DRM-free books to Kobo Clara BW and every eReader.".getBytes(StandardCharsets.UTF_8)); }
+        String erUpBody = readBody(erUpload);
+        check(erUpload.getResponseCode() == 200 && erUpBody.contains("\"uploaded\":true") && erUpBody.contains("\"format\":\"epub\""), "POST /inkframe/ereader/upload packages TXT into real EPUB3 & queues for all eReaders");
+        java.util.regex.Matcher mUuid = java.util.regex.Pattern.compile("\"uuid\":\"([^\"]+)\"").matcher(erUpBody);
+        check(mUuid.find(), "Extracted uploaded eReader book UUID");
+        String upUuid = mUuid.group(1);
+
+        HttpURLConnection erQueueOrig = req(base + "/inkframe/ereader/queue", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        erQueueOrig.setDoOutput(true);
+        try (OutputStream os = erQueueOrig.getOutputStream()) { os.write("creatorWorkId=orig-101".getBytes(StandardCharsets.UTF_8)); }
+        String erOrigBody = readBody(erQueueOrig);
+        check(erQueueOrig.getResponseCode() == 200 && erOrigBody.contains("\"queued\":true"), "POST /inkframe/ereader/queue packages Indie Original into EPUB3");
+
+        HttpURLConnection erSsrf = req(base + "/inkframe/ereader/queue", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        erSsrf.setDoOutput(true);
+        try (OutputStream os = erSsrf.getOutputStream()) { os.write("title=Bad&sourceUrl=http%3A%2F%2F127.0.0.1%3A18766%2Fhealth".getBytes(StandardCharsets.UTF_8)); }
+        check(erSsrf.getResponseCode() == 403, "POST /inkframe/ereader/queue blocks SSRF loopback sourceUrl (403)");
+
+        HttpURLConnection koboInit = req(base + "/kobo/inkframe-sync-token/v1/initialization", "GET", null, null);
+        String koboInitBody = readBody(koboInit);
+        check(koboInit.getResponseCode() == 200 && koboInitBody.contains("\"library_sync\"") && koboInitBody.contains("\"image_url_template\""), "Kobo /v1/initialization returns full Resources & image_url_template");
+
+        HttpURLConnection koboSync = req(base + "/kobo/inkframe-sync-token/v1/library/sync", "GET", null, null);
+        String koboSyncBody = readBody(koboSync);
+        String syncTok = koboSync.getHeaderField("X-Kobo-SyncToken");
+        check(koboSync.getResponseCode() == 200 && "done".equals(koboSync.getHeaderField("X-Kobo-Sync")) && syncTok != null && !syncTok.isBlank(), "Kobo /v1/library/sync emits X-Kobo-Sync & X-Kobo-SyncToken headers");
+        check(koboSyncBody.contains("\"BookMetadata\"") && koboSyncBody.contains("\"DownloadUrls\"") && koboSyncBody.contains("\"DrmType\":\"None\"") && koboSyncBody.contains("My Notes Guide"), "Kobo /v1/library/sync includes BookMetadata, DownloadUrls & uploaded EPUB");
+
+        HttpURLConnection koboSync2 = req(base + "/kobo/inkframe-sync-token/v1/library/sync", "GET", "X-Kobo-SyncToken", syncTok);
+        String koboSync2Body = readBody(koboSync2);
+        check(koboSync2.getResponseCode() == 200 && koboSync2Body.trim().equals("[]"), "Kobo incremental sync returns [] when client sync token is up-to-date");
+
+        HttpURLConnection koboDl = req(base + "/kobo/inkframe-sync-token/download/" + upUuid + "/My_Notes_Guide.epub", "GET", null, null);
+        check(koboDl.getResponseCode() == 200 && String.valueOf(koboDl.getContentType()).contains("epub+zip"), "Kobo download endpoint streams valid application/epub+zip binary");
+        byte[] epubMagic = new byte[4];
+        try (InputStream is = koboDl.getInputStream()) { is.read(epubMagic); }
+        check(epubMagic[0] == 'P' && epubMagic[1] == 'K', "Downloaded EPUB starts with valid ZIP/EPUB PK signature");
+
+        HttpURLConnection opds = req(base + "/opds", "GET", null, null);
+        String opdsBody = readBody(opds);
+        check(opds.getResponseCode() == 200 && String.valueOf(opds.getContentType()).contains("atom+xml") && opdsBody.contains("opds-spec.org/acquisition") && opdsBody.contains("My Notes Guide"), "GET /opds serves valid OPDS 1.2 Atom acquisition feed");
+
+        HttpURLConnection inbox = req(base + "/ereader", "GET", null, null);
+        String inboxBody = readBody(inbox);
+        check(inbox.getResponseCode() == 200 && inboxBody.contains("Inkframe eReader Inbox") && inboxBody.contains("kepub.epub") && inboxBody.contains("My Notes Guide"), "GET /ereader serves E-Ink Wireless Inbox with EPUB & Kobo KEPUB links");
+
+        HttpURLConnection erEmail = req(base + "/inkframe/ereader/email", "POST", "Content-Type", "application/x-www-form-urlencoded");
+        erEmail.setDoOutput(true);
+        try (OutputStream os = erEmail.getOutputStream()) { os.write(("uuid=" + upUuid + "&target=kindle").getBytes(StandardCharsets.UTF_8)); }
+        String erEmailBody = readBody(erEmail);
+        check(erEmail.getResponseCode() == 200 && erEmailBody.contains("reader@kindle.com") && erEmailBody.contains("downloadUrl"), "POST /inkframe/ereader/email responds cleanly for Kindle delivery");
+
         System.out.println("ALL_SERVER_SMOKE_TESTS_PASSED=" + passed);
     }
 }

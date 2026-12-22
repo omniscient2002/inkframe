@@ -1,15 +1,15 @@
 // Exact Android Shelf Views + Full Collections Manager, Cross-Device Reading Sync Hub & Unified Global Search!
 import { CATALOGS } from '../../data/catalogs.js';
-import { esc, getApiBaseUrl, openModal, toast } from '../config.js';
+import { esc, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=3';
-import { fetchSyncProgress, pushSyncProgress } from '../services/api.js?v=3';
 import { loadFeedSnapshot } from '../services/feedsEngine.js';
 import { openQuoteCardStudio } from '../components/quoteCardStudio.js';
 import { openShelfEntry } from '../services/localReader.js?v=3';
 import { goBack, setTopbarAddAction } from '../services/navigation.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
 import { addQuickNote, deleteQuickNote, getState, localShelfFiles, updateState } from '../state.js?v=3';
-import { renderReadingShelf, shelfTitle } from './readingShelf.js?v=3';
+import { renderEreaderSyncView } from './ereaderSyncView.js?v=14';
+import { renderReadingShelf, shelfTitle } from './readingShelf.js?v=14';
 
 export function renderComicsShelf(root) {
   renderReadingShelf(root, {
@@ -322,93 +322,7 @@ export function renderNotesView(root) {
 }
 
 export function renderSharedView(root) {
-  function openLogProgressModal(onSaved) {
-    openModal({
-      title: 'Sync Reading Progress',
-      bodyHtml: `
-        <form class="cm-form" id="sync-push-form">
-          <label>Book or Comic title<input name="title" required maxlength="100" placeholder="e.g. Dune, Planetes Vol. 1" /></label>
-          <div class="cm-two-col">
-            <label>Progress (%)<input name="pct" type="number" min="0" max="100" value="25" required /></label>
-            <label>Chapter / Page<input name="locator" maxlength="80" placeholder="Chapter 5 · p. 94" /></label>
-          </div>
-          <div style="display:flex;justify-content:flex-end;gap:8px">
-            <button type="button" class="btn btn-secondary btn-sm" id="sp-cancel">Cancel</button>
-            <button type="submit" class="btn btn-primary btn-sm" id="sp-save">Sync Now (+15 XP)</button>
-          </div>
-        </form>
-      `,
-      onMount(slot, close) {
-        slot.querySelector('#sp-cancel').onclick = close;
-        slot.querySelector('#sync-push-form').onsubmit = async (e) => {
-          e.preventDefault();
-          const btn = slot.querySelector('#sp-save');
-          btn.disabled = true;
-          try {
-            const title = e.target.elements.title.value.trim();
-            const pct = Math.max(0, Math.min(100, Number(e.target.elements.pct.value) || 0)) / 100;
-            const locator = e.target.elements.locator.value.trim();
-            const doc = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48) || `doc-${Date.now()}`;
-            await pushSyncProgress({ document: doc, title, percentage: pct, locator, device: 'Inkframe Web' });
-            recordRewardEvent('bookmark', { xpOverride: 15 });
-            toast(`Synced “${title}” (${Math.round(pct * 100)}%)!`);
-            close();
-            onSaved?.();
-          } catch (err) {
-            toast(err.message || 'Sync failed.');
-            btn.disabled = false;
-          }
-        };
-      },
-    });
-  }
-
-  async function paint() {
-    const base = getApiBaseUrl();
-    setTopbarAddAction(() => openLogProgressModal(paint));
-    root.innerHTML = `
-      <p style="margin:0 0 12px;font-size:13px;color:var(--muted)">Your reading progress synced across Inkframe Web, Android, KOReader &amp; Kobo. Tap + Add above to log progress.</p>
-      <div id="sync-records-slot" class="cards-stack"><div class="loading-shell">Loading synced reading progress…</div></div>
-      <div class="media-card" style="flex-direction:column;align-items:flex-start;gap:8px;margin-top:14px">
-        <h3 class="card-title">eReader Sync Endpoints (KOReader &amp; Kobo)</h3>
-        <p class="card-desc" style="-webkit-line-clamp:4;margin:0">
-          Connect KOReader (KoSync) or Kobo eReaders directly to your Inkframe cloud server to keep reading progress synced across Web, Android, and e-ink devices.
-        </p>
-        <div class="card-actions">
-          <button type="button" class="btn btn-secondary btn-sm" id="copy-kosync">Copy KoSync URL</button>
-          <a class="btn btn-primary btn-sm" href="#/community">Community ›</a>
-          <a class="btn btn-secondary btn-sm" href="#/free-library">Free Library ›</a>
-        </div>
-      </div>
-    `;
-    root.querySelector('#copy-kosync').onclick = () => {
-      const url = `${base}/kosync`;
-      navigator.clipboard?.writeText(url).then(() => toast(`Copied ${url}`)).catch(() => toast(url));
-    };
-
-    const slot = root.querySelector('#sync-records-slot');
-    try {
-      const data = await fetchSyncProgress();
-      if (!slot.isConnected) return;
-      const records = (data.records || []).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      slot.innerHTML = records.length ? records.map((rec) => {
-        const pct = Math.round((Number(rec.percentage) || 0) * 100);
-        return `
-          <article class="post-card" style="padding:12px;margin-bottom:0">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-              <strong>${esc(rec.title || rec.document)}</strong>
-              <span class="cm-prompt-xp">${pct}%</span>
-            </div>
-            <div class="muted-note" style="margin:4px 0 8px">${esc([rec.progress, rec.device].filter(Boolean).join(' · '))}</div>
-            <div class="cm-buddy-bar"><div class="cm-buddy-bar-fill" style="width:${pct}%"></div></div>
-          </article>
-        `;
-      }).join('') : '<p class="muted-note">No synced reading progress yet. Click “+ Sync Progress” above to log your first title.</p>';
-    } catch (err) {
-      if (slot.isConnected) slot.innerHTML = `<p class="muted-note">Could not load cloud sync (${esc(err.message)}).</p>`;
-    }
-  }
-  paint();
+  renderEreaderSyncView(root);
 }
 
 export function renderGlobalSearchModal() {

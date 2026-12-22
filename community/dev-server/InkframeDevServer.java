@@ -6,13 +6,17 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.*;
 import java.util.List;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import java.util.regex.*;
+import java.util.zip.CRC32;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 /**
  * High-concurrency InkFrame Multi-Platform Backend (Android + Web PWA) — v5 Cloud-Ready.
@@ -62,6 +66,18 @@ public class InkframeDevServer {
     static final List<Map<String, Object>> REFERRED_FRIENDS = new CopyOnWriteArrayList<>();
     static final Set<String> CLAIMED_REFERRAL_CODES = ConcurrentHashMap.newKeySet();
     static volatile String myClaimedReferralCode = "";
+
+    // Universal eReader Auto-Delivery Hub (Kobo Clara BW / Kobo Sync API, OPDS 1.2, Wireless E-Ink Inbox, Kindle & PocketBook Email Relay)
+    static final int MAX_UPLOAD_BOOK_BYTES = 24 * 1024 * 1024;
+    static final long MAX_EREADER_CACHE_BYTES = 64L * 1024 * 1024;
+    static final List<Map<String, Object>> EREADER_BOOKS = new CopyOnWriteArrayList<>();
+    static final Map<String, Map<String, Object>> EREADER_BOOKS_BY_UUID = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, byte[]> EREADER_BYTES = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, byte[]> EREADER_COVERS = new ConcurrentHashMap<>();
+    static final Map<String, Object> EREADER_CONFIG = new ConcurrentHashMap<>();
+    static final AtomicLong EREADER_SYNC_REV = new AtomicLong(1);
+    static final AtomicLong EREADER_DELIVERIES = new AtomicLong();
+    static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     static final AtomicInteger NEXT_CLUB_ID = new AtomicInteger(10);
     static final AtomicLong NEXT_POST_ID = new AtomicLong(200);
@@ -305,6 +321,7 @@ public class InkframeDevServer {
 
         seedEngagementLoops();
         seedCreatorMarketplace();
+        seedEreaderHub();
 
         KOSYNC_USERS.put("alex_reader", "inkframe");
         putSync("demo-alice-epub-md5", "Alice in Wonderland", 0.42, "Chapter 5 · Advice from a Caterpillar", "Kobo Libra Colour (KOReader)", "kobo-libra-01");
@@ -316,6 +333,707 @@ public class InkframeDevServer {
         for (int i = 1; i <= 12; i++) {
             try { getOrRenderArtwork(i); } catch (IOException ignored) {}
         }
+    }
+
+    static void seedEreaderHub() {
+        EREADER_CONFIG.put("koboToken", "inkframe-sync-token");
+        EREADER_CONFIG.put("pairCode", "K7M4");
+        EREADER_CONFIG.put("autoSendOnDownload", true);
+        EREADER_CONFIG.put("selectedDevice", "kobo-clara-bw");
+        EREADER_CONFIG.put("kindleEmail", "");
+        EREADER_CONFIG.put("pocketbookEmail", "");
+        String fromEmail = envOrEmpty("INKFRAME_FROM_EMAIL");
+        EREADER_CONFIG.put("senderEmail", fromEmail.isEmpty() ? "delivery@inkframe.app" : fromEmail);
+
+        addEreaderBook(
+            "6d3f1c8a-2b74-4f10-9e11-100000000011",
+            "Alice's Adventures in Wonderland",
+            "Lewis Carroll",
+            "epub",
+            "https://www.gutenberg.org/ebooks/11.epub3.images",
+            "https://www.gutenberg.org/cache/epub/11/pg11.cover.medium.jpg",
+            "Public Domain classic — auto-synced to Kobo, OPDS, Kindle & Wireless eReader Inbox.",
+            "Fantasy",
+            "pg-11",
+            365000L,
+            null
+        );
+        addEreaderBook(
+            "6d3f1c8a-2b74-4f10-9e11-100000001342",
+            "Pride and Prejudice",
+            "Jane Austen",
+            "epub",
+            "https://www.gutenberg.org/ebooks/1342.epub3.images",
+            "https://www.gutenberg.org/cache/epub/1342/pg1342.cover.medium.jpg",
+            "Beloved Regency classic — ready for wireless Kobo Clara BW & universal eReader sync.",
+            "Classic",
+            "pg-1342",
+            720000L,
+            null
+        );
+        addEreaderBook(
+            "6d3f1c8a-2b74-4f10-9e11-100000000084",
+            "Frankenstein; Or, The Modern Prometheus",
+            "Mary Wollstonecraft Shelley",
+            "epub",
+            "https://www.gutenberg.org/ebooks/84.epub3.images",
+            "https://www.gutenberg.org/cache/epub/84/pg84.cover.medium.jpg",
+            "The foundational science-fiction classic — DRM-free EPUB3 ready for all eReaders.",
+            "Sci-Fi",
+            "pg-84",
+            510000L,
+            null
+        );
+    }
+
+    static Map<String, Object> addEreaderBook(
+        String uuid,
+        String title,
+        String author,
+        String format,
+        String sourceUrl,
+        String coverUrl,
+        String description,
+        String genre,
+        String externalId,
+        long sizeBytes,
+        byte[] uploadedBytes
+    ) {
+        String cleanFmt = (format == null || format.isBlank()) ? "epub" : format.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        if (cleanFmt.isEmpty()) cleanFmt = "epub";
+        String cleanTitle = (title == null || title.isBlank()) ? "Untitled Book" : title.trim();
+        if (cleanTitle.length() > 140) cleanTitle = cleanTitle.substring(0, 140);
+        String cleanAuthor = (author == null || author.isBlank()) ? "Inkframe Library" : author.trim();
+        if (cleanAuthor.length() > 90) cleanAuthor = cleanAuthor.substring(0, 90);
+
+        // Deduplicate existing active entry by externalId, sourceUrl, or exact title+author
+        for (Map<String, Object> existing : EREADER_BOOKS) {
+            boolean matchExt = externalId != null && !externalId.isBlank() && externalId.equals(existing.get("externalId"));
+            boolean matchUrl = sourceUrl != null && !sourceUrl.isBlank() && sourceUrl.equals(existing.get("sourceUrl"));
+            boolean matchName = cleanTitle.equalsIgnoreCase(String.valueOf(existing.get("title")))
+                && cleanAuthor.equalsIgnoreCase(String.valueOf(existing.get("author")));
+            if (matchExt || matchUrl || matchName) {
+                long rev = EREADER_SYNC_REV.incrementAndGet();
+                existing.put("removed", false);
+                existing.put("updatedRev", rev);
+                existing.put("updatedAt", nowIso());
+                if (uploadedBytes != null && uploadedBytes.length > 0) {
+                    storeEreaderBytes(String.valueOf(existing.get("uuid")), uploadedBytes);
+                    existing.put("sizeBytes", (long) uploadedBytes.length);
+                    existing.put("hasLocalBytes", true);
+                }
+                return existing;
+            }
+        }
+
+        String id = (uuid != null && !uuid.isBlank()) ? uuid : UUID.randomUUID().toString();
+        long rev = EREADER_SYNC_REV.incrementAndGet();
+        Map<String, Object> book = new ConcurrentHashMap<>();
+        book.put("uuid", id);
+        book.put("title", cleanTitle);
+        book.put("author", cleanAuthor);
+        book.put("format", cleanFmt);
+        book.put("sourceUrl", sourceUrl != null ? sourceUrl.trim() : "");
+        book.put("coverUrl", coverUrl != null ? coverUrl.trim() : "");
+        book.put("description", description != null && !description.isBlank() ? description.trim() : "Synced wirelessly via Inkframe eReader Hub.");
+        book.put("genre", genre != null && !genre.isBlank() ? genre.trim() : "Books");
+        book.put("externalId", externalId != null ? externalId.trim() : "");
+        book.put("sizeBytes", uploadedBytes != null ? (long) uploadedBytes.length : Math.max(0L, sizeBytes));
+        book.put("hasLocalBytes", uploadedBytes != null && uploadedBytes.length > 0);
+        book.put("createdAt", nowIso());
+        book.put("updatedAt", nowIso());
+        book.put("updatedRev", rev);
+        book.put("removed", false);
+        book.put("emailStatus", "ready");
+        if (uploadedBytes != null && uploadedBytes.length > 0) {
+            storeEreaderBytes(id, uploadedBytes);
+        }
+        EREADER_BOOKS.add(0, book);
+        EREADER_BOOKS_BY_UUID.put(id, book);
+        return book;
+    }
+
+    static void storeEreaderBytes(String uuid, byte[] bytes) {
+        if (bytes == null || bytes.length == 0 || bytes.length > MAX_UPLOAD_BOOK_BYTES) return;
+        long total = bytes.length;
+        for (byte[] v : EREADER_BYTES.values()) total += v.length;
+        if (total > MAX_EREADER_CACHE_BYTES) {
+            // Evict cached remote-backed books first, then oldest uploaded books
+            for (int i = EREADER_BOOKS.size() - 1; i >= 0 && total > MAX_EREADER_CACHE_BYTES; i--) {
+                Map<String, Object> b = EREADER_BOOKS.get(i);
+                String bid = String.valueOf(b.get("uuid"));
+                if (bid.equals(uuid)) continue;
+                byte[] removed = EREADER_BYTES.remove(bid);
+                if (removed != null) {
+                    total -= removed.length;
+                    if (String.valueOf(b.getOrDefault("sourceUrl", "")).isEmpty()) {
+                        b.put("hasLocalBytes", false);
+                    }
+                }
+            }
+        }
+        EREADER_BYTES.put(uuid, bytes);
+    }
+
+    static String generatePairCode() {
+        final String chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        StringBuilder sb = new StringBuilder(4);
+        for (int i = 0; i < 4; i++) sb.append(chars.charAt(SECURE_RANDOM.nextInt(chars.length())));
+        return sb.toString();
+    }
+
+    static String publicBaseUrl(HttpExchange ex) {
+        String host = ex.getRequestHeaders().getFirst("X-Forwarded-Host");
+        if (host == null || host.isBlank()) host = ex.getRequestHeaders().getFirst("Host");
+        if (host == null || host.isBlank()) host = "127.0.0.1:18766";
+        host = host.split(",")[0].trim();
+        String proto = ex.getRequestHeaders().getFirst("X-Forwarded-Proto");
+        if (proto != null && !proto.isBlank()) {
+            proto = proto.split(",")[0].trim().toLowerCase(Locale.ROOT);
+        } else {
+            String lower = host.toLowerCase(Locale.ROOT);
+            boolean local = lower.startsWith("127.0.0.1") || lower.startsWith("localhost")
+                || lower.startsWith("10.") || lower.startsWith("192.168.") || lower.startsWith("[::1]");
+            proto = local ? "http" : "https";
+        }
+        return proto + "://" + host;
+    }
+
+    static String safeSlugFilename(String title, String ext) {
+        String base = (title == null ? "book" : title).replaceAll("[^a-zA-Z0-9._-]+", "_").replaceAll("^_+|_+$", "");
+        if (base.isEmpty()) base = "book";
+        if (base.length() > 64) base = base.substring(0, 64);
+        String cleanExt = (ext == null || ext.isBlank()) ? "epub" : ext.toLowerCase(Locale.ROOT);
+        return base + "." + cleanExt;
+    }
+
+    static String mimeForBookFormat(String fmt, String filename) {
+        String lower = (filename != null ? filename : "").toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".pdf") || "pdf".equalsIgnoreCase(fmt)) return "application/pdf";
+        if (lower.endsWith(".cbz") || "cbz".equalsIgnoreCase(fmt)) return "application/vnd.comicbook+zip";
+        if (lower.endsWith(".txt") || "txt".equalsIgnoreCase(fmt)) return "text/plain; charset=utf-8";
+        return "application/epub+zip";
+    }
+
+    static byte[] readBoundedStream(InputStream in, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(8192);
+        byte[] buf = new byte[16384];
+        int total = 0;
+        int n;
+        while ((n = in.read(buf)) >= 0) {
+            total += n;
+            if (total > maxBytes) throw new IllegalStateException("PAYLOAD_TOO_LARGE");
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    static byte[] fetchRemoteBinarySafe(String rawUrl, int maxBytes) throws IOException {
+        if (rawUrl == null || rawUrl.isBlank()) return null;
+        String current = rawUrl.trim();
+        for (int hop = 0; hop < 6; hop++) {
+            URI u;
+            try { u = new URI(current); } catch (Exception e) { return null; }
+            String sch = u.getScheme();
+            if (sch == null || (!sch.equalsIgnoreCase("https") && !sch.equalsIgnoreCase("http"))) return null;
+            if (!isSafePublicHost(u.getHost())) return null;
+            HttpURLConnection conn = (HttpURLConnection) u.toURL().openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(25000);
+            conn.setRequestProperty("User-Agent", "InkframeEreaderSync/1.0 (+https://inkframe.dev)");
+            conn.setRequestProperty("Accept", "*/*");
+            try {
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    if (loc == null || loc.isBlank()) return null;
+                    current = u.resolve(loc.trim()).toString();
+                    continue;
+                }
+                if (code < 200 || code >= 300) return null;
+                try (InputStream in = conn.getInputStream()) {
+                    return readBoundedStream(in, maxBytes);
+                }
+            } finally {
+                conn.disconnect();
+            }
+        }
+        return null;
+    }
+
+    static byte[] resolveEreaderBookBytes(Map<String, Object> book) throws IOException {
+        String uuid = String.valueOf(book.get("uuid"));
+        byte[] cached = EREADER_BYTES.get(uuid);
+        if (cached != null && cached.length > 0) return cached;
+        String src = String.valueOf(book.getOrDefault("sourceUrl", ""));
+        if (src.isEmpty()) return null;
+        byte[] fetched = fetchRemoteBinarySafe(src, MAX_UPLOAD_BOOK_BYTES);
+        if (fetched != null && fetched.length > 0) {
+            storeEreaderBytes(uuid, fetched);
+            book.put("sizeBytes", (long) fetched.length);
+            return fetched;
+        }
+        return null;
+    }
+
+    static byte[] buildSimpleEpubBytes(String uuid, String title, String author, String description, List<Map<String, String>> chapters) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(8192);
+        try (ZipOutputStream zos = new ZipOutputStream(baos, StandardCharsets.UTF_8)) {
+            byte[] mimeBytes = "application/epub+zip".getBytes(StandardCharsets.US_ASCII);
+            ZipEntry mimeEntry = new ZipEntry("mimetype");
+            mimeEntry.setMethod(ZipEntry.STORED);
+            mimeEntry.setSize(mimeBytes.length);
+            mimeEntry.setCompressedSize(mimeBytes.length);
+            CRC32 crc = new CRC32();
+            crc.update(mimeBytes);
+            mimeEntry.setCrc(crc.getValue());
+            zos.putNextEntry(mimeEntry);
+            zos.write(mimeBytes);
+            zos.closeEntry();
+
+            writeZipText(zos, "META-INF/container.xml",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">\n"
+                + "  <rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles>\n"
+                + "</container>\n");
+
+            StringBuilder manifest = new StringBuilder();
+            StringBuilder spine = new StringBuilder();
+            StringBuilder navItems = new StringBuilder();
+            StringBuilder ncxPoints = new StringBuilder();
+            int idx = 1;
+            for (Map<String, String> ch : chapters) {
+                String chFile = "chapter" + idx + ".xhtml";
+                String chTitle = ch.getOrDefault("title", "Chapter " + idx);
+                String chBody = ch.getOrDefault("body", "");
+                manifest.append("    <item id=\"ch").append(idx).append("\" href=\"").append(chFile).append("\" media-type=\"application/xhtml+xml\"/>\n");
+                spine.append("    <itemref idref=\"ch").append(idx).append("\"/>\n");
+                navItems.append("      <li><a href=\"").append(chFile).append("\">").append(escXml(chTitle)).append("</a></li>\n");
+                ncxPoints.append("    <navPoint id=\"np").append(idx).append("\" playOrder=\"").append(idx).append("\"><navLabel><text>")
+                    .append(escXml(chTitle)).append("</text></navLabel><content src=\"").append(chFile).append("\"/></navPoint>\n");
+                StringBuilder paras = new StringBuilder();
+                for (String para : chBody.split("\\n+")) {
+                    String p = para.trim();
+                    if (!p.isEmpty()) paras.append("  <p>").append(escXml(p)).append("</p>\n");
+                }
+                writeZipText(zos, "OEBPS/" + chFile,
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                    + "<!DOCTYPE html>\n"
+                    + "<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"en\"><head><title>" + escXml(chTitle) + "</title>"
+                    + "<style>body{font-family:serif;line-height:1.65;margin:1.2em}h1{font-size:1.35em;margin-bottom:0.8em}p{margin:0.75em 0}</style></head>\n"
+                    + "<body><h1>" + escXml(chTitle) + "</h1>\n" + paras + "</body></html>\n");
+                idx++;
+            }
+
+            writeZipText(zos, "OEBPS/nav.xhtml",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n"
+                + "<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"en\">\n"
+                + "<head><title>Contents</title></head><body><nav epub:type=\"toc\"><h1>" + escXml(title) + "</h1><ol>\n"
+                + navItems + "</ol></nav></body></html>\n");
+
+            writeZipText(zos, "OEBPS/toc.ncx",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\" version=\"2005-1\">\n"
+                + "  <head><meta name=\"dtb:uid\" content=\"urn:uuid:" + escXml(uuid) + "\"/></head>\n"
+                + "  <docTitle><text>" + escXml(title) + "</text></docTitle>\n"
+                + "  <navMap>\n" + ncxPoints + "  </navMap>\n</ncx>\n");
+
+            writeZipText(zos, "OEBPS/content.opf",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"bookid\">\n"
+                + "  <metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n"
+                + "    <dc:identifier id=\"bookid\">urn:uuid:" + escXml(uuid) + "</dc:identifier>\n"
+                + "    <dc:title>" + escXml(title) + "</dc:title>\n"
+                + "    <dc:creator>" + escXml(author) + "</dc:creator>\n"
+                + "    <dc:language>en</dc:language>\n"
+                + "    <dc:description>" + escXml(description != null ? description : "") + "</dc:description>\n"
+                + "    <meta property=\"dcterms:modified\">" + nowIso() + "</meta>\n"
+                + "  </metadata>\n"
+                + "  <manifest>\n"
+                + "    <item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n"
+                + "    <item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>\n"
+                + manifest
+                + "  </manifest>\n"
+                + "  <spine toc=\"ncx\">\n" + spine + "  </spine>\n</package>\n");
+        }
+        return baos.toByteArray();
+    }
+
+    static void writeZipText(ZipOutputStream zos, String path, String content) throws IOException {
+        zos.putNextEntry(new ZipEntry(path));
+        zos.write(content.getBytes(StandardCharsets.UTF_8));
+        zos.closeEntry();
+    }
+
+    static String escXml(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;");
+    }
+
+    static String escHtml(String s) {
+        return escXml(s);
+    }
+
+    static boolean isEmailRelayConfigured() {
+        return !envOrEmpty("INKFRAME_RESEND_API_KEY").isEmpty();
+    }
+
+    static boolean dispatchBookEmailAsync(Map<String, Object> book, String recipientEmail) {
+        String apiKey = envOrEmpty("INKFRAME_RESEND_API_KEY");
+        if (apiKey.isEmpty() || recipientEmail == null || !recipientEmail.contains("@")) return false;
+        String from = String.valueOf(EREADER_CONFIG.getOrDefault("senderEmail", "delivery@inkframe.app"));
+        Thread t = new Thread(() -> {
+            try {
+                byte[] bytes = resolveEreaderBookBytes(book);
+                if (bytes == null || bytes.length == 0 || bytes.length > 24 * 1024 * 1024) {
+                    book.put("emailStatus", "too_large");
+                    return;
+                }
+                String title = String.valueOf(book.get("title"));
+                String fmt = String.valueOf(book.getOrDefault("format", "epub"));
+                String filename = safeSlugFilename(title, fmt);
+                String b64 = Base64.getEncoder().encodeToString(bytes);
+                String payload = "{"
+                    + "\"from\":" + toJson("Inkframe eReader Delivery <" + from + ">") + ","
+                    + "\"to\":[" + toJson(recipientEmail.trim()) + "],"
+                    + "\"subject\":" + toJson(title) + ","
+                    + "\"text\":" + toJson("Delivered wirelessly from Inkframe: " + title) + ","
+                    + "\"attachments\":[{\"filename\":" + toJson(filename) + ",\"content\":" + toJson(b64) + "}]"
+                    + "}";
+                HttpURLConnection conn = (HttpURLConnection) new URL("https://api.resend.com/emails").openConnection();
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(25000);
+                conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(payload.getBytes(StandardCharsets.UTF_8));
+                }
+                int code = conn.getResponseCode();
+                conn.disconnect();
+                book.put("emailStatus", (code >= 200 && code < 300) ? ("sent:" + recipientEmail.trim()) : ("error:" + code));
+                if (code >= 200 && code < 300) EREADER_DELIVERIES.incrementAndGet();
+            } catch (Exception e) {
+                book.put("emailStatus", "error");
+            }
+        }, "InkframeEmailRelay");
+        t.setDaemon(true);
+        t.start();
+        return true;
+    }
+
+    static void triggerAutoEmailDeliveryIfEnabled(Map<String, Object> book) {
+        if (!Boolean.TRUE.equals(EREADER_CONFIG.get("autoSendOnDownload"))) return;
+        if (!isEmailRelayConfigured()) return;
+        String kindle = String.valueOf(EREADER_CONFIG.getOrDefault("kindleEmail", "")).trim();
+        String pb = String.valueOf(EREADER_CONFIG.getOrDefault("pocketbookEmail", "")).trim();
+        if (!kindle.isEmpty() && kindle.contains("@")) dispatchBookEmailAsync(book, kindle);
+        if (!pb.isEmpty() && pb.contains("@")) dispatchBookEmailAsync(book, pb);
+    }
+
+    static Map<String, Object> buildKoboMetadata(Map<String, Object> book, String baseUrl, String token) {
+        String uuid = String.valueOf(book.get("uuid"));
+        String title = String.valueOf(book.get("title"));
+        String author = String.valueOf(book.get("author"));
+        String fmt = String.valueOf(book.getOrDefault("format", "epub"));
+        long size = ((Number) book.getOrDefault("sizeBytes", 0L)).longValue();
+        String createdAt = String.valueOf(book.getOrDefault("createdAt", nowIso()));
+        String dlFile = safeSlugFilename(title, fmt);
+        String dlUrl = baseUrl + "/kobo/" + token + "/download/" + uuid + "/" + URLEncoder.encode(dlFile, StandardCharsets.UTF_8).replace("+", "%20");
+        String koboFmt = "pdf".equalsIgnoreCase(fmt) ? "PDF" : "EPUB3";
+        Map<String, Object> dlEntry = new LinkedHashMap<>();
+        dlEntry.put("DrmType", "None");
+        dlEntry.put("Format", koboFmt);
+        dlEntry.put("Platform", "Generic");
+        dlEntry.put("Size", size > 0 ? size : 250000L);
+        dlEntry.put("Url", dlUrl);
+
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("Categories", Collections.singletonList("00000000-0000-0000-0000-000000000001"));
+        meta.put("ContributorRoles", Collections.singletonList(map("Name", author)));
+        meta.put("Contributors", Collections.singletonList(author));
+        meta.put("CoverImageId", uuid);
+        meta.put("CrossRevisionId", uuid);
+        meta.put("CurrentDisplayPrice", map("CurrencyCode", "USD", "TotalAmount", 0));
+        meta.put("CurrentLoveDisplayPrice", map("TotalAmount", 0));
+        meta.put("Description", String.valueOf(book.getOrDefault("description", "")));
+        meta.put("DownloadUrls", Collections.singletonList(dlEntry));
+        meta.put("EntitlementId", uuid);
+        meta.put("ExternalIds", Collections.emptyList());
+        meta.put("Genre", "00000000-0000-0000-0000-000000000001");
+        meta.put("IsEligibleForKoboLove", false);
+        meta.put("IsInternetArchive", false);
+        meta.put("IsPreOrder", false);
+        meta.put("IsSocialEnabled", true);
+        meta.put("Language", "en");
+        meta.put("PhoneticPronunciations", Collections.emptyMap());
+        meta.put("PublicationDate", createdAt);
+        meta.put("Publisher", map("Imprint", "Inkframe", "Name", "Inkframe Library"));
+        meta.put("RevisionId", uuid);
+        meta.put("Title", title);
+        meta.put("WorkId", uuid);
+        return meta;
+    }
+
+    static Map<String, Object> buildKoboReadingState(Map<String, Object> book) {
+        String uuid = String.valueOf(book.get("uuid"));
+        String createdAt = String.valueOf(book.getOrDefault("createdAt", nowIso()));
+        Map<String, Object> syncRec = SYNC_PROGRESS.get(uuid);
+        int pctInt = syncRec != null ? (int) Math.round(((Number) syncRec.get("percentage")).doubleValue() * 100) : 0;
+        String locVal = syncRec != null ? String.valueOf(syncRec.getOrDefault("progress", "")) : "";
+        String status = pctInt >= 99 ? "Finished" : (pctInt > 0 ? "Reading" : "ReadyToRead");
+        Map<String, Object> bookmark = new LinkedHashMap<>();
+        bookmark.put("LastModified", createdAt);
+        if (pctInt > 0) bookmark.put("ProgressPercent", pctInt);
+        if (!locVal.isEmpty()) bookmark.put("Location", map("Source", "OEBPS/chapter1.xhtml", "Type", "KoboSpan", "Value", locVal));
+        return map(
+            "EntitlementId", uuid,
+            "Created", createdAt,
+            "LastModified", createdAt,
+            "PriorityTimestamp", createdAt,
+            "StatusInfo", map("LastModified", createdAt, "Status", status, "TimesStartedReading", pctInt > 0 ? 1 : 0),
+            "CurrentBookmark", bookmark,
+            "Statistics", map("LastModified", createdAt)
+        );
+    }
+
+    static Map<String, Object> buildKoboEntitlement(Map<String, Object> book) {
+        String uuid = String.valueOf(book.get("uuid"));
+        String createdAt = String.valueOf(book.getOrDefault("createdAt", nowIso()));
+        String updatedAt = String.valueOf(book.getOrDefault("updatedAt", createdAt));
+        boolean removed = Boolean.TRUE.equals(book.get("removed"));
+        Map<String, Object> ent = new LinkedHashMap<>();
+        ent.put("Accessibility", "Full");
+        ent.put("ActivePeriod", map("From", createdAt));
+        ent.put("Created", createdAt);
+        ent.put("CrossRevisionId", uuid);
+        ent.put("Id", uuid);
+        ent.put("IsHiddenFromArchive", false);
+        ent.put("IsLocked", false);
+        ent.put("IsRemoved", removed);
+        ent.put("LastModified", updatedAt);
+        ent.put("OriginCategory", "Imported");
+        ent.put("RevisionId", uuid);
+        ent.put("Status", removed ? "Removed" : "Active");
+        return ent;
+    }
+
+    static long parseKoboSyncTokenRev(HttpExchange ex) {
+        String raw = ex.getRequestHeaders().getFirst("x-kobo-synctoken");
+        if (raw == null || raw.isBlank()) return 0L;
+        try {
+            String decoded = new String(Base64.getDecoder().decode(raw.trim()), StandardCharsets.UTF_8);
+            Matcher m = Pattern.compile("\"rev\"\\s*:\\s*(\\d+)").matcher(decoded);
+            if (m.find()) return Long.parseLong(m.group(1));
+        } catch (Exception ignored) {}
+        return 0L;
+    }
+
+    static String encodeKoboSyncToken(long rev) {
+        String payload = "{\"version\":\"1-1-0\",\"data\":{\"rev\":" + rev + "}}";
+        return Base64.getEncoder().encodeToString(payload.getBytes(StandardCharsets.UTF_8));
+    }
+
+    static void sendBookBinary(HttpExchange ex, String uuid, String requestedFilename, boolean headOnly) throws IOException {
+        Map<String, Object> book = EREADER_BOOKS_BY_UUID.get(uuid);
+        if (book == null || Boolean.TRUE.equals(book.get("removed"))) {
+            sendJsonRaw(ex, 404, map("error", "book-not-found"), false);
+            return;
+        }
+        byte[] data = resolveEreaderBookBytes(book);
+        if (data == null || data.length == 0) {
+            sendJsonRaw(ex, 502, map("error", "book-download-unavailable"), false);
+            return;
+        }
+        String fmt = String.valueOf(book.getOrDefault("format", "epub"));
+        String title = String.valueOf(book.getOrDefault("title", "book"));
+        String fname = (requestedFilename != null && !requestedFilename.isBlank())
+            ? requestedFilename.replaceAll("[^a-zA-Z0-9._-]+", "_")
+            : safeSlugFilename(title, fmt);
+        String mime = mimeForBookFormat(fmt, fname);
+        ex.getResponseHeaders().set("Content-Type", mime);
+        ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"" + fname + "\"");
+        ex.getResponseHeaders().set("Accept-Ranges", "bytes");
+        ex.getResponseHeaders().set("Cache-Control", "private, max-age=3600");
+        EREADER_DELIVERIES.incrementAndGet();
+        if (headOnly) {
+            ex.sendResponseHeaders(200, -1);
+            ex.close();
+            return;
+        }
+        ex.sendResponseHeaders(200, data.length);
+        try (OutputStream os = ex.getResponseBody()) { os.write(data); }
+    }
+
+    static void sendBookCover(HttpExchange ex, String uuid) throws IOException {
+        Map<String, Object> book = EREADER_BOOKS_BY_UUID.get(uuid);
+        if (book != null) {
+            byte[] cached = EREADER_COVERS.get(uuid);
+            if (cached != null && cached.length > 0) {
+                ex.getResponseHeaders().set("Content-Type", "image/jpeg");
+                ex.getResponseHeaders().set("Cache-Control", "public, max-age=86400");
+                ex.sendResponseHeaders(200, cached.length);
+                try (OutputStream os = ex.getResponseBody()) { os.write(cached); }
+                return;
+            }
+            String cUrl = String.valueOf(book.getOrDefault("coverUrl", ""));
+            if (!cUrl.isEmpty()) {
+                byte[] fetched = fetchRemoteBinarySafe(cUrl, 2 * 1024 * 1024);
+                if (fetched != null && fetched.length > 100) {
+                    if (EREADER_COVERS.size() > 64) EREADER_COVERS.clear();
+                    EREADER_COVERS.put(uuid, fetched);
+                    ex.getResponseHeaders().set("Content-Type", "image/jpeg");
+                    ex.getResponseHeaders().set("Cache-Control", "public, max-age=86400");
+                    ex.sendResponseHeaders(200, fetched.length);
+                    try (OutputStream os = ex.getResponseBody()) { os.write(fetched); }
+                    return;
+                }
+            }
+        }
+        int artId = Math.abs(uuid.hashCode() % 12) + 1;
+        CachedPayload png = getOrRenderArtwork(artId);
+        ex.getResponseHeaders().set("Cache-Control", "public, max-age=86400");
+        sendCachedPayload(ex, png, false);
+    }
+
+    static void handleOpdsFeed(HttpExchange ex, Map<String, String> q) throws IOException {
+        String base = publicBaseUrl(ex);
+        String query = q.getOrDefault("q", "").trim().toLowerCase(Locale.ROOT);
+        String updated = nowIso();
+        StringBuilder xml = new StringBuilder(4096);
+        xml.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+        xml.append("<feed xmlns=\"http://www.w3.org/2005/Atom\" xmlns:dc=\"http://purl.org/dc/terms/\" xmlns:opds=\"http://opds-spec.org/2010/catalog\">\n");
+        xml.append("  <id>urn:inkframe:opds:library</id>\n");
+        xml.append("  <title>Inkframe eReader Library</title>\n");
+        xml.append("  <subtitle>Wireless DRM-free books synced across Kobo, KOReader, Boox, PocketBook &amp; all OPDS eReaders</subtitle>\n");
+        xml.append("  <updated>").append(updated).append("</updated>\n");
+        xml.append("  <author><name>Inkframe</name></author>\n");
+        xml.append("  <link rel=\"self\" href=\"").append(escXml(base + "/opds")).append("\" type=\"application/atom+xml;profile=opds-catalog;kind=acquisition\"/>\n");
+        xml.append("  <link rel=\"start\" href=\"").append(escXml(base + "/opds")).append("\" type=\"application/atom+xml;profile=opds-catalog;kind=acquisition\"/>\n");
+        for (Map<String, Object> b : EREADER_BOOKS) {
+            if (Boolean.TRUE.equals(b.get("removed"))) continue;
+            String title = String.valueOf(b.get("title"));
+            String author = String.valueOf(b.get("author"));
+            if (!query.isEmpty() && !title.toLowerCase(Locale.ROOT).contains(query) && !author.toLowerCase(Locale.ROOT).contains(query)) continue;
+            String uuid = String.valueOf(b.get("uuid"));
+            String fmt = String.valueOf(b.getOrDefault("format", "epub"));
+            String fname = safeSlugFilename(title, fmt);
+            String dlUrl = base + "/inkframe/ereader/download/" + uuid + "/" + URLEncoder.encode(fname, StandardCharsets.UTF_8).replace("+", "%20");
+            String covUrl = base + "/inkframe/ereader/cover/" + uuid;
+            String mime = mimeForBookFormat(fmt, fname);
+            xml.append("  <entry>\n");
+            xml.append("    <id>urn:uuid:").append(escXml(uuid)).append("</id>\n");
+            xml.append("    <title>").append(escXml(title)).append("</title>\n");
+            xml.append("    <updated>").append(escXml(String.valueOf(b.getOrDefault("updatedAt", updated)))).append("</updated>\n");
+            xml.append("    <author><name>").append(escXml(author)).append("</name></author>\n");
+            xml.append("    <dc:language>en</dc:language>\n");
+            xml.append("    <summary type=\"text\">").append(escXml(String.valueOf(b.getOrDefault("description", "")))).append("</summary>\n");
+            xml.append("    <link rel=\"http://opds-spec.org/image\" href=\"").append(escXml(covUrl)).append("\" type=\"image/jpeg\"/>\n");
+            xml.append("    <link rel=\"http://opds-spec.org/image/thumbnail\" href=\"").append(escXml(covUrl)).append("\" type=\"image/jpeg\"/>\n");
+            xml.append("    <link rel=\"http://opds-spec.org/acquisition\" href=\"").append(escXml(dlUrl)).append("\" type=\"").append(escXml(mime)).append("\"/>\n");
+            xml.append("  </entry>\n");
+        }
+        xml.append("</feed>\n");
+        byte[] out = xml.toString().getBytes(StandardCharsets.UTF_8);
+        ex.getResponseHeaders().set("Content-Type", "application/atom+xml;profile=opds-catalog;kind=acquisition;charset=utf-8");
+        ex.getResponseHeaders().set("Cache-Control", "private, no-cache");
+        ex.sendResponseHeaders(200, out.length);
+        try (OutputStream os = ex.getResponseBody()) { os.write(out); }
+    }
+
+    static void handleEreaderInboxHtml(HttpExchange ex, Map<String, String> q) throws IOException {
+        String base = publicBaseUrl(ex);
+        String expectedCode = String.valueOf(EREADER_CONFIG.getOrDefault("pairCode", "K7M4")).toUpperCase(Locale.ROOT);
+        String enteredCode = q.getOrDefault("code", "").trim().toUpperCase(Locale.ROOT);
+        boolean unlocked = enteredCode.isEmpty() || enteredCode.equals(expectedCode);
+        boolean codeError = !enteredCode.isEmpty() && !enteredCode.equals(expectedCode);
+
+        StringBuilder html = new StringBuilder(4096);
+        html.append("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/>");
+        html.append("<title>Inkframe Wireless eReader Inbox</title>");
+        html.append("<style>");
+        html.append("body{font-family:Georgia,serif;background:#fff;color:#000;max-width:700px;margin:0 auto;padding:18px;line-height:1.45}");
+        html.append("h1{font-size:24px;margin:0 0 6px;border-bottom:2px solid #000;padding-bottom:8px}");
+        html.append(".sub{font-size:14px;color:#333;margin:0 0 16px}");
+        html.append(".bar{border:2px solid #000;padding:12px;margin-bottom:18px}");
+        html.append(".bar input{font-size:18px;padding:8px;width:120px;text-transform:uppercase;border:2px solid #000;margin-right:8px}");
+        html.append(".btn{display:inline-block;padding:10px 14px;border:2px solid #000;background:#000;color:#fff;text-decoration:none;font-family:sans-serif;font-weight:700;font-size:14px;margin:6px 8px 0 0}");
+        html.append(".btn2{background:#fff;color:#000}");
+        html.append(".card{border:2px solid #000;padding:14px;margin-bottom:14px}");
+        html.append(".t{font-size:19px;font-weight:700;margin:0 0 4px}.a{font-size:14px;margin:0 0 6px}.m{font-size:13px;color:#333;margin:0 0 8px}");
+        html.append("</style></head><body>");
+        html.append("<h1>Inkframe eReader Inbox</h1>");
+        html.append("<p class=\"sub\">Tap any book below to download directly onto your Kobo Clara BW, Kindle, PocketBook, Boox, or any Wi-Fi eReader.</p>");
+        html.append("<form class=\"bar\" method=\"get\" action=\"/ereader\">");
+        html.append("<strong>Pairing Code (optional):</strong> ");
+        html.append("<input name=\"code\" maxlength=\"6\" value=\"").append(escHtml(enteredCode)).append("\" placeholder=\"").append(escHtml(expectedCode)).append("\"/>");
+        html.append("<button type=\"submit\" class=\"btn\">Refresh Shelf</button>");
+        if (codeError) html.append("<div style=\"margin-top:8px;font-weight:700\">Code did not match. Check Reading Sync in your Inkframe app.</div>");
+        html.append("</form>");
+        if (unlocked) {
+            int count = 0;
+            for (Map<String, Object> b : EREADER_BOOKS) {
+                if (Boolean.TRUE.equals(b.get("removed"))) continue;
+                count++;
+                String uuid = String.valueOf(b.get("uuid"));
+                String title = String.valueOf(b.get("title"));
+                String author = String.valueOf(b.get("author"));
+                String fmt = String.valueOf(b.getOrDefault("format", "epub"));
+                String fname = safeSlugFilename(title, fmt);
+                String epubHref = base + "/inkframe/ereader/download/" + uuid + "/" + URLEncoder.encode(fname, StandardCharsets.UTF_8).replace("+", "%20");
+                String kepubName = safeSlugFilename(title, "kepub.epub");
+                String kepubHref = base + "/inkframe/ereader/download/" + uuid + "/" + URLEncoder.encode(kepubName, StandardCharsets.UTF_8).replace("+", "%20");
+                html.append("<div class=\"card\">");
+                html.append("<div class=\"t\">").append(escHtml(title)).append("</div>");
+                html.append("<div class=\"a\">").append(escHtml(author)).append("</div>");
+                html.append("<div class=\"m\">").append(escHtml(fmt.toUpperCase(Locale.ROOT))).append(" · DRM-Free · Ready for Wi-Fi Download</div>");
+                html.append("<a class=\"btn\" href=\"").append(escHtml(epubHref)).append("\">Download ").append(escHtml(fmt.toUpperCase(Locale.ROOT))).append("</a>");
+                if ("epub".equalsIgnoreCase(fmt)) {
+                    html.append("<a class=\"btn btn2\" href=\"").append(escHtml(kepubHref)).append("\">Kobo KEPUB (.kepub.epub)</a>");
+                }
+                html.append("</div>");
+            }
+            if (count == 0) {
+                html.append("<div class=\"card\">No books in your eReader queue yet. Download or import any DRM-free book in Inkframe on your phone or browser, then tap Refresh Shelf!</div>");
+            }
+        }
+        html.append("<p class=\"sub\">OPDS Catalog URL for KOReader / Boox / PocketBook: <code>").append(escHtml(base + "/opds")).append("</code></p>");
+        html.append("</body></html>");
+        sendHtml(ex, 200, html.toString());
+    }
+
+    static List<Map<String, Object>> activeEreaderBooksJson(String baseUrl) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        String token = String.valueOf(EREADER_CONFIG.getOrDefault("koboToken", "inkframe-sync-token"));
+        for (Map<String, Object> b : EREADER_BOOKS) {
+            if (Boolean.TRUE.equals(b.get("removed"))) continue;
+            String uuid = String.valueOf(b.get("uuid"));
+            String title = String.valueOf(b.get("title"));
+            String fmt = String.valueOf(b.getOrDefault("format", "epub"));
+            String fname = safeSlugFilename(title, fmt);
+            String encName = URLEncoder.encode(fname, StandardCharsets.UTF_8).replace("+", "%20");
+            String kepubName = URLEncoder.encode(safeSlugFilename(title, "kepub.epub"), StandardCharsets.UTF_8).replace("+", "%20");
+            Map<String, Object> copy = new LinkedHashMap<>();
+            copy.put("uuid", uuid);
+            copy.put("title", title);
+            copy.put("author", b.get("author"));
+            copy.put("format", fmt);
+            copy.put("genre", b.get("genre"));
+            copy.put("description", b.get("description"));
+            copy.put("sizeBytes", b.get("sizeBytes"));
+            copy.put("hasLocalBytes", b.get("hasLocalBytes"));
+            copy.put("createdAt", b.get("createdAt"));
+            copy.put("updatedRev", b.get("updatedRev"));
+            copy.put("emailStatus", b.getOrDefault("emailStatus", "ready"));
+            copy.put("coverUrl", baseUrl + "/inkframe/ereader/cover/" + uuid);
+            copy.put("downloadUrl", baseUrl + "/inkframe/ereader/download/" + uuid + "/" + encName);
+            copy.put("kepubDownloadUrl", baseUrl + "/inkframe/ereader/download/" + uuid + "/" + kepubName);
+            copy.put("koboDownloadUrl", baseUrl + "/kobo/" + token + "/download/" + uuid + "/" + encName);
+            out.add(copy);
+        }
+        return out;
     }
 
     static void putSync(String doc, String title, double pct, String progress, String device, String deviceId) {
@@ -784,8 +1502,8 @@ public class InkframeDevServer {
             }
         }
         h.set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-        h.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token, If-None-Match, x-auth-user, x-auth-key");
-        h.set("Access-Control-Expose-Headers", "ETag");
+        h.set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token, If-None-Match, x-auth-user, x-auth-key, x-kobo-synctoken");
+        h.set("Access-Control-Expose-Headers", "ETag, X-Kobo-Sync, X-Kobo-SyncToken");
         h.set("Access-Control-Max-Age", "86400");
     }
 
@@ -862,7 +1580,9 @@ public class InkframeDevServer {
                     "rssProxyHits", RSS_PROXY_HITS.get(),
                     "storeReferrals", STORE_REFERRALS.get(),
                     "creatorWorksCount", CREATOR_WORKS.size(),
-                    "referredFriendsCount", REFERRED_FRIENDS.size()
+                    "referredFriendsCount", REFERRED_FRIENDS.size(),
+                    "ereaderBooksCount", EREADER_BOOKS.size(),
+                    "ereaderDeliveries", EREADER_DELIVERIES.get()
                 ), acceptsGzip(ex));
                 return;
             }
@@ -880,6 +1600,53 @@ public class InkframeDevServer {
             }
 
             Map<String, String> q = parseQuery(rawQuery);
+
+            // === Binary eReader Book Upload (up to 24 MiB, handled before 1 MiB UTF-8 body cap) ===
+            if (path.endsWith("/inkframe/ereader/upload") && "POST".equalsIgnoreCase(method)) {
+                ex.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+                byte[] fileBytes;
+                try {
+                    fileBytes = readBoundedStream(ex.getRequestBody(), MAX_UPLOAD_BOOK_BYTES);
+                } catch (IllegalStateException tooBig) {
+                    sendJsonRaw(ex, 413, map("error", "Book exceeds 24 MB wireless delivery cap."), false);
+                    return;
+                }
+                if (fileBytes.length == 0) {
+                    sendJsonRaw(ex, 400, map("error", "empty-file"), false);
+                    return;
+                }
+                String filename = q.getOrDefault("filename", "book.epub").trim();
+                String ext = "epub";
+                int dot = filename.lastIndexOf('.');
+                if (dot >= 0 && dot + 1 < filename.length()) {
+                    ext = filename.substring(dot + 1).toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+                }
+                if (!Arrays.asList("epub", "pdf", "cbz", "txt", "md").contains(ext)) {
+                    sendJsonRaw(ex, 415, map("error", "Unsupported eReader format. Use DRM-free EPUB, PDF, CBZ, TXT or MD."), false);
+                    return;
+                }
+                String title = q.getOrDefault("title", "").trim();
+                if (title.isEmpty()) title = filename.replaceFirst("\\.[^.]+$", "");
+                String author = q.getOrDefault("author", "Imported on Inkframe").trim();
+                String desc = q.getOrDefault("description", "Imported to Inkframe & auto-synced to your eReaders.").trim();
+                byte[] storedBytes = fileBytes;
+                String storedFmt = ext;
+                if ("txt".equals(ext) || "md".equals(ext)) {
+                    String txtBody = new String(fileBytes, StandardCharsets.UTF_8);
+                    String newUuid = UUID.randomUUID().toString();
+                    storedBytes = buildSimpleEpubBytes(newUuid, title, author, desc,
+                        Collections.singletonList(mapStr("title", title, "body", txtBody)));
+                    storedFmt = "epub";
+                }
+                Map<String, Object> book = addEreaderBook(null, title, author, storedFmt, "", "", desc, "My Library", "", storedBytes.length, storedBytes);
+                triggerAutoEmailDeliveryIfEnabled(book);
+                String base = publicBaseUrl(ex);
+                sendJsonRaw(ex, 200, map("uploaded", true, "uuid", book.get("uuid"), "title", book.get("title"),
+                    "format", book.get("format"), "sizeBytes", book.get("sizeBytes"),
+                    "syncRevision", EREADER_SYNC_REV.get(), "books", activeEreaderBooksJson(base)), acceptsGzip(ex));
+                return;
+            }
+
             String rawBody = "";
             if ("POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method)) {
                 try {
@@ -892,6 +1659,181 @@ public class InkframeDevServer {
             Map<String, String> form = rawBody.startsWith("{") ? Collections.emptyMap() : parseQuery(rawBody);
             ex.getResponseHeaders().add("Set-Cookie", "inkframe_dev_session=alex_reader; Path=/; SameSite=Lax");
             ex.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+
+            // === UNIVERSAL EREADER AUTO-DELIVERY HUB (All eReaders: Kobo Clara BW, Kindle, PocketBook, KOReader, Boox, Tolino, reMarkable) ===
+            if (path.equals("/opds") || path.equals("/opds/") || path.startsWith("/opds/")) {
+                handleOpdsFeed(ex, q);
+                return;
+            }
+            if (path.equals("/ereader") || path.equals("/ereader/") || path.equals("/send") || path.equals("/send/")) {
+                handleEreaderInboxHtml(ex, q);
+                return;
+            }
+            if (path.startsWith("/inkframe/ereader/download/")) {
+                String rest = path.substring("/inkframe/ereader/download/".length());
+                String[] parts = rest.split("/", 2);
+                String uuid = URLDecoder.decode(parts[0], StandardCharsets.UTF_8);
+                String reqName = parts.length > 1 ? URLDecoder.decode(parts[1], StandardCharsets.UTF_8) : "";
+                sendBookBinary(ex, uuid, reqName, "HEAD".equalsIgnoreCase(method));
+                return;
+            }
+            if (path.startsWith("/inkframe/ereader/cover/")) {
+                String uuid = URLDecoder.decode(path.substring("/inkframe/ereader/cover/".length()), StandardCharsets.UTF_8);
+                sendBookCover(ex, uuid);
+                return;
+            }
+            if (path.endsWith("/inkframe/ereader/status")) {
+                String base = publicBaseUrl(ex);
+                String token = String.valueOf(EREADER_CONFIG.getOrDefault("koboToken", "inkframe-sync-token"));
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("version", 2);
+                out.put("koboToken", token);
+                out.put("koboApiEndpoint", base + "/kobo/" + token);
+                out.put("koboConfBlock", "[OneStoreServices]\napi_endpoint=" + base + "/kobo/" + token);
+                out.put("opdsUrl", base + "/opds");
+                out.put("kosyncUrl", base + "/kosync");
+                out.put("inboxUrl", base + "/ereader");
+                out.put("pairCode", EREADER_CONFIG.getOrDefault("pairCode", "K7M4"));
+                out.put("autoSendOnDownload", Boolean.TRUE.equals(EREADER_CONFIG.get("autoSendOnDownload")));
+                out.put("selectedDevice", EREADER_CONFIG.getOrDefault("selectedDevice", "kobo-clara-bw"));
+                out.put("kindleEmail", EREADER_CONFIG.getOrDefault("kindleEmail", ""));
+                out.put("pocketbookEmail", EREADER_CONFIG.getOrDefault("pocketbookEmail", ""));
+                out.put("senderEmail", EREADER_CONFIG.getOrDefault("senderEmail", "delivery@inkframe.app"));
+                out.put("emailRelayConfigured", isEmailRelayConfigured());
+                out.put("syncRevision", EREADER_SYNC_REV.get());
+                out.put("deliveriesCount", EREADER_DELIVERIES.get());
+                out.put("books", activeEreaderBooksJson(base));
+                sendJsonRaw(ex, 200, out, acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/ereader/config") && "POST".equalsIgnoreCase(method)) {
+                if (form.containsKey("autoSendOnDownload")) {
+                    String v = form.get("autoSendOnDownload");
+                    EREADER_CONFIG.put("autoSendOnDownload", "1".equals(v) || "true".equalsIgnoreCase(v));
+                }
+                if (form.containsKey("selectedDevice")) {
+                    String dev = form.get("selectedDevice").trim().replaceAll("[^a-zA-Z0-9_-]", "");
+                    if (!dev.isEmpty()) EREADER_CONFIG.put("selectedDevice", dev);
+                }
+                if (form.containsKey("kindleEmail")) {
+                    String ke = form.get("kindleEmail").trim();
+                    if (!ke.isEmpty() && (!ke.contains("@") || ke.length() > 120)) {
+                        sendJsonRaw(ex, 400, map("error", "Enter a valid @kindle.com email address."), false);
+                        return;
+                    }
+                    EREADER_CONFIG.put("kindleEmail", ke);
+                }
+                if (form.containsKey("pocketbookEmail")) {
+                    String pe = form.get("pocketbookEmail").trim();
+                    if (!pe.isEmpty() && (!pe.contains("@") || pe.length() > 120)) {
+                        sendJsonRaw(ex, 400, map("error", "Enter a valid @pbsync.com email address."), false);
+                        return;
+                    }
+                    EREADER_CONFIG.put("pocketbookEmail", pe);
+                }
+                if ("1".equals(form.get("regenerateCode")) || "true".equalsIgnoreCase(form.get("regenerateCode"))) {
+                    EREADER_CONFIG.put("pairCode", generatePairCode());
+                }
+                sendJsonRaw(ex, 200, map("saved", true, "pairCode", EREADER_CONFIG.get("pairCode"),
+                    "autoSendOnDownload", EREADER_CONFIG.get("autoSendOnDownload"),
+                    "selectedDevice", EREADER_CONFIG.get("selectedDevice"),
+                    "kindleEmail", EREADER_CONFIG.get("kindleEmail"),
+                    "pocketbookEmail", EREADER_CONFIG.get("pocketbookEmail")), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/ereader/queue") && "POST".equalsIgnoreCase(method)) {
+                String creatorWorkId = form.getOrDefault("creatorWorkId", "").trim();
+                Map<String, Object> queued;
+                if (!creatorWorkId.isEmpty()) {
+                    Map<String, Object> work = CREATOR_WORKS_BY_ID.get(creatorWorkId);
+                    if (work == null) { sendJsonRaw(ex, 404, map("error", "creator-work-not-found"), false); return; }
+                    Map<String, Object> view = creatorWorkView(work);
+                    @SuppressWarnings("unchecked")
+                    List<Map<String, Object>> chList = (List<Map<String, Object>>) view.get("chapters");
+                    List<Map<String, String>> epubChapters = new ArrayList<>();
+                    for (Map<String, Object> ch : chList) {
+                        if (Boolean.TRUE.equals(ch.get("unlocked"))) {
+                            epubChapters.add(mapStr("title", "Chapter " + ch.get("number") + ": " + ch.get("title"),
+                                "body", String.valueOf(ch.getOrDefault("content", ""))));
+                        }
+                    }
+                    if (epubChapters.isEmpty()) { sendJsonRaw(ex, 403, map("error", "Unlock at least one chapter first."), false); return; }
+                    String uid = UUID.nameUUIDFromBytes(("inkframe-orig-" + creatorWorkId).getBytes(StandardCharsets.UTF_8)).toString();
+                    String wTitle = String.valueOf(view.get("title"));
+                    String wAuthor = String.valueOf(view.get("author"));
+                    String wDesc = String.valueOf(view.getOrDefault("synopsis", ""));
+                    byte[] epubBytes = buildSimpleEpubBytes(uid, wTitle, wAuthor, wDesc, epubChapters);
+                    queued = addEreaderBook(uid, wTitle, wAuthor, "epub", "", "", wDesc, String.valueOf(view.getOrDefault("genre", "Indie Original")), "orig:" + creatorWorkId, epubBytes.length, epubBytes);
+                } else {
+                    String title = form.getOrDefault("title", "").trim();
+                    String author = form.getOrDefault("author", "Inkframe Library").trim();
+                    String sourceUrl = form.getOrDefault("sourceUrl", "").trim();
+                    String coverUrl = form.getOrDefault("coverUrl", "").trim();
+                    String format = form.getOrDefault("format", "epub").trim();
+                    String desc = form.getOrDefault("description", "").trim();
+                    String genre = form.getOrDefault("genre", "Books").trim();
+                    String extId = form.getOrDefault("externalId", "").trim();
+                    long sizeBytes = safeLong(form.get("sizeBytes"), 0L);
+                    if (title.isEmpty()) { sendJsonRaw(ex, 400, map("error", "missing-title"), false); return; }
+                    if (sourceUrl.isEmpty()) { sendJsonRaw(ex, 400, map("error", "missing-source-url"), false); return; }
+                    try {
+                        URI u = new URI(sourceUrl);
+                        if (u.getScheme() == null || (!u.getScheme().equalsIgnoreCase("https") && !u.getScheme().equalsIgnoreCase("http")) || !isSafePublicHost(u.getHost())) {
+                            sendJsonRaw(ex, 403, map("error", "blocked-source-host"), false);
+                            return;
+                        }
+                    } catch (Exception e) {
+                        sendJsonRaw(ex, 400, map("error", "invalid-source-url"), false);
+                        return;
+                    }
+                    queued = addEreaderBook(null, title, author, format, sourceUrl, coverUrl, desc, genre, extId, sizeBytes, null);
+                }
+                triggerAutoEmailDeliveryIfEnabled(queued);
+                String base = publicBaseUrl(ex);
+                sendJsonRaw(ex, 200, map("queued", true, "uuid", queued.get("uuid"), "title", queued.get("title"),
+                    "syncRevision", EREADER_SYNC_REV.get(), "books", activeEreaderBooksJson(base)), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/ereader/remove") && "POST".equalsIgnoreCase(method)) {
+                String uuid = form.getOrDefault("uuid", "").trim();
+                Map<String, Object> book = EREADER_BOOKS_BY_UUID.get(uuid);
+                if (book == null) { sendJsonRaw(ex, 404, map("error", "book-not-found"), false); return; }
+                book.put("removed", true);
+                book.put("updatedRev", EREADER_SYNC_REV.incrementAndGet());
+                book.put("updatedAt", nowIso());
+                EREADER_BYTES.remove(uuid);
+                String base = publicBaseUrl(ex);
+                sendJsonRaw(ex, 200, map("removed", true, "uuid", uuid, "books", activeEreaderBooksJson(base)), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/ereader/email") && "POST".equalsIgnoreCase(method)) {
+                String uuid = form.getOrDefault("uuid", "").trim();
+                String target = form.getOrDefault("target", "kindle").trim().toLowerCase(Locale.ROOT);
+                Map<String, Object> book = EREADER_BOOKS_BY_UUID.get(uuid);
+                if (book == null || Boolean.TRUE.equals(book.get("removed"))) {
+                    sendJsonRaw(ex, 404, map("error", "book-not-found"), false);
+                    return;
+                }
+                String recipient = "pocketbook".equals(target)
+                    ? String.valueOf(EREADER_CONFIG.getOrDefault("pocketbookEmail", "")).trim()
+                    : ("kindle".equals(target) ? String.valueOf(EREADER_CONFIG.getOrDefault("kindleEmail", "")).trim() : form.getOrDefault("email", "").trim());
+                if (recipient.isEmpty() || !recipient.contains("@")) {
+                    sendJsonRaw(ex, 400, map("error", "Save your " + ("pocketbook".equals(target) ? "@pbsync.com" : "@kindle.com") + " address first."), false);
+                    return;
+                }
+                String base = publicBaseUrl(ex);
+                String fname = safeSlugFilename(String.valueOf(book.get("title")), String.valueOf(book.getOrDefault("format", "epub")));
+                String dlUrl = base + "/inkframe/ereader/download/" + uuid + "/" + URLEncoder.encode(fname, StandardCharsets.UTF_8).replace("+", "%20");
+                if (isEmailRelayConfigured()) {
+                    dispatchBookEmailAsync(book, recipient);
+                    sendJsonRaw(ex, 200, map("dispatched", true, "mode", "relay", "recipient", recipient, "downloadUrl", dlUrl), acceptsGzip(ex));
+                } else {
+                    sendJsonRaw(ex, 200, map("dispatched", false, "mode", "manual_fallback", "recipient", recipient,
+                        "downloadUrl", dlUrl, "senderEmail", EREADER_CONFIG.getOrDefault("senderEmail", "delivery@inkframe.app"),
+                        "hint", "Set INKFRAME_RESEND_API_KEY & INKFRAME_FROM_EMAIL on Render to enable automatic background email delivery, or download the EPUB and email it to " + recipient), acceptsGzip(ex));
+                }
+                return;
+            }
 
             // === Remote Digital Bookstore Partner Config & Referral Telemetry ===
             if (path.endsWith("/inkframe/store/config")) {
@@ -981,53 +1923,143 @@ public class InkframeDevServer {
                 return;
             }
 
-            // === PROTOCOL 2: Stock Kobo Nickel Sync API ===
-            if (path.startsWith("/kobo/") && path.contains("/v1/initialization")) {
-                String host = ex.getRequestHeaders().getFirst("Host");
-                String baseUrl = "https://" + (host != null ? host : "127.0.0.1:18766") + path.substring(0, path.indexOf("/v1/"));
-                sendJsonRaw(ex, 200, map("Resources", map(
-                    "library_sync", baseUrl + "/v1/library/sync",
-                    "library_state", baseUrl + "/v1/library/{Ids}/state",
-                    "user_profile", baseUrl + "/v1/user/profile",
-                    "image_host", baseUrl
-                )), acceptsGzip(ex));
-                return;
-            }
-            if (path.startsWith("/kobo/") && path.endsWith("/v1/library/sync")) {
-                List<Map<String, Object>> entitlements = new ArrayList<>();
-                for (Map<String, Object> rec : SYNC_PROGRESS.values()) {
-                    int pctInt = (int) Math.round(((Number) rec.get("percentage")).doubleValue() * 100);
-                    entitlements.add(map("NewEntitlement", map(
-                        "BookEntitlement", map("Id", rec.get("document"), "Title", rec.get("title"), "Status", "Active"),
-                        "ReadingState", map(
-                            "EntitlementId", rec.get("document"),
-                            "StatusInfo", map("Status", pctInt >= 99 ? "Finished" : (pctInt > 0 ? "Reading" : "ReadyToRead")),
-                            "CurrentBookmark", map("ProgressPercent", pctInt, "Location", map("Value", rec.get("progress")))
-                        )
-                    )));
-                }
-                sendJsonRaw(ex, 200, entitlements, acceptsGzip(ex));
-                return;
-            }
-            if (path.startsWith("/kobo/") && path.contains("/v1/library/") && path.endsWith("/state")) {
-                String seg = path.substring(path.indexOf("/v1/library/") + 12, path.lastIndexOf("/state"));
-                String doc = URLDecoder.decode(seg, StandardCharsets.UTF_8);
-                if ("PUT".equalsIgnoreCase(method)) {
-                    double pctInt = jsonDouble(rawBody, "ProgressPercent", -1);
-                    if (pctInt >= 0) {
-                        String existingTitle = SYNC_PROGRESS.containsKey(doc) ? String.valueOf(SYNC_PROGRESS.get(doc).get("title")) : doc;
-                        putSync(doc, existingTitle, pctInt / 100.0, "Kobo Bookmark " + (int) pctInt + "%", "Kobo eReader (Nickel)", "kobo-nickel");
-                    }
-                    sendJsonRaw(ex, 200, map("RequestResult", "Success", "UpdateResults", Collections.singletonList(map("EntitlementId", doc))), acceptsGzip(ex));
+            // === PROTOCOL 2: Stock Kobo Nickel Sync API (Full Spec for Kobo Clara BW & All Kobo eReaders) ===
+            if (path.startsWith("/kobo/")) {
+                String afterKobo = path.substring("/kobo/".length());
+                int slashIdx = afterKobo.indexOf('/');
+                String token = slashIdx > 0 ? afterKobo.substring(0, slashIdx) : afterKobo;
+                String subPath = slashIdx > 0 ? afterKobo.substring(slashIdx) : "/";
+                String baseUrl = publicBaseUrl(ex);
+                String koboBase = baseUrl + "/kobo/" + token;
+
+                if (subPath.startsWith("/download/")) {
+                    String rest = subPath.substring("/download/".length());
+                    String[] parts = rest.split("/", 2);
+                    String uuid = URLDecoder.decode(parts[0], StandardCharsets.UTF_8);
+                    String reqName = parts.length > 1 ? URLDecoder.decode(parts[1], StandardCharsets.UTF_8) : "";
+                    sendBookBinary(ex, uuid, reqName, "HEAD".equalsIgnoreCase(method));
                     return;
                 }
-                Map<String, Object> rec = SYNC_PROGRESS.get(doc);
-                int pctInt = rec != null ? (int) Math.round(((Number) rec.get("percentage")).doubleValue() * 100) : 0;
-                sendJsonRaw(ex, 200, Collections.singletonList(map(
-                    "EntitlementId", doc,
-                    "StatusInfo", map("Status", pctInt >= 99 ? "Finished" : (pctInt > 0 ? "Reading" : "ReadyToRead")),
-                    "CurrentBookmark", map("ProgressPercent", pctInt, "Location", map("Value", rec != null ? rec.get("progress") : ""))
-                )), acceptsGzip(ex));
+                if (subPath.startsWith("/cover/")) {
+                    String rest = subPath.substring("/cover/".length());
+                    String uuid = URLDecoder.decode(rest.split("/", 2)[0], StandardCharsets.UTF_8);
+                    sendBookCover(ex, uuid);
+                    return;
+                }
+                if (subPath.contains("/v1/initialization")) {
+                    Map<String, Object> resources = new LinkedHashMap<>();
+                    resources.put("library_sync", koboBase + "/v1/library/sync");
+                    resources.put("library_state", koboBase + "/v1/library/{Ids}/state");
+                    resources.put("library_metadata", koboBase + "/v1/library/{Ids}/metadata");
+                    resources.put("library_items", koboBase + "/v1/user/library");
+                    resources.put("user_profile", koboBase + "/v1/user/profile");
+                    resources.put("user_wishlist", koboBase + "/v1/user/wishlist");
+                    resources.put("user_recommendations", koboBase + "/v1/user/recommendations");
+                    resources.put("user_loyalty_benefits", koboBase + "/v1/user/loyalty/benefits");
+                    resources.put("analytics_event", koboBase + "/v1/analytics/event");
+                    resources.put("get_tests_request", koboBase + "/v1/analytics/gettests");
+                    resources.put("image_host", koboBase);
+                    resources.put("image_url_template", koboBase + "/cover/{ImageId}");
+                    resources.put("image_url_quality_template", koboBase + "/cover/{ImageId}");
+                    resources.put("reading_services_host", baseUrl);
+                    sendJsonRaw(ex, 200, map("Resources", resources), acceptsGzip(ex));
+                    return;
+                }
+                if (subPath.endsWith("/v1/library/sync")) {
+                    long clientRev = parseKoboSyncTokenRev(ex);
+                    long currentRev = EREADER_SYNC_REV.get();
+                    List<Map<String, Object>> syncItems = new ArrayList<>();
+                    for (Map<String, Object> book : EREADER_BOOKS) {
+                        long bookRev = ((Number) book.getOrDefault("updatedRev", 1L)).longValue();
+                        boolean removed = Boolean.TRUE.equals(book.get("removed"));
+                        if (clientRev > 0 && bookRev <= clientRev) continue;
+                        if (removed) {
+                            if (clientRev > 0) {
+                                syncItems.add(map("ChangedEntitlement", map(
+                                    "BookEntitlement", buildKoboEntitlement(book)
+                                )));
+                            }
+                        } else {
+                            syncItems.add(map("NewEntitlement", map(
+                                "BookEntitlement", buildKoboEntitlement(book),
+                                "BookMetadata", buildKoboMetadata(book, baseUrl, token),
+                                "ReadingState", buildKoboReadingState(book)
+                            )));
+                        }
+                    }
+                    ex.getResponseHeaders().set("X-Kobo-Sync", "done");
+                    ex.getResponseHeaders().set("X-Kobo-SyncToken", encodeKoboSyncToken(currentRev));
+                    sendJsonRaw(ex, 200, syncItems, acceptsGzip(ex));
+                    return;
+                }
+                if (subPath.contains("/v1/library/") && subPath.endsWith("/metadata")) {
+                    String seg = subPath.substring(subPath.indexOf("/v1/library/") + 12, subPath.lastIndexOf("/metadata"));
+                    String uuid = URLDecoder.decode(seg, StandardCharsets.UTF_8);
+                    Map<String, Object> book = EREADER_BOOKS_BY_UUID.get(uuid);
+                    if (book == null || Boolean.TRUE.equals(book.get("removed"))) {
+                        sendJsonRaw(ex, 404, Collections.emptyList(), acceptsGzip(ex));
+                        return;
+                    }
+                    sendJsonRaw(ex, 200, Collections.singletonList(buildKoboMetadata(book, baseUrl, token)), acceptsGzip(ex));
+                    return;
+                }
+                if (subPath.contains("/v1/library/") && subPath.endsWith("/state")) {
+                    String seg = subPath.substring(subPath.indexOf("/v1/library/") + 12, subPath.lastIndexOf("/state"));
+                    String doc = URLDecoder.decode(seg, StandardCharsets.UTF_8);
+                    Map<String, Object> book = EREADER_BOOKS_BY_UUID.get(doc);
+                    if ("PUT".equalsIgnoreCase(method)) {
+                        double pctInt = jsonDouble(rawBody, "ProgressPercent", -1);
+                        if (pctInt >= 0) {
+                            String existingTitle = book != null ? String.valueOf(book.get("title"))
+                                : (SYNC_PROGRESS.containsKey(doc) ? String.valueOf(SYNC_PROGRESS.get(doc).get("title")) : doc);
+                            putSync(doc, existingTitle, pctInt / 100.0, "Kobo Bookmark " + (int) pctInt + "%", "Kobo Clara BW (Nickel)", "kobo-nickel");
+                        }
+                        sendJsonRaw(ex, 200, map("RequestResult", "Success", "UpdateResults",
+                            Collections.singletonList(map("EntitlementId", doc, "CurrentBookmarkResult", map("Result", "Success"), "StatusInfoResult", map("Result", "Success")))), acceptsGzip(ex));
+                        return;
+                    }
+                    if (book != null) {
+                        sendJsonRaw(ex, 200, Collections.singletonList(buildKoboReadingState(book)), acceptsGzip(ex));
+                        return;
+                    }
+                    Map<String, Object> rec = SYNC_PROGRESS.get(doc);
+                    int pctInt = rec != null ? (int) Math.round(((Number) rec.get("percentage")).doubleValue() * 100) : 0;
+                    sendJsonRaw(ex, 200, Collections.singletonList(map(
+                        "EntitlementId", doc,
+                        "StatusInfo", map("Status", pctInt >= 99 ? "Finished" : (pctInt > 0 ? "Reading" : "ReadyToRead")),
+                        "CurrentBookmark", map("ProgressPercent", pctInt, "Location", map("Value", rec != null ? rec.get("progress") : ""))
+                    )), acceptsGzip(ex));
+                    return;
+                }
+                if (subPath.startsWith("/v1/library/") && "DELETE".equalsIgnoreCase(method)) {
+                    String uuid = URLDecoder.decode(subPath.substring("/v1/library/".length()).split("/", 2)[0], StandardCharsets.UTF_8);
+                    Map<String, Object> book = EREADER_BOOKS_BY_UUID.get(uuid);
+                    if (book != null) {
+                        book.put("removed", true);
+                        book.put("updatedRev", EREADER_SYNC_REV.incrementAndGet());
+                        book.put("updatedAt", nowIso());
+                    }
+                    ex.sendResponseHeaders(204, -1);
+                    ex.close();
+                    return;
+                }
+                if (subPath.contains("/v1/analytics/gettests")) {
+                    sendJsonRaw(ex, 200, map("Result", "Success", "TestKey", "", "Tests", Collections.emptyMap()), acceptsGzip(ex));
+                    return;
+                }
+                if (subPath.contains("/v1/user/profile")) {
+                    sendJsonRaw(ex, 200, map("UserId", "alex_reader", "UserDisplayName", "Alex Reader"), acceptsGzip(ex));
+                    return;
+                }
+                if (subPath.contains("/v1/user/loyalty/benefits")) {
+                    sendJsonRaw(ex, 200, map("Benefits", Collections.emptyMap()), acceptsGzip(ex));
+                    return;
+                }
+                if (subPath.contains("/v1/deals") || subPath.contains("/v1/library/tags") || subPath.contains("/v1/user/wishlist") || subPath.contains("/v1/user/recommendations")) {
+                    sendJsonRaw(ex, 200, Collections.emptyList(), acceptsGzip(ex));
+                    return;
+                }
+                sendJsonRaw(ex, 200, Collections.emptyMap(), acceptsGzip(ex));
                 return;
             }
 
@@ -2267,6 +3299,12 @@ public class InkframeDevServer {
     static Map<String, Object> map(Object... kv) {
         Map<String, Object> m = new LinkedHashMap<>();
         for (int i = 0; i < kv.length; i += 2) m.put(String.valueOf(kv[i]), kv[i + 1]);
+        return m;
+    }
+
+    static Map<String, String> mapStr(String... kv) {
+        Map<String, String> m = new LinkedHashMap<>();
+        for (int i = 0; i < kv.length; i += 2) m.put(kv[i], kv[i + 1]);
         return m;
     }
 

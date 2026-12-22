@@ -2,6 +2,7 @@ import { waveform } from '../components/audioNowPlaying.js';
 import { esc, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=3';
 import { loadShelfCover, openShelfEntry } from '../services/localReader.js?v=3';
+import { autoSyncImportedFileIfEnabled, isEreaderCompatibleFile, uploadLocalBookToEreaders } from '../services/ereaderSync.js';
 import { setTopbarAddAction } from '../services/navigation.js';
 import { getState, localShelfFiles, registerLocalFile, updateState } from '../state.js?v=3';
 import { editReadingLog } from './activityView.js?v=3';
@@ -124,6 +125,7 @@ export function renderReadingShelf(root, { bucket, title, accept, freeRoute, ico
     shelf.querySelector('#reading-import')?.addEventListener('click', () => picker.click());
     picker.onchange = async () => {
       const results = await Promise.allSettled([...picker.files].map((file) => registerLocalFile(file, bucket)));
+      results.filter((r) => r.status === 'fulfilled').forEach((r) => autoSyncImportedFileIfEnabled(r.value));
       if (!shelf.isConnected) return;
       if (results.some(({status}) => status === 'rejected')) toast('Some files could not be saved.');
       paint();
@@ -189,10 +191,29 @@ export function renderReadingShelf(root, { bucket, title, accept, freeRoute, ico
   }
 
   function showTitleActions(entry) {
+    const canSend = isEreaderCompatibleFile(entry?.file);
     openModal({
       title: shelfTitle(entry),
-      bodyHtml: '<div class="reading-sort"><button type="button" class="settings-row" data-journal>Reading log</button><button type="button" class="settings-row" data-collect>Add to collection</button></div>',
-      onMount(slot) {
+      bodyHtml: `<div class="reading-sort">
+        ${canSend ? '<button type="button" class="settings-row" data-send-ereader>📲 Send to Kobo &amp; eReaders</button>' : ''}
+        <button type="button" class="settings-row" data-journal>Reading log</button>
+        <button type="button" class="settings-row" data-collect>Add to collection</button>
+      </div>`,
+      onMount(slot, close) {
+        slot.querySelector('[data-send-ereader]')?.addEventListener('click', async (e) => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          btn.textContent = 'Syncing to eReaders…';
+          try {
+            await uploadLocalBookToEreaders(entry.file, { title: shelfTitle(entry) });
+            toast(`Sent “${shelfTitle(entry)}” to Kobo Clara BW, OPDS & Inbox!`);
+            close();
+          } catch (err) {
+            toast(err?.message || 'Could not sync to eReaders.');
+            btn.disabled = false;
+            btn.textContent = '📲 Send to Kobo & eReaders';
+          }
+        });
         slot.querySelector('[data-journal]').onclick = () => editReadingLog(entry, paint);
         slot.querySelector('[data-collect]').onclick = () => chooseCollection(entry);
       },

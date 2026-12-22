@@ -3,7 +3,7 @@ import { CATALOGS } from '../../data/catalogs.js';
 import { esc, initialsOf, openModal, toast } from '../config.js';
 import { buildDigitalOffers, fetchCreatorCatalog, searchStoreLive, trackReferralClick } from '../services/api.js?v=3';
 import { getGrowthSnapshot } from '../services/growthEngine.js';
-import { openCoinTopUpModal, openCreatorStudioModal, openIndieWorkReaderModal } from './proAndCreatorView.js';
+import { openCoinTopUpModal, openCreatorStudioModal, openIndieWorkReaderModal } from './proAndCreatorView.js?v=14';
 import { getState, isWishlisted, toggleWishlist, updateState } from '../state.js?v=3';
 
 let activeTab = 'book';

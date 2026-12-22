@@ -705,7 +705,24 @@ internal class FreeLibraryActivity : Activity() {
                     cancelled = downloadCancel,
                 )
             }.onSuccess { entry ->
-                finishDownloadSuccess(entry, book.title, "Read now", "Saved to your Books shelf for offline reading.")
+                EreaderSync.autoDeliverRemoteBook(
+                    context = applicationContext,
+                    title = book.title,
+                    author = book.author,
+                    sourceUrl = book.epubUrl,
+                    coverUrl = book.coverUrl,
+                    format = "epub",
+                    description = book.description,
+                    genre = book.genre,
+                    externalId = book.id,
+                    sizeBytes = book.sizeBytes,
+                )
+                val syncedNote = if (EreaderSync.isAutoSendEnabled(applicationContext)) {
+                    "Saved to your Books shelf & queued for your eReaders (Kobo Clara BW · OPDS · Inbox)."
+                } else {
+                    "Saved to your Books shelf for offline reading."
+                }
+                finishDownloadSuccess(entry, book.title, "Read now", syncedNote)
             }.onFailure(::finishDownloadFailure)
         }
     }
@@ -731,7 +748,13 @@ internal class FreeLibraryActivity : Activity() {
                     cancelled = downloadCancel,
                 )
             }.onSuccess { entry ->
-                finishDownloadSuccess(entry, comic.title, "Read now", "Saved to your Comics shelf for offline reading.")
+                EreaderSync.autoDeliverLocalBook(applicationContext, java.io.File(filesDir, entry.id), comic.title, comic.creator)
+                val syncedNote = if (EreaderSync.isAutoSendEnabled(applicationContext)) {
+                    "Saved to your Comics shelf & queued for your eReaders."
+                } else {
+                    "Saved to your Comics shelf for offline reading."
+                }
+                finishDownloadSuccess(entry, comic.title, "Read now", syncedNote)
             }.onFailure(::finishDownloadFailure)
         }
     }

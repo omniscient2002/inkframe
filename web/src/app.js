@@ -5,25 +5,26 @@ import { initStickyNotes } from './components/stickyNotes.js?v=12';
 import { esc, openModal, toast } from './config.js';
 import { iconSvg } from './icons.js?v=3';
 import { checkBackendHealth, syncRemotePartners } from './services/api.js?v=3';
+import { autoSyncImportedFileIfEnabled } from './services/ereaderSync.js';
 import { openShelfEntry } from './services/localReader.js?v=3';
 import { clearTopbarAddAction, goBack, recordRoute, triggerTopbarAddAction } from './services/navigation.js';
 import { applyCurrentAppearance, getState, localShelfFiles, registerLocalFile, restoreLocalShelf, SUPPORTED_LOCAL_EXTENSIONS } from './state.js?v=3';
 import { renderActivityView } from './views/activityView.js?v=3';
-import { renderProfileView, renderSettingsView } from './views/accountViews.js?v=3';
-import { renderBookstoreView } from './views/bookstoreView.js?v=3';
+import { renderProfileView, renderSettingsView } from './views/accountViews.js?v=14';
+import { renderBookstoreView } from './views/bookstoreView.js?v=14';
 import { renderMusicLibrary } from './views/musicLibrary.js';
 import { renderCinemaView } from './views/cinemaView.js';
 import { renderCommunityView } from './views/communityView.js?v=3';
 import { renderFocusView } from './views/focusAndShelfView.js?v=12';
-import { renderAudiobookChaptersView, renderFilmDetailView, renderFreeLibraryView } from './views/freeLibraryView.js?v=3';
-import { renderHomeView } from './views/homeView.js?v=3';
+import { renderAudiobookChaptersView, renderFilmDetailView, renderFreeLibraryView } from './views/freeLibraryView.js?v=14';
+import { renderHomeView } from './views/homeView.js?v=14';
 import {
   renderCoinWalletView,
   renderCreatorStudioView,
   renderIndieOriginalView,
   renderProView,
   renderReferralsView,
-} from './views/proAndCreatorView.js';
+} from './views/proAndCreatorView.js?v=14';
 import { cleanupFeedsView, getFeedsContextLabel, renderFeedsView } from './views/feedsView.js';
 import { renderPodcastShowView, renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=3';
 import {
@@ -35,7 +36,7 @@ import {
   renderGlobalSearchModal,
   renderNotesView,
   renderSharedView,
-} from './views/shelvesView.js?v=3';
+} from './views/shelvesView.js?v=14';
 
 const DESTINATIONS = [
   { id: 'home', hash: '#/home', label: 'Library', icon: 'book' },
@@ -72,7 +73,7 @@ const ROUTES = {
   collections: { title: 'Collections', topLevel: false, hasAdd: true, render: renderCollectionsView },
   collection: { title: 'Collection', topLevel: false, hasAdd: true, render: renderCollectionDetailView },
   notes: { title: 'Saved Notes', topLevel: false, hasAdd: true, render: renderNotesView },
-  shared: { title: 'Reading Sync', topLevel: false, hasAdd: true, render: renderSharedView },
+  shared: { title: 'eReader Sync', topLevel: false, hasAdd: true, render: renderSharedView },
   settings: { title: 'Settings', topLevel: false, render: (r) => renderSettingsView(r, renderChrome) },
 };
 
@@ -216,6 +217,7 @@ async function boot() {
     }
     const results = await Promise.allSettled(supported.map((file) => registerLocalFile(file, activeId === 'audiobooks' && /\.(mp3|m4a|ogg|wav|flac)$/i.test(file.name) ? 'audiobooks' : undefined)));
     const imported = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
+    imported.forEach((entry) => autoSyncImportedFileIfEnabled(entry));
     const lastEntry = imported.at(-1);
     toast(imported.length === files.length
       ? `Imported ${imported.length} file${imported.length === 1 ? '' : 's'}.`

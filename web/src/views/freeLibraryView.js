@@ -14,6 +14,7 @@ import {
   searchFreeMusicLive,
 } from '../services/api.js?v=3';
 import { playTrack } from '../services/audioPlayer.js?v=3';
+import { autoSyncRemoteBookIfEnabled, queueRemoteBookToEreaders } from '../services/ereaderSync.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
 import { saveMusicStream } from '../state.js?v=3';
 
@@ -189,6 +190,31 @@ export function renderFreeLibraryView(root, params) {
       runSearch(root.querySelector('#fl-search-input')?.value || '');
     });
 
+    root.querySelectorAll('[data-fl-get-book]').forEach((link) => {
+      link.addEventListener('click', () => {
+        const item = items[Number(link.getAttribute('data-fl-get-book'))];
+        if (item) autoSyncRemoteBookIfEnabled(item);
+      });
+    });
+    root.querySelectorAll('[data-fl-send-ereader]').forEach((btn) => {
+      btn.onclick = async (e) => {
+        const b = e.currentTarget;
+        const item = items[Number(b.getAttribute('data-fl-send-ereader'))];
+        if (!item) return;
+        b.disabled = true;
+        const old = b.textContent;
+        b.textContent = 'Syncing…';
+        try {
+          await queueRemoteBookToEreaders(item);
+          recordRewardEvent('bookmark', { xpOverride: 10, silent: true });
+          toast(`Sent “${item.title}” to Kobo Clara BW, OPDS & eReader Inbox!`);
+          if (b.isConnected) b.textContent = '✓ On eReader';
+        } catch (err) {
+          toast(err?.message || 'Could not queue for eReader.');
+          if (b.isConnected) { b.disabled = false; b.textContent = old; }
+        }
+      };
+    });
     root.querySelectorAll('[data-play-ab]').forEach((btn) => {
       btn.onclick = () => openAudiobookChapters(items[Number(btn.getAttribute('data-play-ab'))]);
     });
@@ -255,7 +281,8 @@ export function renderFreeLibraryView(root, params) {
             <div class="card-meta">${esc(item.genre)} · ${formatBytes(item.sizeBytes)} · ${esc(item.licenseLabel || 'Public Domain')}</div>
             <p class="card-desc">${esc(item.description)}</p>
             <div class="card-actions">
-              <a class="btn btn-primary btn-sm" href="${esc(item.epubUrl)}" target="_blank" rel="noopener">Get Book</a>
+              <a class="btn btn-primary btn-sm" href="${esc(item.epubUrl)}" target="_blank" rel="noopener" data-fl-get-book="${idx}">Get Book</a>
+              <button type="button" class="btn btn-secondary btn-sm" data-fl-send-ereader="${idx}">📲 Send to eReader</button>
               <a class="btn btn-secondary btn-sm" href="https://www.gutenberg.org/ebooks/${esc(String(item.id).replace('pg-', ''))}" target="_blank" rel="noopener">Read Online</a>
             </div>
           </div>

@@ -6,7 +6,7 @@ import { checkBackendHealth } from '../services/api.js?v=3';
 import { getGrowthSnapshot } from '../services/growthEngine.js';
 import { getRewardsSnapshot, syncLeaderboardQuietly } from '../services/rewardsEngine.js';
 import { openQuoteCardStudio } from '../components/quoteCardStudio.js';
-import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js';
+import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=14';
 import { getState, localShelfFiles, setAppearance, updateState } from '../state.js?v=3';
 import { COLOR_PRESETS, CUSTOM_ACCENT_SWATCHES } from '../theme.js?v=3';
 
@@ -310,7 +310,7 @@ export function renderSettingsView(root, onThemeChanged) {
         <span style="color:var(--accent);font-weight:700">›</span>
       </a>
       <a class="settings-row" href="#/shared" style="text-decoration:none;color:inherit">
-        <div><div class="settings-row-title">Cross-Device Reading Sync</div><div class="settings-row-sub">KOReader KoSync, Kobo Nickel &amp; Inkframe Cloud progress</div></div>
+        <div><div class="settings-row-title">📲 eReader Auto-Delivery &amp; Sync</div><div class="settings-row-sub">Kobo Clara BW, Kindle, PocketBook, KOReader OPDS &amp; All eReaders</div></div>
         <span style="color:var(--accent);font-weight:700">›</span>
       </a>
       <button type="button" class="settings-row" id="set-server-btn">
