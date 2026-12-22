@@ -95,9 +95,10 @@ export function initPlayerBar() {
     bar.querySelector('#pb-fwd')?.addEventListener('click', () => skipBy(forward));
     bar.querySelector('#pb-speed')?.addEventListener('click', cycleSpeed);
     bar.querySelector('#pb-sleep')?.addEventListener('click', () => {
-      const next = snap.sleepMinutesLeft ? 0 : 15;
+      const rem = getPlaybackSnapshot().sleepMinutesLeft;
+      const next = !rem ? 15 : rem <= 20 ? 30 : rem <= 35 ? 45 : rem <= 50 ? 60 : 0;
       setSleepTimer(next);
-      toast(next ? 'Sleep timer set for 15 minutes.' : 'Sleep timer cleared.');
+      toast(next ? `Sleep timer set for ${next} minutes.` : 'Sleep timer cleared.');
     });
     bar.querySelector('#pb-close')?.addEventListener('click', stopPlayback);
     bar.querySelector('#pb-seek')?.addEventListener('input', (e) => seekTo(e.target.value));

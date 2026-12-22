@@ -131,9 +131,10 @@ class FreeLibraryAndBookstoreTest {
         assertTrue(libro.drmFreeImportHint)
 
         val remoteMerged = BookstoreCatalog.parseRemotePartnerConfig(
-            """{"libroFmAffiliateId":"remote-libro","playBooksPartnerToken":"remote-play","driveThruAffiliateId":"remote-dtc"}""",
+            """{"bookshopAffiliateId":"remote-bs","libroFmAffiliateId":"remote-libro","playBooksPartnerToken":"remote-play","driveThruAffiliateId":"remote-dtc"}""",
             AffiliatePartnerConfig(),
         )
+        assertEquals("remote-bs", remoteMerged.bookshopAffiliateId)
         assertEquals("remote-libro", remoteMerged.libroFmAffiliateId)
         assertEquals("remote-play", remoteMerged.playBooksPartnerToken)
         assertEquals("remote-dtc", remoteMerged.driveThruAffiliateId)

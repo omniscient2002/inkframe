@@ -3,7 +3,7 @@ import { esc, getApiBaseUrl, openModal, setApiBaseUrl, toast } from '../config.j
 import { iconSvg } from '../icons.js?v=3';
 import { openShelfEntry } from '../services/localReader.js?v=3';
 import { checkBackendHealth } from '../services/api.js?v=3';
-import { getRewardsSnapshot } from '../services/rewardsEngine.js';
+import { getRewardsSnapshot, syncLeaderboardQuietly } from '../services/rewardsEngine.js';
 import { getState, localShelfFiles, setAppearance, updateState } from '../state.js?v=3';
 import { COLOR_PRESETS, CUSTOM_ACCENT_SWATCHES } from '../theme.js?v=3';
 
@@ -145,6 +145,8 @@ export function renderProfileView(root) {
       updateState((state) => {
         state.profile = { ...draft, name: form.elements.displayName.value.trim(), handle: username, bio: form.elements.bio.value.trim() };
       });
+      syncLeaderboardQuietly();
+      toast('Profile saved!');
       paint();
     };
   }
@@ -267,6 +269,10 @@ export function renderSettingsView(root, onThemeChanged) {
         <div><div class="settings-row-title">Digital Bookstore &amp; Partner IDs</div><div class="settings-row-sub">100% digital eBooks, comics &amp; audiobooks</div></div>
         <span style="color:var(--accent);font-weight:700">›</span>
       </a>
+      <a class="settings-row" href="#/shared" style="text-decoration:none;color:inherit">
+        <div><div class="settings-row-title">Cross-Device Reading Sync</div><div class="settings-row-sub">KOReader KoSync, Kobo Nickel &amp; Inkframe Cloud progress</div></div>
+        <span style="color:var(--accent);font-weight:700">›</span>
+      </a>
       <button type="button" class="settings-row" id="set-server-btn">
         <div>
           <div class="settings-row-title">Cloud Backend Server</div>
@@ -274,6 +280,22 @@ export function renderSettingsView(root, onThemeChanged) {
         </div>
         <span style="color:var(--accent);font-weight:700">Edit ›</span>
       </button>
+      <div class="settings-sec">Backup &amp; Restore</div>
+      <button type="button" class="settings-row" id="set-export-backup">
+        <div>
+          <div class="settings-row-title">Export Full Inkframe Backup</div>
+          <div class="settings-row-sub">Save XP, streaks, badges, notes, collections, podcasts &amp; settings as JSON</div>
+        </div>
+        <span style="color:var(--accent);font-weight:700">Export ›</span>
+      </button>
+      <button type="button" class="settings-row" id="set-import-backup">
+        <div>
+          <div class="settings-row-title">Restore Backup File</div>
+          <div class="settings-row-sub">Import a previously exported Inkframe JSON backup</div>
+        </div>
+        <span style="color:var(--accent);font-weight:700">Import ›</span>
+      </button>
+      <input type="file" id="set-backup-file" accept=".json,application/json" hidden />
     `;
 
     root.querySelectorAll('[data-mode]').forEach((b) => {
@@ -301,13 +323,68 @@ export function renderSettingsView(root, onThemeChanged) {
         paint();
       };
     });
-    root.querySelector('#set-server-btn')?.addEventListener('click', async () => {
-      const next = prompt('Inkframe Backend URL (e.g. https://inkframe-staging.onrender.com):', getApiBaseUrl());
-      if (next === null) return;
-      setApiBaseUrl(next);
-      const h = await checkBackendHealth();
-      toast(h.ok ? 'Connected to Inkframe server!' : 'Saved URL (server currently unreachable).');
-      paint();
+    root.querySelector('#set-server-btn')?.addEventListener('click', () => {
+      openModal({
+        title: 'Cloud Backend Server',
+        bodyHtml: `
+          <form class="cm-form" id="set-srv-form">
+            <label>Backend URL
+              <input type="url" name="url" required value="${esc(getApiBaseUrl())}" placeholder="https://inkframe-staging.onrender.com" />
+            </label>
+            <div style="display:flex;justify-content:flex-end;gap:8px">
+              <button type="button" class="btn btn-secondary btn-sm" id="set-srv-cancel">Cancel</button>
+              <button type="submit" class="btn btn-primary btn-sm" id="set-srv-save">Save &amp; Test</button>
+            </div>
+          </form>
+        `,
+        onMount(slot, close) {
+          slot.querySelector('#set-srv-cancel').onclick = close;
+          slot.querySelector('#set-srv-form').onsubmit = async (e) => {
+            e.preventDefault();
+            const btn = slot.querySelector('#set-srv-save');
+            btn.disabled = true;
+            setApiBaseUrl(e.target.elements.url.value.trim());
+            const h = await checkBackendHealth();
+            toast(h.ok ? 'Connected to Inkframe server!' : 'Saved URL (server currently unreachable).');
+            close();
+            paint();
+          };
+        },
+      });
+    });
+    root.querySelector('#set-export-backup')?.addEventListener('click', () => {
+      const payload = { version: 1, exportedAt: new Date().toISOString(), state: getState() };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `inkframe-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast('Exported Inkframe backup JSON!');
+    });
+    const backupFile = root.querySelector('#set-backup-file');
+    root.querySelector('#set-import-backup')?.addEventListener('click', () => backupFile?.click());
+    backupFile?.addEventListener('change', async () => {
+      const file = backupFile.files?.[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        const incoming = parsed?.state;
+        if (!incoming || typeof incoming !== 'object') throw new Error('Invalid backup file.');
+        updateState((st) => {
+          for (const key of ['profile', 'activity', 'rewards', 'collections', 'wishlist', 'notes', 'followedPodcasts', 'savedEpisodes', 'podcastHistory', 'savedRadioStations', 'partners', 'colorPreset', 'themeMode', 'oledBlack', 'customAccent', 'customHeading', 'region']) {
+            if (incoming[key] !== undefined) st[key] = incoming[key];
+          }
+        });
+        onThemeChanged?.();
+        toast('Backup restored cleanly!');
+        paint();
+      } catch (err) {
+        toast(err?.message || 'Could not read backup JSON.');
+      } finally {
+        backupFile.value = '';
+      }
     });
   }
   paint();

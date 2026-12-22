@@ -197,6 +197,49 @@ export async function searchPodcastsLive(query) {
   });
 }
 
+export async function searchFreeMoviesLive(query) {
+  return cachedJson(`iamovies:${query.toLowerCase()}`, 10 * 60_000, async () => {
+    const q = `(${query}) AND (collection:feature_films OR collection:SciFi_Horror OR collection:classic_tv) AND mediatype:movies`;
+    const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(q)}&fl[]=identifier,title,creator,date,description&rows=20&page=1&output=json`;
+    const res = await fetchWithTimeout(url, {}, 9000);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.response?.docs || []).filter((d) => d.identifier && d.title).map((d) => ({
+      id: `ia-film-${d.identifier}`,
+      identifier: String(d.identifier),
+      title: String(d.title),
+      director: Array.isArray(d.creator) ? d.creator[0] : (d.creator || 'Classic Cinema Archive'),
+      year: String(d.date || '').slice(0, 4) || 'Classic',
+      genre: 'Public Domain',
+      description: stripTags(Array.isArray(d.description) ? d.description[0] : d.description).slice(0, 220) || 'Public-domain classic film from Internet Archive.',
+      posterUrl: `https://archive.org/services/img/${encodeURIComponent(d.identifier)}`,
+      watchUrl: `https://archive.org/details/${encodeURIComponent(d.identifier)}`,
+    }));
+  });
+}
+
+export async function fetchSyncProgress() {
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/sync/progress`, {}, 8000);
+  if (!res.ok) throw new Error(`Sync server returned ${res.status}`);
+  return await res.json();
+}
+
+export async function pushSyncProgress({ document: doc, title, percentage, locator = '', device = 'Inkframe Web' }) {
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/sync/progress`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      document: doc,
+      title,
+      percentage: String(Math.max(0, Math.min(1, Number(percentage) || 0))),
+      locator,
+      device,
+    }),
+  }, 8000);
+  if (!res.ok) throw new Error(`Sync server returned ${res.status}`);
+  return await res.json();
+}
+
 export async function searchStoreLive(query, format) {
   return cachedJson(`store:${format}:${query.toLowerCase()}`, 10 * 60_000, async () => {
     if (format === 'audiobook') {
@@ -267,8 +310,13 @@ export function buildDigitalOffers(item) {
   let amzUrl = `https://${amazonHost}/s?k=${encodeURIComponent(amzQuery)}&i=digital-text`;
   if (amazonTag) amzUrl += `&tag=${encodeURIComponent(amazonTag)}`;
 
-  let bookshopUrl = `https://bookshop.org/search?keywords=${enc}`;
-  if (partners.bookshopAffiliateId) bookshopUrl = `https://bookshop.org/a/${encodeURIComponent(partners.bookshopAffiliateId)}/search?keywords=${enc}`;
+  const cleanIsbn = String(item.isbn || '').replace(/[^0-9Xx]/g, '');
+  let bookshopUrl = `https://bookshop.org/beta-search?keywords=${enc}`;
+  if (partners.bookshopAffiliateId && cleanIsbn.length === 13) {
+    bookshopUrl = `https://bookshop.org/a/${encodeURIComponent(partners.bookshopAffiliateId)}/${cleanIsbn}`;
+  } else if (partners.bookshopAffiliateId) {
+    bookshopUrl = `https://bookshop.org/a/${encodeURIComponent(partners.bookshopAffiliateId)}?keywords=${enc}`;
+  }
 
   let libroUrl = `https://libro.fm/search?q=${enc}`;
   if (partners.libroFmAffiliateId) libroUrl += `&affiliate=${encodeURIComponent(partners.libroFmAffiliateId)}`;
@@ -294,7 +342,7 @@ export function buildDigitalOffers(item) {
     ];
   }
   return [
-    { id: 'bookshop', name: 'Bookshop.org eBooks (10% Indie Partner)', sub: 'Supports indie bookstores · Readium LCP digital edition', url: bookshopUrl },
+    { id: 'bookshop_ebooks', name: 'Bookshop.org eBooks (10% Indie Partner)', sub: 'Supports indie bookstores · Readium LCP digital edition', url: bookshopUrl },
     { id: 'kobo', name: 'Rakuten Kobo (eBook)', sub: '5%–6% partner · Global digital EPUB & eBook store', url: koboUrl },
     { id: 'play_books', name: 'Google Play Books (eBook)', sub: 'Instant digital eBook on Android & Web', url: playUrl },
     { id: isIndia ? 'amazon_in' : 'amazon_us', name: isIndia ? 'Kindle Store India' : 'Kindle eBook Store', sub: isIndia ? 'Instant Kindle edition (Note: 0% affiliate in India)' : 'Instant Kindle digital edition', url: amzUrl },
