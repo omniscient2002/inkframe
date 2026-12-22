@@ -273,6 +273,7 @@ class ReaderActivity : Activity() {
         showStatus(null)
         shelf.migrate()
         refreshShelf()
+        EreaderSync.syncAllOfflineShelfBooks(applicationContext)
         if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             handleSharedArticleIntent(intent)
         } else if (intent.action == AudioPlaybackService.OPEN_AUDIO) {
@@ -1906,6 +1907,9 @@ class ReaderActivity : Activity() {
             "Edit collections" to { editCollectionMembership(entry) },
             "Reading log" to { openReadingLog(entry) },
         )
+        if (!entry.audiobook) {
+            actions.add(0, "Send to Kobo & eReaders" to { EreaderSync.sendSingleShelfBook(this, entry) })
+        }
         if (annotations.isNotEmpty()) {
             actions += "Export highlights (${annotations.size})" to {
                 val md = BookAnnotations.toMarkdown(entry.displayTitle, annotations)

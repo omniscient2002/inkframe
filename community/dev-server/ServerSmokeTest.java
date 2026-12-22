@@ -293,6 +293,28 @@ public class ServerSmokeTest {
         String erEmailBody = readBody(erEmail);
         check(erEmail.getResponseCode() == 200 && erEmailBody.contains("reader@kindle.com") && erEmailBody.contains("downloadUrl"), "POST /inkframe/ereader/email responds cleanly for Kindle delivery");
 
+        // 12. Universal Offline Book Format Conversion (FB2, HTML, RTF -> EPUB3 + Range 206 streaming + Deduplication)
+        HttpURLConnection fb2Up = req(base + "/inkframe/ereader/upload?filename=Offline_Novel.fb2&title=Offline+Novel&author=Offline+Author", "POST", "Content-Type", "application/octet-stream");
+        fb2Up.setDoOutput(true);
+        try (OutputStream os = fb2Up.getOutputStream()) {
+            os.write("<?xml version=\"1.0\"?><FictionBook><body><section><title><p>Part 1</p></title><p>Offline FictionBook synced cleanly to Kobo Clara BW.</p></section></body></FictionBook>".getBytes(StandardCharsets.UTF_8));
+        }
+        String fb2Body = readBody(fb2Up);
+        check(fb2Up.getResponseCode() == 200 && fb2Body.contains("\"convertedToEpub\":true") && fb2Body.contains("\"format\":\"epub\""), "Offline .fb2 book auto-converts to EPUB3 on server");
+        java.util.regex.Matcher mFb2 = java.util.regex.Pattern.compile("\"uuid\":\"([^\"]+)\"").matcher(fb2Body);
+        check(mFb2.find(), "Extracted FB2 converted UUID");
+        String fb2Uuid = mFb2.group(1);
+
+        HttpURLConnection rangeReq = req(base + "/inkframe/ereader/download/" + fb2Uuid + "/Offline_Novel.epub", "GET", "Range", "bytes=0-31");
+        check(rangeReq.getResponseCode() == 206 && String.valueOf(rangeReq.getHeaderField("Content-Range")).startsWith("bytes 0-31/"), "Disk-backed offline book download supports HTTP 206 Range streaming");
+
+        HttpURLConnection htmlUp = req(base + "/inkframe/ereader/upload?filename=Saved_Essay.html&title=Saved+Essay", "POST", "Content-Type", "application/octet-stream");
+        htmlUp.setDoOutput(true);
+        try (OutputStream os = htmlUp.getOutputStream()) {
+            os.write("<html><body><h1>Saved Essay</h1><p>Offline HTML book converted automatically to EPUB3.</p></body></html>".getBytes(StandardCharsets.UTF_8));
+        }
+        check(htmlUp.getResponseCode() == 200 && readBody(htmlUp).contains("\"convertedToEpub\":true"), "Offline .html book auto-converts to EPUB3 on server");
+
         System.out.println("ALL_SERVER_SMOKE_TESTS_PASSED=" + passed);
     }
 }

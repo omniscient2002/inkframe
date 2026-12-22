@@ -54,8 +54,12 @@ internal data class EreaderHubSnapshot(
 
 internal object EreaderSync {
     private const val PREF_AUTO_SEND = "ereader_auto_send"
-    private const val MAX_UPLOAD_BYTES = 24L * 1024L * 1024L
-    private val ALLOWED_EXTS = setOf("epub", "pdf", "cbz", "txt", "md")
+    private const val PREF_SYNCED_KEYS = "ereader_synced_offline_keys"
+    private const val MAX_UPLOAD_BYTES = 50L * 1024L * 1024L
+    private val ALLOWED_EXTS = setOf(
+        "epub", "pdf", "cbz", "cbr", "zip", "txt", "md", "markdown", "html", "htm", "fb2", "rtf", "docx", "mobi", "azw3",
+    )
+    private val backgroundSyncRunning = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun isAutoSendEnabled(context: Context): Boolean =
         context.getSharedPreferences("reader", Context.MODE_PRIVATE).getBoolean(PREF_AUTO_SEND, true)
@@ -66,15 +70,91 @@ internal object EreaderSync {
             .apply()
     }
 
-    fun autoDeliverLocalBook(context: Context, file: File, title: String, author: String = "Inkframe Android") {
+    private fun syncKey(file: File): String = "${file.name}:${file.length()}"
+
+    private fun syncedKeys(context: Context): Set<String> =
+        context.getSharedPreferences("reader", Context.MODE_PRIVATE)
+            .getStringSet(PREF_SYNCED_KEYS, emptySet())
+            .orEmpty()
+
+    private fun markSynced(context: Context, file: File) {
+        val prefs = context.getSharedPreferences("reader", Context.MODE_PRIVATE)
+        val next = syncedKeys(context).toMutableSet()
+        next.add(syncKey(file))
+        prefs.edit().putStringSet(PREF_SYNCED_KEYS, next).apply()
+    }
+
+    fun isOfflineBookSyncable(file: File): Boolean =
+        file.exists() && file.isFile && file.length() in 1L..MAX_UPLOAD_BYTES &&
+            file.extension.lowercase(Locale.ROOT) in ALLOWED_EXTS
+
+    fun autoDeliverLocalBook(context: Context, file: File, title: String, author: String = "My Offline Book") {
         if (!isAutoSendEnabled(context)) return
-        if (!file.exists() || file.length() <= 0L || file.length() > MAX_UPLOAD_BYTES) return
-        val ext = file.extension.lowercase(Locale.ROOT)
-        if (ext !in ALLOWED_EXTS) return
+        if (!isOfflineBookSyncable(file)) return
         val site = context.connectedCommunity() ?: return
         Thread({
-            runCatching { uploadLocalBook(site, file, title, author) }
+            runCatching {
+                if (uploadLocalBook(site, file, title, author, externalId = "android:${file.name}")) {
+                    markSynced(context, file)
+                }
+            }
         }, "InkframeEreaderUpload").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * Background offline-first sync: mirrors ANY existing or newly-imported offline book on the user's phone
+     * (including books added while offline or before today) to Kobo Clara BW, Kindle, PocketBook, OPDS & Inbox.
+     */
+    fun syncAllOfflineShelfBooks(context: Context, forceAll: Boolean = false) {
+        if (!forceAll && !isAutoSendEnabled(context)) return
+        val site = context.connectedCommunity() ?: return
+        if (!backgroundSyncRunning.compareAndSet(false, true)) return
+        Thread({
+            try {
+                val shelf = LocalShelf(context.getSharedPreferences("reader", Context.MODE_PRIVATE))
+                val already = if (forceAll) emptySet() else syncedKeys(context)
+                for (entry in shelf.entries()) {
+                    if (entry.audiobook) continue
+                    val file = File(context.filesDir, entry.id)
+                    if (!isOfflineBookSyncable(file)) continue
+                    if (!forceAll && syncKey(file) in already) continue
+                    val ok = runCatching {
+                        uploadLocalBook(site, file, entry.displayTitle, "My Offline Book", externalId = "android:${entry.id}")
+                    }.getOrDefault(false)
+                    if (ok) markSynced(context, file)
+                }
+            } finally {
+                backgroundSyncRunning.set(false)
+            }
+        }, "InkframeOfflineAutoSync").apply { isDaemon = true }.start()
+    }
+
+    fun sendSingleShelfBook(activity: Activity, entry: ShelfEntry) {
+        val site = activity.connectedCommunity()
+        if (site == null) {
+            Toast.makeText(activity, "Connect your InkFrame server in Community first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val file = File(activity.filesDir, entry.id)
+        if (!isOfflineBookSyncable(file)) {
+            Toast.makeText(activity, "Only offline books up to 50 MB (EPUB/PDF/CBZ/FB2/HTML/TXT) can sync to eReaders.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(activity, "Sending “${entry.displayTitle}” to Kobo & eReaders…", Toast.LENGTH_SHORT).show()
+        Thread({
+            val ok = runCatching {
+                uploadLocalBook(site, file, entry.displayTitle, "My Offline Book", externalId = "android:${entry.id}")
+            }.getOrDefault(false)
+            if (ok) markSynced(activity.applicationContext, file)
+            activity.runOnUiThread {
+                if (activity.isDestroyed || activity.isFinishing) return@runOnUiThread
+                Toast.makeText(
+                    activity,
+                    if (ok) "Sent “${entry.displayTitle}” to Kobo Clara BW, OPDS & Inbox!" else "Couldn’t reach sync server — will retry automatically when online.",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }, "InkframeSingleSend").apply { isDaemon = true }.start()
     }
 
     fun autoDeliverRemoteBook(
@@ -321,10 +401,10 @@ internal object EreaderSync {
         }
 
         fun refreshSync(pushLocal: Boolean) {
-            statusText.text = if (pushLocal) "Syncing books & progress to eReaders…" else "Fetching eReader hub & progress…"
+            statusText.text = if (pushLocal) "Syncing ALL offline books & progress to eReaders…" else "Fetching eReader hub & progress…"
             Thread {
                 val result = runCatching {
-                    for (item in library.take(15)) {
+                    for (item in library) {
                         val file = File(activity.filesDir, item.id)
                         if (!file.exists()) continue
                         val hash = DocumentFingerprint.partialMd5(file)
@@ -341,8 +421,12 @@ internal object EreaderSync {
                                 }.getOrDefault("/body/DocFragment[${item.page + 1}]/body")
                             } else "${item.page + 1}"
                             pushProgress(site, hash, item.displayTitle, pct, locator, deviceName)
-                            if (!item.audiobook && autoSend && file.extension.lowercase(Locale.ROOT) in ALLOWED_EXTS && file.length() <= MAX_UPLOAD_BYTES) {
-                                runCatching { uploadLocalBook(site, file, item.displayTitle, deviceName) }
+                            if (!item.audiobook && isOfflineBookSyncable(file)) {
+                                runCatching {
+                                    if (uploadLocalBook(site, file, item.displayTitle, deviceName, externalId = "android:${item.id}")) {
+                                        markSynced(activity.applicationContext, file)
+                                    }
+                                }
                             }
                         }
                     }
@@ -455,23 +539,25 @@ internal object EreaderSync {
         conn.disconnect()
     }
 
-    fun uploadLocalBook(site: URI, file: File, title: String, author: String = "Inkframe Android") {
+    fun uploadLocalBook(site: URI, file: File, title: String, author: String = "My Offline Book", externalId: String = ""): Boolean {
         val base = CommunityLinks.ereaderUpload(site).toASCIIString()
         fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
         val ext = file.extension.lowercase(Locale.ROOT).ifBlank { "epub" }
         val safeName = title.replace(Regex("[^a-zA-Z0-9._-]+"), "_").take(64).ifBlank { "book" } + ".$ext"
         val sep = if ('?' in base) "&" else "?"
-        val endpoint = "${base}${sep}filename=${enc(safeName)}&title=${enc(title)}&author=${enc(author)}"
+        val extParam = if (externalId.isNotBlank()) "&externalId=${enc(externalId)}" else ""
+        val endpoint = "${base}${sep}filename=${enc(safeName)}&title=${enc(title)}&author=${enc(author)}$extParam"
         val conn = URL(endpoint).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.connectTimeout = 10000
-        conn.readTimeout = 30000
+        conn.readTimeout = 45000
         conn.setRequestProperty("Content-Type", "application/octet-stream")
         conn.setFixedLengthStreamingMode(file.length())
         conn.outputStream.use { out -> file.inputStream().use { it.copyTo(out) } }
-        conn.responseCode
+        val code = conn.responseCode
         conn.disconnect()
+        return code in 200..299
     }
 
     fun fetchAll(site: URI): List<SyncedProgressRecord> {

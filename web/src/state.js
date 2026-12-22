@@ -133,8 +133,8 @@ export const localShelfFiles = {
 };
 
 export const SUPPORTED_LOCAL_EXTENSIONS = [
-  'cbz', 'zip', 'pdf', 'epub', 'txt', 'md', 'm4b', 'mp3', 'm4a', 'ogg',
-  'wav', 'flac', 'mp4', 'webm', 'mkv', 'mov', 'avi',
+  'cbz', 'cbr', 'zip', 'pdf', 'epub', 'txt', 'md', 'markdown', 'html', 'htm', 'fb2', 'rtf', 'docx', 'mobi', 'azw3',
+  'm4b', 'mp3', 'm4a', 'ogg', 'wav', 'flac', 'mp4', 'webm', 'mkv', 'mov', 'avi',
 ];
 
 function shelfRequest(mode, operation) {
@@ -175,8 +175,9 @@ export async function registerLocalFile(file, preferredBucket) {
   const ext = (file.name || '').split('.').pop().toLowerCase();
   if (!SUPPORTED_LOCAL_EXTENSIONS.includes(ext)) throw new Error('Unsupported file type');
   let bucket = 'books';
-  if (['cbz', 'zip', 'pdf'].includes(ext)) bucket = 'comics';
-  else if (['epub', 'txt', 'md'].includes(ext)) bucket = 'books';
+  if (['cbz', 'cbr', 'zip'].includes(ext)) bucket = 'comics';
+  else if (ext === 'pdf') bucket = preferredBucket === 'comics' ? 'comics' : 'books';
+  else if (['epub', 'txt', 'md', 'markdown', 'html', 'htm', 'fb2', 'rtf', 'docx', 'mobi', 'azw3'].includes(ext)) bucket = 'books';
   else if (['m4b'].includes(ext)) bucket = 'audiobooks';
   else if (['mp3', 'm4a', 'ogg', 'wav', 'flac'].includes(ext)) bucket = 'music';
   else if (['mp4', 'webm', 'mkv', 'mov', 'avi'].includes(ext)) bucket = 'videos';

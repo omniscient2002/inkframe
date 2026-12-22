@@ -16,6 +16,7 @@ import java.util.zip.CRC32;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 /**
@@ -68,11 +69,11 @@ public class InkframeDevServer {
     static volatile String myClaimedReferralCode = "";
 
     // Universal eReader Auto-Delivery Hub (Kobo Clara BW / Kobo Sync API, OPDS 1.2, Wireless E-Ink Inbox, Kindle & PocketBook Email Relay)
-    static final int MAX_UPLOAD_BOOK_BYTES = 24 * 1024 * 1024;
-    static final long MAX_EREADER_CACHE_BYTES = 64L * 1024 * 1024;
+    static final int MAX_UPLOAD_BOOK_BYTES = 50 * 1024 * 1024;
+    static final long MAX_EREADER_DISK_BYTES = 256L * 1024 * 1024;
+    static final File EREADER_STORAGE_DIR = new File(System.getProperty("java.io.tmpdir"), "inkframe-ereader-books");
     static final List<Map<String, Object>> EREADER_BOOKS = new CopyOnWriteArrayList<>();
     static final Map<String, Map<String, Object>> EREADER_BOOKS_BY_UUID = new ConcurrentHashMap<>();
-    static final ConcurrentHashMap<String, byte[]> EREADER_BYTES = new ConcurrentHashMap<>();
     static final ConcurrentHashMap<String, byte[]> EREADER_COVERS = new ConcurrentHashMap<>();
     static final Map<String, Object> EREADER_CONFIG = new ConcurrentHashMap<>();
     static final AtomicLong EREADER_SYNC_REV = new AtomicLong(1);
@@ -453,26 +454,183 @@ public class InkframeDevServer {
         return book;
     }
 
-    static void storeEreaderBytes(String uuid, byte[] bytes) {
+    static File ereaderBookFile(String uuid) {
+        String safe = uuid.replaceAll("[^a-zA-Z0-9_-]", "");
+        return new File(EREADER_STORAGE_DIR, safe + ".bin");
+    }
+
+    static synchronized void storeEreaderBytes(String uuid, byte[] bytes) {
         if (bytes == null || bytes.length == 0 || bytes.length > MAX_UPLOAD_BOOK_BYTES) return;
-        long total = bytes.length;
-        for (byte[] v : EREADER_BYTES.values()) total += v.length;
-        if (total > MAX_EREADER_CACHE_BYTES) {
-            // Evict cached remote-backed books first, then oldest uploaded books
-            for (int i = EREADER_BOOKS.size() - 1; i >= 0 && total > MAX_EREADER_CACHE_BYTES; i--) {
-                Map<String, Object> b = EREADER_BOOKS.get(i);
-                String bid = String.valueOf(b.get("uuid"));
-                if (bid.equals(uuid)) continue;
-                byte[] removed = EREADER_BYTES.remove(bid);
-                if (removed != null) {
-                    total -= removed.length;
-                    if (String.valueOf(b.getOrDefault("sourceUrl", "")).isEmpty()) {
-                        b.put("hasLocalBytes", false);
-                    }
+        if (!EREADER_STORAGE_DIR.exists()) EREADER_STORAGE_DIR.mkdirs();
+        File target = ereaderBookFile(uuid);
+        try {
+            java.nio.file.Files.write(target.toPath(), bytes);
+        } catch (IOException ignored) {
+            return;
+        }
+        // Keep temp disk usage strictly under 256 MiB
+        long total = 0L;
+        File[] files = EREADER_STORAGE_DIR.listFiles();
+        if (files != null) {
+            for (File f : files) total += f.length();
+            if (total > MAX_EREADER_DISK_BYTES) {
+                Arrays.sort(files, Comparator.comparingLong(File::lastModified));
+                for (File f : files) {
+                    if (total <= MAX_EREADER_DISK_BYTES) break;
+                    if (f.getName().equals(target.getName())) continue;
+                    long len = f.length();
+                    if (f.delete()) total -= len;
                 }
             }
         }
-        EREADER_BYTES.put(uuid, bytes);
+    }
+
+    static void deleteEreaderStoredFile(String uuid) {
+        File f = ereaderBookFile(uuid);
+        if (f.exists()) f.delete();
+    }
+
+    static File resolveEreaderBookFile(Map<String, Object> book) throws IOException {
+        String uuid = String.valueOf(book.get("uuid"));
+        File f = ereaderBookFile(uuid);
+        if (f.isFile() && f.length() > 0) return f;
+        String src = String.valueOf(book.getOrDefault("sourceUrl", ""));
+        if (src.isEmpty()) return null;
+        byte[] fetched = fetchRemoteBinarySafe(src, MAX_UPLOAD_BOOK_BYTES);
+        if (fetched != null && fetched.length > 0) {
+            storeEreaderBytes(uuid, fetched);
+            book.put("sizeBytes", (long) fetched.length);
+            return f.isFile() ? f : null;
+        }
+        return null;
+    }
+
+    static byte[] extractEpubCoverBytes(byte[] epubBytes) {
+        if (epubBytes == null || epubBytes.length < 30 || epubBytes[0] != 'P' || epubBytes[1] != 'K') return null;
+        byte[] fallbackImg = null;
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(epubBytes))) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                if (entry.isDirectory()) continue;
+                String name = entry.getName().toLowerCase(Locale.ROOT);
+                if (name.startsWith("__macosx")) continue;
+                boolean isImg = name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png") || name.endsWith(".webp");
+                if (!isImg) continue;
+                boolean looksCover = name.contains("cover");
+                if (looksCover || fallbackImg == null) {
+                    byte[] img = readBoundedStream(zis, 2 * 1024 * 1024);
+                    if (img.length > 200) {
+                        if (looksCover) return img;
+                        fallbackImg = img;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return fallbackImg;
+    }
+
+    static List<Map<String, String>> splitMarkdownOrTextChapters(String raw, String fallbackTitle) {
+        List<Map<String, String>> chapters = new ArrayList<>();
+        String normalized = raw.replace("\r\n", "\n").replace("\r", "\n");
+        String[] lines = normalized.split("\n");
+        String curTitle = fallbackTitle;
+        StringBuilder curBody = new StringBuilder();
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.matches("^#{1,2}\\s+.+")) {
+                if (curBody.toString().trim().length() > 0) {
+                    chapters.add(mapStr("title", curTitle, "body", curBody.toString().trim()));
+                    curBody.setLength(0);
+                }
+                curTitle = trimmed.replaceFirst("^#{1,2}\\s+", "").trim();
+            } else {
+                curBody.append(line).append('\n');
+            }
+        }
+        if (curBody.toString().trim().length() > 0 || chapters.isEmpty()) {
+            chapters.add(mapStr("title", curTitle, "body", curBody.toString().trim().isEmpty() ? normalized : curBody.toString().trim()));
+        }
+        return chapters;
+    }
+
+    static String stripHtmlToPlain(String html) {
+        String s = html
+            .replaceAll("(?is)<!--.*?-->", "")
+            .replaceAll("(?is)<(script|style|head|noscript|svg)[^>]*>.*?</\\1>", "")
+            .replaceAll("(?i)</?(p|div|br|h[1-6]|li|tr|blockquote|section)[^>]*>", "\n\n")
+            .replaceAll("<[^>]+>", " ");
+        return decodeBasicEntities(s).replaceAll("[ \\t]+", " ").replaceAll("\\n{3,}", "\n\n").trim();
+    }
+
+    static String stripRtfToPlain(String rtf) {
+        String s = rtf
+            .replaceAll("(?s)\\{\\\\\\*\\\\[^}]+\\}", "")
+            .replaceAll("\\\\par\\b|\\\\line\\b", "\n\n")
+            .replaceAll("\\\\tab\\b", " ")
+            .replaceAll("\\\\'[0-9a-fA-F]{2}", "")
+            .replaceAll("\\\\[a-zA-Z]+-?\\d* ?", "")
+            .replace("{", "").replace("}", "");
+        return s.replaceAll("\\n{3,}", "\n\n").trim();
+    }
+
+    static String extractDocxPlainText(byte[] docxBytes) {
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(docxBytes))) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                if ("word/document.xml".equalsIgnoreCase(entry.getName())) {
+                    byte[] xmlBytes = readBoundedStream(zis, 12 * 1024 * 1024);
+                    String xml = new String(xmlBytes, StandardCharsets.UTF_8);
+                    String plain = xml
+                        .replaceAll("(?i)</w:p>", "\n\n")
+                        .replaceAll("(?i)<w:br[^>]*/>", "\n")
+                        .replaceAll("<[^>]+>", "");
+                    return decodeBasicEntities(plain).replaceAll("\\n{3,}", "\n\n").trim();
+                }
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    static String decodeBasicEntities(String s) {
+        return s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+            .replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&nbsp;", " ");
+    }
+
+    static List<Map<String, String>> parseFb2ToChapters(String xml, String fallbackTitle) {
+        List<Map<String, String>> chapters = new ArrayList<>();
+        Matcher secM = Pattern.compile("(?is)<section[^>]*>(.*?)</section>").matcher(xml);
+        int idx = 1;
+        while (secM.find()) {
+            String sec = secM.group(1);
+            Matcher tM = Pattern.compile("(?is)<title[^>]*>(.*?)</title>").matcher(sec);
+            String cTitle = tM.find() ? decodeBasicEntities(tM.group(1).replaceAll("<[^>]+>", " ")).replaceAll("\\s+", " ").trim() : ("Chapter " + idx);
+            if (cTitle.isEmpty()) cTitle = "Chapter " + idx;
+            String body = stripHtmlToPlain(sec.replaceFirst("(?is)<title[^>]*>.*?</title>", ""));
+            if (!body.isEmpty()) {
+                chapters.add(mapStr("title", cTitle, "body", body));
+                idx++;
+            }
+        }
+        if (chapters.isEmpty()) {
+            chapters.add(mapStr("title", fallbackTitle, "body", stripHtmlToPlain(xml)));
+        }
+        return chapters;
+    }
+
+    static byte[] convertOfflineDocumentToEpub(String uuid, String ext, String title, String author, String desc, byte[] rawBytes) throws IOException {
+        List<Map<String, String>> chapters;
+        if ("docx".equals(ext)) {
+            String text = extractDocxPlainText(rawBytes);
+            if (text.isEmpty()) text = title;
+            chapters = splitMarkdownOrTextChapters(text, title);
+        } else {
+            String rawText = new String(rawBytes, StandardCharsets.UTF_8);
+            if ("fb2".equals(ext)) chapters = parseFb2ToChapters(rawText, title);
+            else if ("html".equals(ext) || "htm".equals(ext)) chapters = Collections.singletonList(mapStr("title", title, "body", stripHtmlToPlain(rawText)));
+            else if ("rtf".equals(ext)) chapters = Collections.singletonList(mapStr("title", title, "body", stripRtfToPlain(rawText)));
+            else chapters = splitMarkdownOrTextChapters(rawText, title);
+        }
+        return buildSimpleEpubBytes(uuid, title, author, desc, chapters);
     }
 
     static String generatePairCode() {
@@ -511,6 +669,9 @@ public class InkframeDevServer {
         String lower = (filename != null ? filename : "").toLowerCase(Locale.ROOT);
         if (lower.endsWith(".pdf") || "pdf".equalsIgnoreCase(fmt)) return "application/pdf";
         if (lower.endsWith(".cbz") || "cbz".equalsIgnoreCase(fmt)) return "application/vnd.comicbook+zip";
+        if (lower.endsWith(".cbr") || "cbr".equalsIgnoreCase(fmt)) return "application/vnd.comicbook-rar";
+        if (lower.endsWith(".mobi") || "mobi".equalsIgnoreCase(fmt)) return "application/x-mobipocket-ebook";
+        if (lower.endsWith(".azw3") || "azw3".equalsIgnoreCase(fmt)) return "application/vnd.amazon.ebook";
         if (lower.endsWith(".txt") || "txt".equalsIgnoreCase(fmt)) return "text/plain; charset=utf-8";
         return "application/epub+zip";
     }
@@ -563,18 +724,9 @@ public class InkframeDevServer {
     }
 
     static byte[] resolveEreaderBookBytes(Map<String, Object> book) throws IOException {
-        String uuid = String.valueOf(book.get("uuid"));
-        byte[] cached = EREADER_BYTES.get(uuid);
-        if (cached != null && cached.length > 0) return cached;
-        String src = String.valueOf(book.getOrDefault("sourceUrl", ""));
-        if (src.isEmpty()) return null;
-        byte[] fetched = fetchRemoteBinarySafe(src, MAX_UPLOAD_BOOK_BYTES);
-        if (fetched != null && fetched.length > 0) {
-            storeEreaderBytes(uuid, fetched);
-            book.put("sizeBytes", (long) fetched.length);
-            return fetched;
-        }
-        return null;
+        File f = resolveEreaderBookFile(book);
+        if (f == null || !f.isFile()) return null;
+        return java.nio.file.Files.readAllBytes(f.toPath());
     }
 
     static byte[] buildSimpleEpubBytes(String uuid, String title, String author, String description, List<Map<String, String>> chapters) throws IOException {
@@ -842,11 +994,12 @@ public class InkframeDevServer {
             sendJsonRaw(ex, 404, map("error", "book-not-found"), false);
             return;
         }
-        byte[] data = resolveEreaderBookBytes(book);
-        if (data == null || data.length == 0) {
+        File bookFile = resolveEreaderBookFile(book);
+        if (bookFile == null || !bookFile.isFile() || bookFile.length() == 0) {
             sendJsonRaw(ex, 502, map("error", "book-download-unavailable"), false);
             return;
         }
+        long fileLen = bookFile.length();
         String fmt = String.valueOf(book.getOrDefault("format", "epub"));
         String title = String.valueOf(book.getOrDefault("title", "book"));
         String fname = (requestedFilename != null && !requestedFilename.isBlank())
@@ -859,12 +1012,43 @@ public class InkframeDevServer {
         ex.getResponseHeaders().set("Cache-Control", "private, max-age=3600");
         EREADER_DELIVERIES.incrementAndGet();
         if (headOnly) {
+            ex.getResponseHeaders().set("Content-Length", String.valueOf(fileLen));
             ex.sendResponseHeaders(200, -1);
             ex.close();
             return;
         }
-        ex.sendResponseHeaders(200, data.length);
-        try (OutputStream os = ex.getResponseBody()) { os.write(data); }
+        String rangeHeader = ex.getRequestHeaders().getFirst("Range");
+        if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+            try {
+                String spec = rangeHeader.substring(6).split(",")[0].trim();
+                String[] parts = spec.split("-", -1);
+                long start = parts[0].isEmpty() ? 0L : Math.max(0L, Long.parseLong(parts[0]));
+                long end = (parts.length > 1 && !parts[1].isEmpty()) ? Math.min(fileLen - 1, Long.parseLong(parts[1])) : (fileLen - 1);
+                if (start <= end && start < fileLen) {
+                    long len = end - start + 1;
+                    ex.getResponseHeaders().set("Content-Range", "bytes " + start + "-" + end + "/" + fileLen);
+                    ex.sendResponseHeaders(206, len);
+                    try (RandomAccessFile raf = new RandomAccessFile(bookFile, "r"); OutputStream os = ex.getResponseBody()) {
+                        raf.seek(start);
+                        byte[] buf = new byte[16384];
+                        long rem = len;
+                        while (rem > 0) {
+                            int n = raf.read(buf, 0, (int) Math.min(buf.length, rem));
+                            if (n < 0) break;
+                            os.write(buf, 0, n);
+                            rem -= n;
+                        }
+                    }
+                    return;
+                }
+            } catch (Exception ignored) { /* fall back to full 200 */ }
+        }
+        ex.sendResponseHeaders(200, fileLen);
+        try (InputStream is = new BufferedInputStream(new FileInputStream(bookFile)); OutputStream os = ex.getResponseBody()) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = is.read(buf)) >= 0) os.write(buf, 0, n);
+        }
     }
 
     static void sendBookCover(HttpExchange ex, String uuid) throws IOException {
@@ -1601,14 +1785,14 @@ public class InkframeDevServer {
 
             Map<String, String> q = parseQuery(rawQuery);
 
-            // === Binary eReader Book Upload (up to 24 MiB, handled before 1 MiB UTF-8 body cap) ===
+            // === Binary Offline Book Upload (up to 50 MiB, disk-backed, universal format conversion -> EPUB3) ===
             if (path.endsWith("/inkframe/ereader/upload") && "POST".equalsIgnoreCase(method)) {
                 ex.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
                 byte[] fileBytes;
                 try {
                     fileBytes = readBoundedStream(ex.getRequestBody(), MAX_UPLOAD_BOOK_BYTES);
                 } catch (IllegalStateException tooBig) {
-                    sendJsonRaw(ex, 413, map("error", "Book exceeds 24 MB wireless delivery cap."), false);
+                    sendJsonRaw(ex, 413, map("error", "Book exceeds 50 MB wireless delivery cap."), false);
                     return;
                 }
                 if (fileBytes.length == 0) {
@@ -1621,29 +1805,43 @@ public class InkframeDevServer {
                 if (dot >= 0 && dot + 1 < filename.length()) {
                     ext = filename.substring(dot + 1).toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
                 }
-                if (!Arrays.asList("epub", "pdf", "cbz", "txt", "md").contains(ext)) {
-                    sendJsonRaw(ex, 415, map("error", "Unsupported eReader format. Use DRM-free EPUB, PDF, CBZ, TXT or MD."), false);
+                Set<String> convertibleExts = new HashSet<>(Arrays.asList("txt", "md", "markdown", "html", "htm", "fb2", "rtf", "docx"));
+                Set<String> directExts = new HashSet<>(Arrays.asList("epub", "pdf", "cbz", "cbr", "zip", "mobi", "azw3"));
+                if (!convertibleExts.contains(ext) && !directExts.contains(ext)) {
+                    sendJsonRaw(ex, 415, map("error", "Unsupported offline book format. Use EPUB, PDF, CBZ, CBR, MOBI, AZW3, FB2, DOCX, HTML, RTF, TXT or MD."), false);
                     return;
                 }
                 String title = q.getOrDefault("title", "").trim();
                 if (title.isEmpty()) title = filename.replaceFirst("\\.[^.]+$", "");
-                String author = q.getOrDefault("author", "Imported on Inkframe").trim();
-                String desc = q.getOrDefault("description", "Imported to Inkframe & auto-synced to your eReaders.").trim();
+                String author = q.getOrDefault("author", "My Offline Book").trim();
+                String desc = q.getOrDefault("description", "Synced from your offline library to all connected eReaders.").trim();
+                String externalId = q.getOrDefault("externalId", "").trim();
+                if (externalId.isEmpty()) externalId = "offline:" + sha256Hex(fileBytes).substring(0, 20);
                 byte[] storedBytes = fileBytes;
-                String storedFmt = ext;
-                if ("txt".equals(ext) || "md".equals(ext)) {
-                    String txtBody = new String(fileBytes, StandardCharsets.UTF_8);
-                    String newUuid = UUID.randomUUID().toString();
-                    storedBytes = buildSimpleEpubBytes(newUuid, title, author, desc,
-                        Collections.singletonList(mapStr("title", title, "body", txtBody)));
+                String storedFmt = "zip".equals(ext) ? "cbz" : ext;
+                boolean convertedToEpub = false;
+                String newUuid = UUID.randomUUID().toString();
+                if (convertibleExts.contains(ext)) {
+                    storedBytes = convertOfflineDocumentToEpub(newUuid, ext, title, author, desc, fileBytes);
                     storedFmt = "epub";
+                    convertedToEpub = true;
                 }
-                Map<String, Object> book = addEreaderBook(null, title, author, storedFmt, "", "", desc, "My Library", "", storedBytes.length, storedBytes);
+                Map<String, Object> book = addEreaderBook(newUuid, title, author, storedFmt, "", "", desc,
+                    convertedToEpub ? ("Offline " + ext.toUpperCase(Locale.ROOT) + " → EPUB") : "My Offline Library",
+                    externalId, storedBytes.length, storedBytes);
+                if ("epub".equals(storedFmt) && !convertedToEpub) {
+                    byte[] cover = extractEpubCoverBytes(storedBytes);
+                    if (cover != null && cover.length > 200) {
+                        if (EREADER_COVERS.size() > 64) EREADER_COVERS.clear();
+                        EREADER_COVERS.put(String.valueOf(book.get("uuid")), cover);
+                    }
+                }
                 triggerAutoEmailDeliveryIfEnabled(book);
                 String base = publicBaseUrl(ex);
                 sendJsonRaw(ex, 200, map("uploaded", true, "uuid", book.get("uuid"), "title", book.get("title"),
-                    "format", book.get("format"), "sizeBytes", book.get("sizeBytes"),
-                    "syncRevision", EREADER_SYNC_REV.get(), "books", activeEreaderBooksJson(base)), acceptsGzip(ex));
+                    "format", book.get("format"), "originalFormat", ext, "convertedToEpub", convertedToEpub,
+                    "sizeBytes", book.get("sizeBytes"), "syncRevision", EREADER_SYNC_REV.get(),
+                    "books", activeEreaderBooksJson(base)), acceptsGzip(ex));
                 return;
             }
 
@@ -1702,6 +1900,8 @@ public class InkframeDevServer {
                 out.put("emailRelayConfigured", isEmailRelayConfigured());
                 out.put("syncRevision", EREADER_SYNC_REV.get());
                 out.put("deliveriesCount", EREADER_DELIVERIES.get());
+                out.put("maxUploadMb", MAX_UPLOAD_BOOK_BYTES / (1024 * 1024));
+                out.put("supportedFormats", Arrays.asList("EPUB", "PDF", "CBZ", "CBR", "MOBI", "AZW3", "FB2", "DOCX", "HTML", "RTF", "TXT", "MD"));
                 out.put("books", activeEreaderBooksJson(base));
                 sendJsonRaw(ex, 200, out, acceptsGzip(ex));
                 return;
@@ -1801,7 +2001,7 @@ public class InkframeDevServer {
                 book.put("removed", true);
                 book.put("updatedRev", EREADER_SYNC_REV.incrementAndGet());
                 book.put("updatedAt", nowIso());
-                EREADER_BYTES.remove(uuid);
+                deleteEreaderStoredFile(uuid);
                 String base = publicBaseUrl(ex);
                 sendJsonRaw(ex, 200, map("removed", true, "uuid", uuid, "books", activeEreaderBooksJson(base)), acceptsGzip(ex));
                 return;

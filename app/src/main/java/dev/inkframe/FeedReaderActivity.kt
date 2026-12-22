@@ -1588,7 +1588,10 @@ internal class FeedReaderActivity : Activity() {
             )
             LocalShelf(getSharedPreferences("reader", MODE_PRIVATE)).add(name, article.title)
         }.getOrDefault(false)
-        if (ok) inkNotice("Saved '${article.title}' to Books shelf!", DialogPalette.Feeds, long = true)
+        if (ok) {
+            EreaderSync.autoDeliverLocalBook(applicationContext, out, article.title, article.author.ifBlank { article.feedTitle })
+            inkNotice("Saved '${article.title}' to Books shelf & eReaders!", DialogPalette.Feeds, long = true)
+        }
         else {
             out.delete()
             inkNotice("Couldn’t convert article to EPUB.", DialogPalette.Feeds)

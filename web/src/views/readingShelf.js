@@ -2,7 +2,13 @@ import { waveform } from '../components/audioNowPlaying.js';
 import { esc, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=3';
 import { loadShelfCover, openShelfEntry } from '../services/localReader.js?v=3';
-import { autoSyncImportedFileIfEnabled, isEreaderCompatibleFile, uploadLocalBookToEreaders } from '../services/ereaderSync.js';
+import {
+  autoSyncImportedFileIfEnabled,
+  getSyncedOfflineEntryMap,
+  isEreaderCompatibleFile,
+  syncAllOfflineBooksToEreaders,
+  uploadLocalBookToEreaders,
+} from '../services/ereaderSync.js?v=15';
 import { setTopbarAddAction } from '../services/navigation.js';
 import { getState, localShelfFiles, registerLocalFile, updateState } from '../state.js?v=3';
 import { editReadingLog } from './activityView.js?v=3';
@@ -71,8 +77,15 @@ export function renderReadingShelf(root, { bucket, title, accept, freeRoute, ico
       return (progress(b)?.openedAt || 0) - (progress(a)?.openedAt || 0) || b.importedAt - a.importedAt;
     });
     const groups = sort === 'series' ? seriesGroups(matches) : [{ entries: matches }];
+    const syncedMap = getSyncedOfflineEntryMap();
+    const isEreaderShelf = bucket === 'books' || bucket === 'comics';
+    const unsyncedOnShelf = isEreaderShelf ? all.filter((e) => isEreaderCompatibleFile(e?.file) && !syncedMap[e.id]).length : 0;
     const cover = (entry) => `<span class="reading-cover" data-cover="${esc(entry.id)}"><span>${bucket === 'audiobooks' ? waveform : iconSvg(icon, 28)}</span></span>`;
-    const subtitle = (entry) => progress(entry)?.subtitle || (bucket === 'comics' ? 'Page 1' : entry.ext === 'epub' ? 'Chapter 1' : 'Not started');
+    const subtitle = (entry) => {
+      const baseSub = progress(entry)?.subtitle || (bucket === 'comics' ? 'Page 1' : entry.ext === 'epub' ? 'Chapter 1' : 'Offline book');
+      if (isEreaderShelf && syncedMap[entry.id]) return `${baseSub} · ✓ eReader`;
+      return baseSub;
+    };
 
     root.innerHTML = `<div class="reading-shelf" data-reading-shelf="${bucket}">
       <div class="tabs-row shelf-mode-tabs">
@@ -85,6 +98,7 @@ export function renderReadingShelf(root, { bucket, title, accept, freeRoute, ico
       </button>` : ''}
       <div class="reading-shelf-heading">
         <h2>${all.length ? `${all.length} ${all.length === 1 ? 'title' : 'titles'}` : `Your ${title.toLowerCase()}`}</h2>
+        ${isEreaderShelf && all.length ? `<button type="button" class="reading-shelf-control" id="reading-sync-ereaders">${unsyncedOnShelf > 0 ? `📲 Sync ${unsyncedOnShelf} to eReader` : '✓ Synced to eReader'}</button>` : ''}
         <a href="#/collections" class="reading-shelf-control">Collections</a>
         <button type="button" class="reading-shelf-control" id="reading-sort">Sort</button>
       </div>
@@ -125,7 +139,9 @@ export function renderReadingShelf(root, { bucket, title, accept, freeRoute, ico
     shelf.querySelector('#reading-import')?.addEventListener('click', () => picker.click());
     picker.onchange = async () => {
       const results = await Promise.allSettled([...picker.files].map((file) => registerLocalFile(file, bucket)));
-      results.filter((r) => r.status === 'fulfilled').forEach((r) => autoSyncImportedFileIfEnabled(r.value));
+      results.filter((r) => r.status === 'fulfilled').forEach((r) => autoSyncImportedFileIfEnabled(r.value, () => {
+        if (shelf.isConnected) paint();
+      }));
       if (!shelf.isConnected) return;
       if (results.some(({status}) => status === 'rejected')) toast('Some files could not be saved.');
       paint();
@@ -143,6 +159,18 @@ export function renderReadingShelf(root, { bucket, title, accept, freeRoute, ico
       };
     });
     shelf.querySelector('#reading-sort').onclick = () => showSort(prefs, sort, filter);
+    shelf.querySelector('#reading-sync-ereaders')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = 'Syncing…';
+      try {
+        const res = await syncAllOfflineBooksToEreaders({ onlyUnsynced: unsyncedOnShelf > 0, silent: false });
+        if (res.syncedCount === 0 && res.failedCount === 0) toast('All offline books are already on your eReaders!');
+      } catch (err) {
+        toast(err?.message || 'Could not sync offline books right now.');
+      }
+      if (shelf.isConnected) paint();
+    });
     if (focusSelector) root.querySelector(focusSelector)?.focus();
 
     const observer = new IntersectionObserver((records) => {
@@ -192,10 +220,11 @@ export function renderReadingShelf(root, { bucket, title, accept, freeRoute, ico
 
   function showTitleActions(entry) {
     const canSend = isEreaderCompatibleFile(entry?.file);
+    const alreadySynced = Boolean(getSyncedOfflineEntryMap()[entry?.id]);
     openModal({
       title: shelfTitle(entry),
       bodyHtml: `<div class="reading-sort">
-        ${canSend ? '<button type="button" class="settings-row" data-send-ereader>📲 Send to Kobo &amp; eReaders</button>' : ''}
+        ${canSend ? `<button type="button" class="settings-row" data-send-ereader>${alreadySynced ? '✓ Re-send to Kobo &amp; eReaders' : '📲 Send to Kobo &amp; eReaders'}</button>` : ''}
         <button type="button" class="settings-row" data-journal>Reading log</button>
         <button type="button" class="settings-row" data-collect>Add to collection</button>
       </div>`,
@@ -205,9 +234,12 @@ export function renderReadingShelf(root, { bucket, title, accept, freeRoute, ico
           btn.disabled = true;
           btn.textContent = 'Syncing to eReaders…';
           try {
-            await uploadLocalBookToEreaders(entry.file, { title: shelfTitle(entry) });
-            toast(`Sent “${shelfTitle(entry)}” to Kobo Clara BW, OPDS & Inbox!`);
+            const res = await uploadLocalBookToEreaders(entry.file, { title: shelfTitle(entry), entryId: entry.id });
+            toast(res.convertedToEpub
+              ? `Converted & sent “${shelfTitle(entry)}” (EPUB3) to Kobo Clara BW & all eReaders!`
+              : `Sent “${shelfTitle(entry)}” to Kobo Clara BW, OPDS & Inbox!`);
             close();
+            paint();
           } catch (err) {
             toast(err?.message || 'Could not sync to eReaders.');
             btn.disabled = false;

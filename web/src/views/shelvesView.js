@@ -8,14 +8,14 @@ import { openShelfEntry } from '../services/localReader.js?v=3';
 import { goBack, setTopbarAddAction } from '../services/navigation.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
 import { addQuickNote, deleteQuickNote, getState, localShelfFiles, updateState } from '../state.js?v=3';
-import { renderEreaderSyncView } from './ereaderSyncView.js?v=14';
-import { renderReadingShelf, shelfTitle } from './readingShelf.js?v=14';
+import { renderEreaderSyncView } from './ereaderSyncView.js?v=15';
+import { renderReadingShelf, shelfTitle } from './readingShelf.js?v=15';
 
 export function renderComicsShelf(root) {
   renderReadingShelf(root, {
     bucket: 'comics', icon: 'pages',
     title: 'Comics',
-    accept: '.cbz,.zip,.pdf',
+    accept: '.cbz,.cbr,.zip,.pdf',
     freeRoute: '#/free-library?tab=comics',
   });
 }
@@ -24,7 +24,7 @@ export function renderBooksShelf(root) {
   renderReadingShelf(root, {
     bucket: 'books', icon: 'book',
     title: 'Books',
-    accept: '.epub,.txt,.md',
+    accept: '.epub,.pdf,.txt,.md,.markdown,.html,.htm,.fb2,.rtf,.docx,.mobi,.azw3',
     freeRoute: '#/free-library?tab=books',
   });
 }

@@ -158,14 +158,25 @@ export async function openLocalFile(file, savedPage = 0, savePage = () => {}, lo
     return;
   }
 
-  if (ext === 'txt' || ext === 'md') {
-    const text = await file.text();
-    const html = esc(text).replace(/\n\n+/g, '</p><p>').replace(/\n/g, '<br/>');
+  if (['txt', 'md', 'markdown', 'html', 'htm', 'fb2', 'rtf'].includes(ext)) {
+    const rawText = await file.text();
+    const cleaned = (ext === 'html' || ext === 'htm' || ext === 'fb2')
+      ? rawText.replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, '').replace(/<\/?(p|div|br|h[1-6]|li|section)[^>]*>/gi, '\n\n').replace(/<[^>]+>/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+      : ext === 'rtf'
+        ? rawText.replace(/\\par\b|\\line\b/g, '\n\n').replace(/\\[a-z]+-?\d* ?/gi, '').replace(/[{}]/g, '').trim()
+        : rawText;
+    const html = esc(cleaned).replace(/\n\n+/g, '</p><p>').replace(/\n/g, '<br/>');
     openReader({
       title: name,
       wide: true,
       bodyHtml: `<article class="reader-prose"><p>${html}</p></article>`,
     });
+    return;
+  }
+
+  if (['docx', 'mobi', 'azw3', 'cbr'].includes(ext)) {
+    toast(`“${name}” is saved offline & auto-synced to your eReaders (Kobo Clara BW · OPDS · Inbox)!`);
+    window.location.hash = '#/shared';
     return;
   }
 

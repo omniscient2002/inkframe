@@ -1,9 +1,17 @@
-// Universal eReader Auto-Delivery & Sync Client (Kobo Clara BW, Kindle, PocketBook, KOReader, Boox, OPDS & E-Ink Browser Inbox).
+// Universal eReader Auto-Delivery & Offline-First Sync Client
+// Mirrors ANY offline book (EPUB, PDF, CBZ, CBR, FB2, DOCX, HTML, RTF, TXT, MD, MOBI, AZW3 up to 50 MB)
+// automatically to Kobo Clara BW, Kindle, PocketBook, KOReader/OPDS & Wireless E-Ink Inbox — including automatic retry on reconnect!
 import { getApiBaseUrl, toast } from '../config.js';
-import { getState, updateState } from '../state.js?v=3';
+import { getState, localShelfFiles, updateState } from '../state.js?v=3';
 
-const EREADER_EXTS = new Set(['epub', 'pdf', 'cbz', 'txt', 'md']);
-const MAX_UPLOAD_BYTES = 24 * 1024 * 1024;
+export const EREADER_OFFLINE_EXTS = new Set([
+  'epub', 'pdf', 'cbz', 'cbr', 'zip', 'txt', 'md', 'markdown', 'html', 'htm', 'fb2', 'rtf', 'docx', 'mobi', 'azw3',
+]);
+export const EREADER_ACCEPT_ATTR = '.epub,.pdf,.cbz,.cbr,.zip,.txt,.md,.markdown,.html,.htm,.fb2,.rtf,.docx,.mobi,.azw3';
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+let backgroundSyncRunning = false;
+let autoSyncListenersBound = false;
 
 export function getEreaderPrefs() {
   const saved = getState().ereader || {};
@@ -21,7 +29,35 @@ export function setEreaderPrefsLocal(patch) {
   });
 }
 
-async function fetchJson(url, opts = {}, timeoutMs = 12000) {
+export function getSyncedOfflineEntryMap() {
+  return getState().ereaderSyncedEntries || {};
+}
+
+export function markOfflineEntrySynced(entryId, meta) {
+  if (!entryId) return;
+  updateState((s) => {
+    s.ereaderSyncedEntries ??= {};
+    s.ereaderSyncedEntries[entryId] = {
+      uuid: meta?.uuid || '',
+      title: meta?.title || '',
+      format: meta?.format || 'epub',
+      convertedToEpub: Boolean(meta?.convertedToEpub),
+      syncedAt: Date.now(),
+    };
+  });
+}
+
+export function unmarkOfflineEntryByUuid(uuid) {
+  if (!uuid) return;
+  updateState((s) => {
+    if (!s.ereaderSyncedEntries) return;
+    for (const [k, v] of Object.entries(s.ereaderSyncedEntries)) {
+      if (v?.uuid === uuid) delete s.ereaderSyncedEntries[k];
+    }
+  });
+}
+
+async function fetchJson(url, opts = {}, timeoutMs = 15000) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -35,7 +71,7 @@ async function fetchJson(url, opts = {}, timeoutMs = 12000) {
 }
 
 export async function fetchEreaderStatus() {
-  const data = await fetchJson(`${getApiBaseUrl()}/inkframe/ereader/status`, {}, 9000);
+  const data = await fetchJson(`${getApiBaseUrl()}/inkframe/ereader/status`, {}, 10000);
   setEreaderPrefsLocal({
     autoSendOnDownload: Boolean(data.autoSendOnDownload),
     selectedDevice: data.selectedDevice || getEreaderPrefs().selectedDevice,
@@ -93,30 +129,37 @@ export async function queueCreatorWorkToEreaders(creatorWorkId) {
   });
 }
 
-export async function uploadLocalBookToEreaders(file, { title, author } = {}) {
-  if (!file) throw new Error('Select an EPUB, PDF, CBZ, TXT or MD file.');
+export async function uploadLocalBookToEreaders(file, { title, author, entryId } = {}) {
+  if (!file) throw new Error('Select an offline book file.');
   const ext = (file.name || '').split('.').pop().toLowerCase();
-  if (!EREADER_EXTS.has(ext)) throw new Error('Only DRM-free EPUB, PDF, CBZ, TXT or MD files can be sent to eReaders.');
-  if (file.size > MAX_UPLOAD_BYTES) throw new Error('Book exceeds the 24 MB wireless delivery limit.');
+  if (!EREADER_OFFLINE_EXTS.has(ext)) {
+    throw new Error('Supported offline book formats: EPUB, PDF, CBZ, CBR, MOBI, AZW3, FB2, DOCX, HTML, RTF, TXT & MD.');
+  }
+  if (file.size > MAX_UPLOAD_BYTES) throw new Error('Offline book exceeds the 50 MB wireless delivery limit.');
   const cleanTitle = (title || file.name.replace(/\.[^.]+$/, '')).trim();
   const qs = new URLSearchParams({
     filename: file.name || `${cleanTitle}.${ext}`,
     title: cleanTitle,
-    author: (author || getState().profile?.name || 'Imported on Inkframe').trim(),
+    author: (author || getState().profile?.name || 'My Offline Book').trim(),
   });
-  return fetchJson(`${getApiBaseUrl()}/inkframe/ereader/upload?${qs.toString()}`, {
+  if (entryId) qs.set('externalId', `local:${entryId}`);
+  const res = await fetchJson(`${getApiBaseUrl()}/inkframe/ereader/upload?${qs.toString()}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
     body: file,
-  }, 30000);
+  }, 45000);
+  if (entryId) markOfflineEntrySynced(entryId, res);
+  return res;
 }
 
 export async function removeEreaderBook(uuid) {
-  return fetchJson(`${getApiBaseUrl()}/inkframe/ereader/remove`, {
+  const res = await fetchJson(`${getApiBaseUrl()}/inkframe/ereader/remove`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ uuid }),
   });
+  unmarkOfflineEntryByUuid(uuid);
+  return res;
 }
 
 export async function emailBookToEreader(uuid, target = 'kindle') {
@@ -130,17 +173,64 @@ export async function emailBookToEreader(uuid, target = 'kindle') {
 export function isEreaderCompatibleFile(file) {
   if (!file?.name) return false;
   const ext = file.name.split('.').pop().toLowerCase();
-  return EREADER_EXTS.has(ext) && file.size > 0 && file.size <= MAX_UPLOAD_BYTES;
+  return EREADER_OFFLINE_EXTS.has(ext) && file.size > 0 && file.size <= MAX_UPLOAD_BYTES;
 }
 
-export function autoSyncImportedFileIfEnabled(entry) {
+export function getAllOfflineEreaderEntries() {
+  const syncedMap = getSyncedOfflineEntryMap();
+  const all = [...(localShelfFiles.books || []), ...(localShelfFiles.comics || [])];
+  return all
+    .filter((entry) => isEreaderCompatibleFile(entry?.file))
+    .map((entry) => ({
+      entry,
+      title: (entry.name || entry.file?.name || 'Offline Book').replace(/\.[^.]+$/, ''),
+      synced: Boolean(syncedMap[entry.id]),
+      syncInfo: syncedMap[entry.id] || null,
+    }));
+}
+
+export async function syncAllOfflineBooksToEreaders({ onlyUnsynced = true, silent = false, onProgress } = {}) {
+  if (backgroundSyncRunning) return { syncedCount: 0, failedCount: 0, total: 0 };
+  const items = getAllOfflineEreaderEntries().filter((it) => (!onlyUnsynced || !it.synced));
+  if (!items.length) return { syncedCount: 0, failedCount: 0, total: 0 };
+  backgroundSyncRunning = true;
+  let syncedCount = 0;
+  let failedCount = 0;
+  try {
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      onProgress?.(i + 1, items.length, it.title);
+      try {
+        await uploadLocalBookToEreaders(it.entry.file, { title: it.title, entryId: it.entry.id });
+        syncedCount++;
+      } catch {
+        failedCount++;
+      }
+    }
+    if (!silent && syncedCount > 0) {
+      toast(`Synced ${syncedCount} offline ${syncedCount === 1 ? 'book' : 'books'} to your Kobo & eReaders!`);
+    }
+    return { syncedCount, failedCount, total: items.length };
+  } finally {
+    backgroundSyncRunning = false;
+  }
+}
+
+export function autoSyncImportedFileIfEnabled(entry, onSynced) {
   if (!getEreaderPrefs().autoSendOnDownload) return;
   const file = entry?.file;
   if (!isEreaderCompatibleFile(file)) return;
   const title = (entry.name || file.name).replace(/\.[^.]+$/, '');
-  uploadLocalBookToEreaders(file, { title })
-    .then(() => toast(`Synced “${title}” to your Kobo & eReaders!`))
-    .catch(() => { /* backend offline or unavailable — keep local import smooth */ });
+  uploadLocalBookToEreaders(file, { title, entryId: entry.id })
+    .then((res) => {
+      toast(res.convertedToEpub
+        ? `Converted & synced “${title}” (EPUB) to your Kobo & eReaders!`
+        : `Synced “${title}” to your Kobo & eReaders!`);
+      onSynced?.(res);
+    })
+    .catch(() => {
+      // Stays unmarked in local IndexedDB — automatically retried when online / backend wakes!
+    });
 }
 
 export function autoSyncRemoteBookIfEnabled(book) {
@@ -150,4 +240,18 @@ export function autoSyncRemoteBookIfEnabled(book) {
   queueRemoteBookToEreaders(book)
     .then(() => toast(`Auto-queued “${book.title}” for your Kobo & eReaders!`))
     .catch(() => {});
+}
+
+export function initOfflineEreaderAutoSync() {
+  if (!autoSyncListenersBound) {
+    autoSyncListenersBound = true;
+    window.addEventListener('online', () => {
+      if (getEreaderPrefs().autoSendOnDownload) {
+        syncAllOfflineBooksToEreaders({ onlyUnsynced: true, silent: false }).catch(() => {});
+      }
+    });
+  }
+  if (getEreaderPrefs().autoSendOnDownload && navigator.onLine) {
+    syncAllOfflineBooksToEreaders({ onlyUnsynced: true, silent: true }).catch(() => {});
+  }
 }

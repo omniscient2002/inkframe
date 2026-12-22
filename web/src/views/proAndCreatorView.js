@@ -14,7 +14,7 @@ import {
   tipCreatorWork,
   unlockCreatorChapter,
 } from '../services/api.js?v=3';
-import { queueCreatorWorkToEreaders } from '../services/ereaderSync.js';
+import { queueCreatorWorkToEreaders } from '../services/ereaderSync.js?v=15';
 import {
   activateProTrial,
   addCoins,

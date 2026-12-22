@@ -2,6 +2,7 @@
 // Zero fabricated articles or summaries: every card comes verbatim from live publisher RSS/Atom feeds.
 import { CATALOGS } from '../../data/catalogs.js';
 import { getApiBaseUrl } from '../config.js';
+import { autoSyncImportedFileIfEnabled } from './ereaderSync.js?v=15';
 import { registerLocalFile } from '../state.js?v=3';
 
 export const DEFAULT_DAILY_TARGET = 14;
@@ -957,7 +958,9 @@ export async function saveArticleToBooksShelf(article) {
   const bytes = buildStoredZip(files);
   const safeName = (article.title || 'Article').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 72) || 'Article';
   const file = new File([bytes], `${safeName}.epub`, { type: 'application/epub+zip' });
-  return await registerLocalFile(file, 'books');
+  const entry = await registerLocalFile(file, 'books');
+  autoSyncImportedFileIfEnabled(entry);
+  return entry;
 }
 
 // === PERSISTENT INDEXEDDB + LOCALSTORAGE SUMMARY STORE (mirrors FeedStore + FeedDatabase.kt) ===
