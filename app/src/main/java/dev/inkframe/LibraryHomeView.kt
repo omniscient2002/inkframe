@@ -307,7 +307,7 @@ internal class LibraryHomeView(
             LibrarySearchKind.NOTES -> PaletteArea.NOTES
             LibrarySearchKind.ALL -> error("Only media sections have a category tile")
         }
-        val fill = if (preset.solidHomeTiles || preset == ColorPreset.COLOR_BLOCK || preset == ColorPreset.COLLECTORS) {
+        val fill = if (preset.solidHomeTiles) {
             palette.marker
         } else {
             blendARGB(HomeStyle.surface, palette.marker, if (ReaderStyle.light) .20f else .24f)

@@ -427,20 +427,31 @@ internal class JournalView(
             val row = LinearLayout(activity)
             pair.forEachIndexed { index, badge ->
                 val hiddenSecret = badge.secret && !badge.unlocked
-                val color = if (badge.unlocked) JournalColors.accent else JournalColors.muted
+                val rarityColor = when {
+                    hiddenSecret -> 0xFF10B981.toInt()
+                    badge.rarity == AchievementRarity.BRONZE -> 0xFFD97706.toInt()
+                    badge.rarity == AchievementRarity.SILVER -> 0xFF0EA5E9.toInt()
+                    badge.rarity == AchievementRarity.GOLD -> 0xFFF59E0B.toInt()
+                    else -> 0xFFA855F7.toInt()
+                }
+                val cardFill = androidx.core.graphics.ColorUtils.blendARGB(JournalColors.hero, rarityColor, if (badge.unlocked) 0.16f else 0.08f)
+                val iconTint = if (badge.rarity == AchievementRarity.GOLD && !hiddenSecret) 0xFF1C1917.toInt() else Color.WHITE
                 val item = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
                     setPadding(activity.dp(8), activity.dp(12), activity.dp(8), activity.dp(12))
-                    background = activity.surface(JournalColors.hero, 10)
+                    background = activity.surface(cardFill, 12, if (badge.unlocked) rarityColor else 0)
                 }
-                item.addView(activity.text("${if (hiddenSecret) "Secret" else badge.rarity.label} · +${badge.xpReward} XP", 10.5f, color, "sans-serif-medium"))
+                item.addView(activity.text("${if (hiddenSecret) "Secret" else badge.rarity.label} · +${badge.xpReward} XP", 10.5f, Color.WHITE, "sans-serif-medium").apply {
+                    setPadding(activity.dp(8), activity.dp(2), activity.dp(8), activity.dp(2))
+                    background = activity.surface(rarityColor, 12)
+                })
                 item.addView(ImageView(activity).apply {
                     scaleType = ImageView.ScaleType.CENTER
-                    setImageDrawable(InkIconDrawable(badge.icon, color, activity.dp(24)))
-                    background = activity.surface(JournalColors.background, 30, color)
+                    setImageDrawable(InkIconDrawable(badge.icon, iconTint, activity.dp(24)))
+                    background = activity.surface(rarityColor, 30)
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                }, LinearLayout.LayoutParams(activity.dp(46), activity.dp(46)).apply { topMargin = activity.dp(6) })
+                }, LinearLayout.LayoutParams(activity.dp(48), activity.dp(48)).apply { topMargin = activity.dp(8) })
                 item.addView(activity.text(if (hiddenSecret) "??? Secret" else badge.title, 16.5f, JournalColors.ink, "serif").apply {
                     gravity = Gravity.CENTER
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(6) })
@@ -449,11 +460,11 @@ internal class JournalView(
                 val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
                     max = 100
                     progress = badge.progressPercent
-                    progressTintList = ColorStateList.valueOf(color)
+                    progressTintList = ColorStateList.valueOf(rarityColor)
                     progressBackgroundTintList = ColorStateList.valueOf(JournalColors.background)
                 }
-                item.addView(bar, LinearLayout.LayoutParams(-1, activity.dp(5)).apply { topMargin = activity.dp(6) })
-                item.addView(activity.text(if (badge.unlocked) "Unlocked ✓" else "${badge.current}/${badge.target}", 11.5f, color, "sans-serif-medium").apply {
+                item.addView(bar, LinearLayout.LayoutParams(-1, activity.dp(6)).apply { topMargin = activity.dp(6) })
+                item.addView(activity.text(if (badge.unlocked) "Unlocked ✓" else "${badge.current}/${badge.target}", 11.5f, rarityColor, "sans-serif-medium").apply {
                     gravity = Gravity.CENTER
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(3) })
                 row.addView(item, LinearLayout.LayoutParams(0, -1, 1f).apply {

@@ -230,92 +230,15 @@ internal object StickyNotesAssistant {
         container.addView(actionRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = activity.dp(12) })
         syncToneDots()
 
-        // Saved sticky notes list right below
-        val recentHeader = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
-        val countLabel = activity.text("Saved Sticky Notes", 12f, NotesStyle.muted, "sans-serif-medium")
-        recentHeader.addView(countLabel, LinearLayout.LayoutParams(0, -2, 1f))
-        recentHeader.addView(activity.text("All Notes ›", 12f, NotesStyle.accent, "sans-serif-medium").apply {
+        val footerRow = LinearLayout(activity).apply { gravity = Gravity.END }
+        footerRow.addView(activity.text("All Notes ›", 12.5f, NotesStyle.accent, "sans-serif-medium").apply {
             setPadding(activity.dp(8), activity.dp(4), activity.dp(2), activity.dp(4))
             setOnClickListener {
                 dialogRef?.dismiss()
                 MediaCategoryMotion.open(activity, Intent(activity, NotesHubActivity::class.java))
             }
         })
-        container.addView(recentHeader, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = activity.dp(6) })
-
-        val stickyList = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        container.addView(stickyList, LinearLayout.LayoutParams(-1, -2))
-
-        fun renderStickies() {
-            stickyList.removeAllViews()
-            val notes = store.loadAll()
-            countLabel.text = if (notes.isEmpty()) "Saved Sticky Notes" else "Saved Sticky Notes (${notes.size})"
-            if (notes.isEmpty()) {
-                stickyList.addView(
-                    activity.text("No saved notes.", 12f, NotesStyle.muted),
-                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(4) },
-                )
-                return
-            }
-            notes.take(12).forEach { item ->
-                val tone = HighlightTone.fromId(item.color)
-                val fill = tintCard(tone)
-                val card = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(activity.dp(12), activity.dp(9), activity.dp(10), activity.dp(9))
-                    background = activity.pressable(fill, 12)
-                    setOnClickListener {
-                        editingId = item.id
-                        originalTitle = item.sourceTitle
-                        bodyInput.setText(item.quote)
-                        bodyInput.setSelection(bodyInput.text.length)
-                        selectedTone = tone
-                        syncToneDots()
-                        saveBtn.text = "Update Note"
-                    }
-                }
-                val head = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
-                head.addView(activity.text(item.sourceTitle, 13f, NotesStyle.ink, "sans-serif-medium").apply {
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-                head.addView(activity.text("Copy", 11f, NotesStyle.accent, "sans-serif-medium").apply {
-                    setPadding(activity.dp(8), activity.dp(2), activity.dp(8), activity.dp(2))
-                    setOnClickListener {
-                        val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText(item.sourceTitle, item.quote))
-                        activity.inkNotice("Copied note", DialogPalette.Notes)
-                    }
-                })
-                head.addView(activity.text("✕", 12f, NotesStyle.muted, "sans-serif-medium").apply {
-                    setPadding(activity.dp(6), activity.dp(2), activity.dp(4), activity.dp(2))
-                    setOnClickListener {
-                        store.deleteNote(item.id)
-                        if (editingId == item.id) {
-                            editingId = null
-                            originalTitle = null
-                            bodyInput.setText("")
-                            saveBtn.text = "Save Note"
-                        }
-                        renderStickies()
-                    }
-                })
-                card.addView(head)
-
-                card.addView(activity.text(item.quote, 13f, NotesStyle.ink).apply {
-                    maxLines = 3
-                    ellipsize = TextUtils.TruncateAt.END
-                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(3) })
-
-                if (item.locationLabel.isNotBlank() && item.locationLabel != "Personal Note") {
-                    card.addView(activity.text(item.locationLabel, 10f, NotesStyle.muted).apply {
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                    }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(3) })
-                }
-                stickyList.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = activity.dp(7) })
-            }
-        }
+        container.addView(footerRow, LinearLayout.LayoutParams(-1, -2))
 
         saveBtn.setOnClickListener {
             val body = bodyInput.text.toString().trim()
@@ -342,10 +265,8 @@ internal object StickyNotesAssistant {
                 activity.inkNotice("Saved sticky note", DialogPalette.Notes)
             }
             bodyInput.setText("")
-            renderStickies()
+            dialogRef?.dismiss()
         }
-
-        renderStickies()
 
         val dialog = AlertDialog.Builder(activity)
             .setTitle("Sticky Notes")

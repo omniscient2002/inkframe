@@ -1,4 +1,4 @@
-import { activeAmbienceId, playAmbience, stopAmbience } from './ambience.js';
+import { activeAmbienceId, AMBIENT_SOUNDSCAPES, playAmbience, stopAmbience } from './ambience.js?v=12';
 import { annotationButtons, annotationMarkup, annotationPanels, attachAnnotations, firstVisibleOffset, jumpToText } from './epubNotes.js';
 import { esc, toast } from '../config.js';
 import { getState, updateState } from '../state.js?v=3';
@@ -156,7 +156,7 @@ export async function openEpub(file, archive, openReader, savedPage, savePage, l
         <label><input type="checkbox" data-typography="bionic" /> Bionic focus reading</label>
       </div>
       <div id="ep-auto-panel" class="epub-panel" hidden><label>Auto-scroll speed<select id="ep-auto-speed"><option value="0">Off</option><option value="30">Slow (relaxed)</option><option value="60">Medium (steady)</option><option value="120">Fast (brisk)</option></select></label><button type="button" class="btn btn-primary" id="ep-auto-apply">Apply</button></div>
-      <div id="ep-ambience-panel" class="epub-panel" hidden><label>Focus ambience<select id="ep-ambience-select"><option value="">Off</option><option value="rain">Rain</option><option value="brown">Brown noise</option></select></label></div>
+      <div id="ep-ambience-panel" class="epub-panel" hidden><label>Focus ambience<select id="ep-ambience-select"><option value="">Off</option>${AMBIENT_SOUNDSCAPES.map((a) => `<option value="${a.id}">${a.label}</option>`).join('')}</select></label></div>
       <div id="ep-paper-panel" class="epub-panel" hidden><label>Page color<select id="ep-paper-select"><option value="theme">App theme</option><option value="white">White</option><option value="sepia">Sepia</option><option value="night">Night</option></select></label></div>
       ${localId ? annotationMarkup : ''}
       <div class="epub-pages"><article class="reader-prose" id="ep-body">Loading chapter…</article></div>
@@ -252,7 +252,7 @@ export async function openEpub(file, archive, openReader, savedPage, savePage, l
       ambience.value = ['rain', 'brown'].includes(activeAmbienceId()) ? activeAmbienceId() : '';
       ambience.onchange = () => {
         if (!ambience.value) stopAmbience();
-        else if (!playAmbience({ id: ambience.value, type: ambience.value === 'rain' ? 'pink' : 'brown', freq: ambience.value === 'rain' ? 950 : 300 }, ambienceOwner)) {
+        else if (!playAmbience(ambience.value, ambienceOwner)) {
           ambience.value = '';
           toast('Ambience is unavailable in this browser.');
         }

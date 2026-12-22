@@ -2,6 +2,7 @@ import { waveform } from '../components/audioNowPlaying.js';
 import { esc, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=3';
 import { loadShelfCover, openShelfEntry } from '../services/localReader.js?v=3';
+import { setTopbarAddAction } from '../services/navigation.js';
 import { getState, localShelfFiles, registerLocalFile, updateState } from '../state.js?v=3';
 import { editReadingLog } from './activityView.js?v=3';
 
@@ -73,13 +74,16 @@ export function renderReadingShelf(root, { bucket, title, accept, freeRoute, ico
     const subtitle = (entry) => progress(entry)?.subtitle || (bucket === 'comics' ? 'Page 1' : entry.ext === 'epub' ? 'Chapter 1' : 'Not started');
 
     root.innerHTML = `<div class="reading-shelf" data-reading-shelf="${bucket}">
-      ${bucket === 'audiobooks' ? `<h1 class="home-heading">Audiobooks</h1><div class="audio-shelf-tabs"><strong>Library</strong><a href="${freeRoute}">Free Classics</a></div>` : ''}
+      <div class="tabs-row shelf-mode-tabs">
+        <button type="button" class="tab-btn active" aria-current="page">My Library</button>
+        <a class="tab-btn" href="${freeRoute}">Free Library</a>
+      </div>
       ${featured ? `<button type="button" class="reading-feature" data-reading-continue="${esc(featured.id)}">
         ${cover(featured)}<span><small>${bucket === 'audiobooks' ? 'Continue listening' : 'Continue reading'}</small>
         <strong>${esc(shelfTitle(featured))}</strong><span>${esc(subtitle(featured))}</span>${bucket === 'audiobooks' ? `<progress aria-label="Listening progress" max="100" value="${progress(featured)?.progress || 0}"></progress>` : ''}</span>
       </button>` : ''}
       <div class="reading-shelf-heading">
-        <h1>${bucket === 'audiobooks' ? 'Your audiobooks' : title}</h1>
+        <h2>${all.length ? `${all.length} ${all.length === 1 ? 'title' : 'titles'}` : `Your ${title.toLowerCase()}`}</h2>
         <a href="#/collections" class="reading-shelf-control">Collections</a>
         <button type="button" class="reading-shelf-control" id="reading-sort">Sort</button>
       </div>
@@ -100,8 +104,10 @@ export function renderReadingShelf(root, { bucket, title, accept, freeRoute, ico
       </div>
       ${all.length ? '' : `<div class="reading-empty drop-zone">
         ${iconSvg(icon, 38)}<p>No ${title.toLowerCase()} on this device.</p>
-        <button type="button" class="btn btn-primary" id="reading-import">Import files</button>
-        <a class="btn btn-secondary" href="${freeRoute}">Free Library</a>
+        <div class="empty-actions-row">
+          <button type="button" class="btn btn-primary" id="reading-import">+ Add ${esc(title)}</button>
+          <a class="btn btn-secondary" href="${freeRoute}">Free Library</a>
+        </div>
       </div>`}
       <input type="file" id="shelf-add" accept="${accept}" multiple hidden />
     </div>`;
@@ -114,6 +120,7 @@ export function renderReadingShelf(root, { bucket, title, accept, freeRoute, ico
       button.onclick = () => showTitleActions(all[Number(button.dataset.logIdx)]);
     });
     const picker = shelf.querySelector('#shelf-add');
+    setTopbarAddAction(() => picker?.click());
     shelf.querySelector('#reading-import')?.addEventListener('click', () => picker.click());
     picker.onchange = async () => {
       const results = await Promise.allSettled([...picker.files].map((file) => registerLocalFile(file, bucket)));

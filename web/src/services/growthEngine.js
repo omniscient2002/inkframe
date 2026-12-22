@@ -171,8 +171,8 @@ export function saveOnboardingPlan({ formats = [], goalMinutes = 15, vibe = '' }
       g.coinHistory.unshift({ delta: 50, reason: 'Personalized Reading Plan Bonus', at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
     }
   });
-  if (vibe && ['MONOCHROME', 'PAPER_ORCHARD', 'KYOTO_KINTSUGI', 'BOTANICAL_CAFE', 'HARBOR_ATLAS'].includes(vibe)) {
-    setAppearance({ colorPreset: vibe, themeMode: 'system' });
+  if (vibe && ['MONOCHROME', 'PAPER_ORCHARD', 'BOTANICAL_SAGE', 'KYOTO_KINTSUGI', 'MIDNIGHT_INDIGO'].includes(vibe)) {
+    setAppearance({ colorPreset: vibe, themeMode: 'system', customAccent: '', customHeading: '', ...(vibe === 'KYOTO_KINTSUGI' || vibe === 'MIDNIGHT_INDIGO' ? { oledBlack: false } : {}) });
   }
   if (firstTime) {
     recordRewardEvent('onboarding_plan', { xpOverride: 50, silent: true });

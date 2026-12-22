@@ -27,8 +27,8 @@ class ThemeStudioTest {
         assertTrue(ThemeStudio.isValidHeadingFace("serif"))
         assertTrue(ThemeStudio.isValidHeadingFace("monospace"))
         assertFalse(ThemeStudio.isValidHeadingFace("comic-sans-invalid"))
-        assertTrue(ColorPreset.OLED_OBSIDIAN.darkShell)
-        assertEquals(0x000000, ColorPreset.OLED_OBSIDIAN.shell)
-        assertFalse(ColorPreset.KYOTO_MATCHA.darkShell)
+        assertTrue(ColorPreset.KYOTO_KINTSUGI.darkShell)
+        assertTrue(ColorPreset.MIDNIGHT_INDIGO.darkShell)
+        assertFalse(ColorPreset.BOTANICAL_SAGE.darkShell)
     }
 }

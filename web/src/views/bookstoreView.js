@@ -14,6 +14,7 @@ let creatorWorks = null;
 let creatorLoading = false;
 
 export function renderBookstoreView(root, params) {
+  creatorWorks = null;
   const reqTab = params?.get('tab')?.toLowerCase();
   if (reqTab && ['book', 'comic', 'audiobook', 'originals', 'wishlist'].includes(reqTab)) {
     activeTab = reqTab;
@@ -23,6 +24,7 @@ export function renderBookstoreView(root, params) {
 
   async function ensureCreatorWorks(force = false) {
     if ((creatorWorks && !force) || creatorLoading) return;
+    const mountRoute = window.location.hash.split('?')[0];
     creatorLoading = true;
     try {
       const data = await fetchCreatorCatalog();
@@ -31,7 +33,7 @@ export function renderBookstoreView(root, params) {
       creatorWorks = creatorWorks || [];
     } finally {
       creatorLoading = false;
-      if (activeTab === 'originals' && root.isConnected) paint();
+      if (activeTab === 'originals' && root.isConnected && window.location.hash.split('?')[0] === mountRoute) paint();
     }
   }
 
@@ -64,6 +66,7 @@ export function renderBookstoreView(root, params) {
           <button type="button" class="btn btn-secondary btn-sm" id="bs-studio-btn">✍️ Creator Studio</button>
           <button type="button" class="btn btn-secondary btn-sm" id="bs-region-toggle">${s.region === 'IN' ? 'US' : 'India'}</button>
           <button type="button" class="btn btn-secondary btn-sm" id="bs-partners-btn">Partners</button>
+          <a class="btn btn-secondary btn-sm" href="#/free-library">Free Library</a>
         </div>
       </div>
 
@@ -149,18 +152,15 @@ export function renderBookstoreView(root, params) {
       `}
     `;
 
-    root.querySelector('#bs-coins-btn')?.addEventListener('click', () => openCoinTopUpModal(paint));
-    const openStudio = () => openCreatorStudioModal(() => {
-      activeTab = 'originals';
-      ensureCreatorWorks(true);
-    });
+    root.querySelector('#bs-coins-btn')?.addEventListener('click', () => openCoinTopUpModal());
+    const openStudio = () => openCreatorStudioModal();
     root.querySelector('#bs-studio-btn')?.addEventListener('click', openStudio);
     root.querySelector('#bs-orig-publish')?.addEventListener('click', openStudio);
     root.querySelectorAll('[data-orig-read]').forEach((b) => {
       b.onclick = () => {
         const w = list[Number(b.getAttribute('data-orig-read'))];
         if (!w) return;
-        openIndieWorkReaderModal(w, () => ensureCreatorWorks(true));
+        openIndieWorkReaderModal(w);
       };
     });
     root.querySelector('#bs-region-toggle')?.addEventListener('click', () => {

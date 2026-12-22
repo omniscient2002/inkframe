@@ -2638,12 +2638,32 @@ public class InkframeDevServer {
         else if (name.endsWith(".png")) mime = "image/png";
         else if (name.endsWith(".jpg") || name.endsWith(".jpeg")) mime = "image/jpeg";
         else if (name.endsWith(".ico")) mime = "image/x-icon";
+        else if (name.endsWith(".ogg")) mime = "audio/ogg";
+        else if (name.endsWith(".mp3")) mime = "audio/mpeg";
+        else if (name.endsWith(".txt")) mime = "text/plain; charset=utf-8";
 
         byte[] data = java.nio.file.Files.readAllBytes(target.toPath());
         String etag = "\"" + sha256Hex(data).substring(0, 16) + "\"";
         ex.getResponseHeaders().set("Content-Type", mime);
         ex.getResponseHeaders().set("ETag", etag);
-        ex.getResponseHeaders().set("Cache-Control", "no-cache");
+        ex.getResponseHeaders().set("Accept-Ranges", "bytes");
+        ex.getResponseHeaders().set("Cache-Control", mime.startsWith("audio/") ? "public, max-age=86400" : "no-cache");
+        String rangeHeader = ex.getRequestHeaders().getFirst("Range");
+        if (!headOnly && rangeHeader != null && rangeHeader.startsWith("bytes=") && data.length > 0) {
+            try {
+                String spec = rangeHeader.substring(6).split(",")[0].trim();
+                String[] parts = spec.split("-", -1);
+                int start = parts[0].isEmpty() ? 0 : Math.max(0, Integer.parseInt(parts[0]));
+                int end = (parts.length > 1 && !parts[1].isEmpty()) ? Math.min(data.length - 1, Integer.parseInt(parts[1])) : data.length - 1;
+                if (start <= end && start < data.length) {
+                    int len = end - start + 1;
+                    ex.getResponseHeaders().set("Content-Range", "bytes " + start + "-" + end + "/" + data.length);
+                    ex.sendResponseHeaders(206, len);
+                    try (OutputStream os = ex.getResponseBody()) { os.write(data, start, len); }
+                    return true;
+                }
+            } catch (Exception ignored) { /* fall through to full 200 */ }
+        }
         String inm = ex.getRequestHeaders().getFirst("If-None-Match");
         if (inm != null && etagMatches(inm, etag)) {
             REQ_304.incrementAndGet();

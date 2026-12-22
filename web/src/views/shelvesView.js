@@ -4,9 +4,11 @@ import { esc, getApiBaseUrl, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=3';
 import { fetchSyncProgress, pushSyncProgress } from '../services/api.js?v=3';
 import { loadFeedSnapshot } from '../services/feedsEngine.js';
+import { openQuoteCardStudio } from '../components/quoteCardStudio.js';
 import { openShelfEntry } from '../services/localReader.js?v=3';
+import { goBack, setTopbarAddAction } from '../services/navigation.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
-import { getState, localShelfFiles, updateState } from '../state.js?v=3';
+import { addQuickNote, deleteQuickNote, getState, localShelfFiles, updateState } from '../state.js?v=3';
 import { renderReadingShelf, shelfTitle } from './readingShelf.js?v=3';
 
 export function renderComicsShelf(root) {
@@ -94,20 +96,120 @@ export function renderCollectionsView(root) {
     });
   }
 
-  function openCollectionModal(colId) {
+  function paint() {
     const cols = getState().collections || [];
-    const collection = cols.find((c) => c.id === colId);
-    if (!collection) return;
+    setTopbarAddAction(() => openCreateCollection(null));
+    root.innerHTML = `
+      <p style="margin:0 0 12px;font-size:13px;color:var(--muted)">Group books, comics, podcasts, radio &amp; notes into personal shelves.</p>
+      <div class="cards-stack">
+        ${cols.map((c) => {
+          const count = (c.items || []).length;
+          return `
+            <div class="media-card">
+              <div class="cover-box square" style="background:var(--accent);color:var(--on-accent)">${iconSvg('book', 24)}</div>
+              <div class="card-body">
+                <h3 class="card-title">${esc(c.name)}</h3>
+                <div class="card-meta">${count} ${count === 1 ? 'item' : 'items'}${c.desc ? ` · ${esc(c.desc)}` : ''}</div>
+                <div class="card-actions">
+                  <a class="btn btn-primary btn-sm" href="#/collection?id=${encodeURIComponent(c.id)}">Open ›</a>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('') || '<div class="loading-shell">No collections yet. Tap + Add above to create one!</div>'}
+      </div>
+    `;
+  }
+  paint();
+}
+
+export function renderCollectionDetailView(root, params) {
+  const colId = params?.get('id') || '';
+
+  function openRename(collection) {
+    openModal({
+      title: 'Rename Collection',
+      bodyHtml: `
+        <form class="cm-form" id="col-edit-form">
+          <label>Collection name<input name="name" maxlength="60" required value="${esc(collection.name)}" /></label>
+          <label>Description (optional)<input name="desc" maxlength="140" value="${esc(collection.desc || '')}" /></label>
+          <div style="display:flex;justify-content:flex-end;gap:8px">
+            <button type="button" class="btn btn-secondary btn-sm" id="col-cancel">Cancel</button>
+            <button type="submit" class="btn btn-primary btn-sm">Save</button>
+          </div>
+        </form>
+      `,
+      onMount(slot, close) {
+        slot.querySelector('#col-cancel').onclick = close;
+        slot.querySelector('#col-edit-form').onsubmit = (e) => {
+          e.preventDefault();
+          const name = e.target.elements.name.value.trim();
+          const desc = e.target.elements.desc.value.trim();
+          if (!name) return;
+          updateState((s) => {
+            const t = (s.collections || []).find((c) => c.id === collection.id);
+            if (t) { t.name = name; t.desc = desc; }
+          });
+          toast('Collection updated.');
+          close();
+          paint();
+        };
+      },
+    });
+  }
+
+  function openItemPicker(collection) {
+    const pool = collectablePool();
+    const curSet = new Set(collection.items || []);
+    openModal({
+      title: `Add Items · ${collection.name}`,
+      bodyHtml: pool.length ? `
+        <form class="cm-form" id="col-pick-form">
+          <div class="cards-stack" style="max-height:50vh;overflow:auto">
+            ${pool.map((item) => `
+              <label class="cm-check-row settings-row">
+                <input type="checkbox" value="${esc(item.id)}" ${curSet.has(item.id) ? 'checked' : ''} />
+                <span><strong>${esc(item.title)}</strong> <small style="color:var(--muted)">· ${esc(item.kind)}</small></span>
+              </label>
+            `).join('')}
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Save Items</button>
+        </form>
+      ` : '<p class="muted-note">Add a file, follow a podcast, save a radio station, wishlist a book, or save a note first — then pick them here!</p>',
+      onMount(pSlot, close) {
+        pSlot.querySelector('#col-pick-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const picked = [...pSlot.querySelectorAll('input:checked')].map((i) => i.value);
+          updateState((s) => {
+            const t = (s.collections || []).find((c) => c.id === collection.id);
+            if (t) t.items = picked;
+          });
+          toast('Collection updated!');
+          close();
+          paint();
+        });
+      },
+    });
+  }
+
+  function paint() {
+    const collection = (getState().collections || []).find((c) => c.id === colId);
+    const titleEl = document.getElementById('tb-title');
+    if (titleEl) titleEl.textContent = collection?.name || 'Collection';
+    if (!collection) {
+      root.innerHTML = '<div class="loading-shell">Collection not found.</div>';
+      return;
+    }
+    setTopbarAddAction(() => openItemPicker(collection));
     const pool = collectablePool();
     const byId = new Map(pool.map((item) => [item.id, item]));
     const resolved = (collection.items || []).map((id) => byId.get(id)).filter(Boolean);
 
-    openModal({
-      title: collection.name,
-      bodyHtml: `
+    root.innerHTML = `
+      <div class="detail-page">
         ${collection.desc ? `<p class="muted-note" style="margin:0 0 10px">${esc(collection.desc)}</p>` : ''}
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
-          <button type="button" class="btn btn-primary btn-sm" id="col-pick-items">+ Add / Manage Items</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+          <button type="button" class="btn btn-primary btn-sm" id="col-pick-items">+ Manage Items</button>
           <button type="button" class="btn btn-secondary btn-sm" id="col-rename">Rename</button>
           <button type="button" class="btn btn-secondary btn-sm" id="col-delete">Delete</button>
         </div>
@@ -119,101 +221,102 @@ export function renderCollectionsView(root) {
               </button>
               <button type="button" class="btn btn-secondary btn-sm" data-col-rm="${esc(item.id)}">Remove</button>
             </div>
-          `).join('') : '<p class="muted-note">No items in this collection yet. Click “+ Add / Manage Items” to add local files, podcasts, radio stations, wishlist books, or notes.</p>'}
+          `).join('') : '<div class="loading-shell">No items in this collection yet. Tap + Add above to add books, podcasts, radio, wishlist items, or notes.</div>'}
         </div>
+      </div>
+    `;
+
+    root.querySelector('#col-pick-items').onclick = () => openItemPicker(collection);
+    root.querySelector('#col-rename').onclick = () => openRename(collection);
+    root.querySelector('#col-delete').onclick = () => {
+      updateState((s) => { s.collections = (s.collections || []).filter((c) => c.id !== collection.id); });
+      toast(`Deleted “${collection.name}”.`);
+      goBack('#/collections');
+    };
+    root.querySelectorAll('[data-col-open]').forEach((row) => {
+      row.onclick = () => {
+        const item = resolved[Number(row.dataset.colOpen)];
+        if (item.localEntry) openShelfEntry(item.localEntry);
+        else if (item.route) window.location.hash = item.route;
+      };
+    });
+    root.querySelectorAll('[data-col-rm]').forEach((btn) => {
+      btn.onclick = () => {
+        const rid = btn.dataset.colRm;
+        updateState((s) => {
+          const t = (s.collections || []).find((c) => c.id === collection.id);
+          if (t) t.items = (t.items || []).filter((x) => x !== rid);
+        });
+        paint();
+      };
+    });
+  }
+  paint();
+}
+
+export function renderNotesView(root) {
+  function openNewNoteModal() {
+    openModal({
+      title: 'New Note',
+      bodyHtml: `
+        <form class="cm-form" id="notes-add-form">
+          <label>Note<textarea name="text" rows="7" required placeholder="Write a note…"></textarea></label>
+          <div style="display:flex;justify-content:flex-end;gap:8px">
+            <button type="button" class="btn btn-secondary btn-sm" id="notes-cancel">Cancel</button>
+            <button type="submit" class="btn btn-primary btn-sm">Save note</button>
+          </div>
+        </form>
       `,
       onMount(slot, close) {
-        slot.querySelector('#col-rename').onclick = () => openCreateCollection(collection);
-        slot.querySelector('#col-delete').onclick = () => {
-          updateState((s) => { s.collections = (s.collections || []).filter((c) => c.id !== collection.id); });
-          toast(`Deleted “${collection.name}”.`);
+        slot.querySelector('#notes-cancel').onclick = close;
+        slot.querySelector('#notes-add-form').onsubmit = (e) => {
+          e.preventDefault();
+          const val = e.target.elements.text.value.trim();
+          if (!val) return;
+          addQuickNote(val, 'Notes');
+          recordRewardEvent('note');
+          toast('Note saved.');
           close();
           paint();
         };
-        slot.querySelector('#col-pick-items').onclick = () => {
-          const curSet = new Set(collection.items || []);
-          openModal({
-            title: `Add Items · ${collection.name}`,
-            bodyHtml: pool.length ? `
-              <form class="cm-form" id="col-pick-form">
-                <div class="cards-stack" style="max-height:50vh;overflow:auto">
-                  ${pool.map((item) => `
-                    <label class="cm-check-row settings-row">
-                      <input type="checkbox" value="${esc(item.id)}" ${curSet.has(item.id) ? 'checked' : ''} />
-                      <span><strong>${esc(item.title)}</strong> <small style="color:var(--muted)">· ${esc(item.kind)}</small></span>
-                    </label>
-                  `).join('')}
-                </div>
-                <button type="submit" class="btn btn-primary btn-sm">Save Items</button>
-              </form>
-            ` : '<p class="muted-note">Import a file, follow a podcast, save a radio station, wishlist a book, or save a note first — then add them here!</p>',
-            onMount(pSlot) {
-              pSlot.querySelector('#col-pick-form')?.addEventListener('submit', (e) => {
-                e.preventDefault();
-                const picked = [...pSlot.querySelectorAll('input:checked')].map((i) => i.value);
-                updateState((s) => {
-                  const t = s.collections.find((c) => c.id === collection.id);
-                  if (t) t.items = picked;
-                });
-                toast('Collection updated!');
-                paint();
-                openCollectionModal(collection.id);
-              });
-            },
-          });
-        };
-        slot.querySelectorAll('[data-col-open]').forEach((row) => {
-          row.onclick = () => {
-            const item = resolved[Number(row.dataset.colOpen)];
-            close();
-            if (item.localEntry) openShelfEntry(item.localEntry);
-            else if (item.route) window.location.hash = item.route;
-          };
-        });
-        slot.querySelectorAll('[data-col-rm]').forEach((btn) => {
-          btn.onclick = () => {
-            const rid = btn.dataset.colRm;
-            updateState((s) => {
-              const t = s.collections.find((c) => c.id === collection.id);
-              if (t) t.items = (t.items || []).filter((x) => x !== rid);
-            });
-            paint();
-            openCollectionModal(collection.id);
-          };
-        });
       },
     });
   }
 
   function paint() {
-    const cols = getState().collections || [];
+    const notes = getState().notes || [];
+    setTopbarAddAction(openNewNoteModal);
     root.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px">
-        <span style="font-size:13px;color:var(--muted)">Group books, comics, podcasts, radio &amp; notes together.</span>
-        <button type="button" class="btn btn-primary btn-sm" id="col-add">+ New</button>
-      </div>
-      <div class="cards-stack">
-        ${cols.map((c) => {
-          const count = (c.items || []).length;
-          return `
-            <div class="media-card">
-              <div class="cover-box square" style="background:var(--accent);color:var(--on-accent)">${iconSvg('book', 24)}</div>
-              <div class="card-body">
-                <h3 class="card-title">${esc(c.name)}</h3>
-                <div class="card-meta">${count} ${count === 1 ? 'item' : 'items'}${c.desc ? ` · ${esc(c.desc)}` : ''}</div>
-                <div class="card-actions">
-                  <button type="button" class="btn btn-primary btn-sm" data-collection="${esc(c.id)}">Open</button>
+      <div class="detail-page">
+        <div class="cards-stack">
+          ${notes.length ? notes.map((n) => `
+            <article class="media-card" style="flex-direction:column;align-items:stretch;gap:8px">
+              <div style="white-space:pre-wrap;font-size:14.5px;line-height:1.5">${esc(n.text)}</div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--muted)">
+                <span>${esc(n.context || 'Note')} · ${esc(n.createdAt || '')}</span>
+                <div style="display:flex;gap:6px">
+                  <button type="button" class="btn btn-secondary btn-sm" data-note-card="${esc(n.id)}">🎨 Quote Card</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-note-del="${esc(n.id)}">Delete</button>
                 </div>
               </div>
-            </div>
-          `;
-        }).join('') || '<div class="loading-shell">No collections yet. Click + New to create one!</div>'}
+            </article>
+          `).join('') : '<div class="loading-shell">No saved notes yet. Tap + Add above or the floating Note button anytime!</div>'}
+        </div>
       </div>
     `;
-    root.querySelectorAll('[data-collection]').forEach((button) => {
-      button.onclick = () => openCollectionModal(button.dataset.collection);
+    root.querySelectorAll('[data-note-card]').forEach((b) => {
+      b.onclick = () => {
+        const note = (getState().notes || []).find((x) => x.id === b.dataset.noteCard);
+        if (note) openQuoteCardStudio({ quote: note.text, source: note.context || 'Saved Note', kind: 'Saved Note' });
+      };
     });
-    root.querySelector('#col-add')?.addEventListener('click', () => openCreateCollection(null));
+    root.querySelectorAll('[data-note-del]').forEach((b) => {
+      b.onclick = () => {
+        deleteQuickNote(b.dataset.noteDel);
+        toast('Note deleted.');
+        paint();
+      };
+    });
   }
   paint();
 }
@@ -262,11 +365,9 @@ export function renderSharedView(root) {
 
   async function paint() {
     const base = getApiBaseUrl();
+    setTopbarAddAction(() => openLogProgressModal(paint));
     root.innerHTML = `
-      <div class="cm-sec-bar" style="margin-top:0">
-        <h2 style="margin:0;font-size:20px">Cross-Device Reading Sync</h2>
-        <button type="button" class="btn btn-primary btn-sm" id="sync-add-btn">+ Sync Progress</button>
-      </div>
+      <p style="margin:0 0 12px;font-size:13px;color:var(--muted)">Your reading progress synced across Inkframe Web, Android, KOReader &amp; Kobo. Tap + Add above to log progress.</p>
       <div id="sync-records-slot" class="cards-stack"><div class="loading-shell">Loading synced reading progress…</div></div>
       <div class="media-card" style="flex-direction:column;align-items:flex-start;gap:8px;margin-top:14px">
         <h3 class="card-title">eReader Sync Endpoints (KOReader &amp; Kobo)</h3>
@@ -280,7 +381,6 @@ export function renderSharedView(root) {
         </div>
       </div>
     `;
-    root.querySelector('#sync-add-btn').onclick = () => openLogProgressModal(paint);
     root.querySelector('#copy-kosync').onclick = () => {
       const url = `${base}/kosync`;
       navigator.clipboard?.writeText(url).then(() => toast(`Copied ${url}`)).catch(() => toast(url));

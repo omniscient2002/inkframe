@@ -26,8 +26,8 @@ class ThemeContrastAuditTest {
     }
 
     @Test fun allThemesHaveAccurateDarkShellClassificationAndStrongAccentContrast() {
-        assertEquals(23, ColorPreset.entries.size)
-        assertEquals(23, ColorPreset.entries.map { it.label }.toSet().size)
+        assertEquals(5, ColorPreset.entries.size)
+        assertEquals(5, ColorPreset.entries.map { it.label }.toSet().size)
 
         for (preset in ColorPreset.entries) {
             val shellLum = relLuminance(preset.shell)

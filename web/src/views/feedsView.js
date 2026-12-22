@@ -38,6 +38,7 @@ import {
   updateFeedsPrefs,
 } from '../services/feedsEngine.js';
 import { addQuickNote } from '../state.js?v=3';
+import { goBack } from '../services/navigation.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
 
 const PAGE_SIZE = 25;
@@ -347,7 +348,7 @@ export function renderFeedsView(root, params) {
       activeTab = 'daily';
       paint();
     } else {
-      window.location.hash = '#/home';
+      goBack('#/home');
     }
   }
 

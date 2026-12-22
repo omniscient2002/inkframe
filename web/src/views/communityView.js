@@ -1184,6 +1184,7 @@ export function renderCommunityView(root, params) {
   function showPanel(title, load) {
     openModal({
       title,
+      fullscreen: true,
       bodyHtml: '<div>Loading…</div>',
       onMount(slot) {
         const retry = () => load(slot).catch((error) => { if (slot.isConnected) recover(slot, error, retry); });

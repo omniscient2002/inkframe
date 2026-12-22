@@ -1,8 +1,14 @@
 // High-Craft 9:16 Shareable Quote Card Studio (Instagram Stories / WhatsApp Status / X).
 // Turns any Sticky Note, Daily Spark, or book highlight into an exportable 1080×1920 PNG card.
-import { esc, openModal, toast } from '../config.js';
+import { closeModal, esc, toast } from '../config.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
 import { shareToCommunityModal } from '../views/activityView.js?v=3';
+
+let pendingQuoteDraft = {
+  quote: 'Five unhurried minutes with one thoughtful essay beats an hour of mindless scrolling.',
+  source: 'Inkframe Daily Reading',
+  kind: 'Quote Card',
+};
 
 const CARD_THEMES = [
   {
@@ -160,77 +166,87 @@ function drawQuoteCard(canvas, { quote, source, kind, theme }) {
 }
 
 export function openQuoteCardStudio({ quote = '', source = '', kind = 'Quote Card' } = {}) {
+  pendingQuoteDraft = {
+    quote: quote || 'Five unhurried minutes with one thoughtful essay beats an hour of mindless scrolling.',
+    source: source || 'Inkframe Daily Reading',
+    kind: kind || 'Quote Card',
+  };
+  closeModal();
+  if (window.location.hash.split('?')[0] === '#/quote-card') {
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  } else {
+    window.location.hash = '#/quote-card';
+  }
+}
+
+export function renderQuoteCardView(root) {
   let activeTheme = CARD_THEMES[0];
-  let draftQuote = quote || 'Five unhurried minutes with one thoughtful essay beats an hour of mindless scrolling.';
-  let draftSource = source || 'Inkframe Daily Reading';
+  let draftQuote = pendingQuoteDraft.quote;
+  let draftSource = pendingQuoteDraft.source;
+  const kind = pendingQuoteDraft.kind || 'Quote Card';
 
-  openModal({
-    title: '🎨 9:16 Quote Card Studio',
-    bodyHtml: `
-      <div class="qc-studio">
-        <div class="qc-preview-wrap">
-          <canvas id="qc-canvas" class="qc-canvas" aria-label="Quote card preview"></canvas>
-        </div>
-        <div class="chips-row wrap-chips" style="margin:8px 0">
-          ${CARD_THEMES.map((t) => `
-            <button type="button" class="chip ${t.id === activeTheme.id ? 'active' : ''}" data-qc-theme="${t.id}">
-              <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${t.accent};margin-right:5px;vertical-align:middle"></span>${esc(t.label)}
-            </button>
-          `).join('')}
-        </div>
-        <div class="cm-form" style="margin:0">
-          <label>Quote<textarea id="qc-quote" rows="3" maxlength="320">${esc(draftQuote)}</textarea></label>
-          <label>Author / Source<input id="qc-source" maxlength="70" value="${esc(draftSource)}" /></label>
-        </div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:10px">
-          <button type="button" class="btn btn-secondary btn-sm" id="qc-share-cm">📣 Post to Community</button>
-          <button type="button" class="btn btn-primary btn-sm" id="qc-download">⬇ Download 9:16 PNG</button>
-        </div>
+  root.innerHTML = `
+    <div class="qc-studio detail-page">
+      <div class="qc-preview-wrap">
+        <canvas id="qc-canvas" class="qc-canvas" aria-label="Quote card preview"></canvas>
       </div>
-    `,
-    onMount(slot, close) {
-      const canvas = slot.querySelector('#qc-canvas');
-      const quoteEl = slot.querySelector('#qc-quote');
-      const sourceEl = slot.querySelector('#qc-source');
+      <div class="chips-row wrap-chips" style="margin:10px 0">
+        ${CARD_THEMES.map((t) => `
+          <button type="button" class="chip ${t.id === activeTheme.id ? 'active' : ''}" data-qc-theme="${t.id}">
+            <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${t.accent};margin-right:5px;vertical-align:middle"></span>${esc(t.label)}
+          </button>
+        `).join('')}
+      </div>
+      <div class="cm-form" style="margin:0">
+        <label>Quote<textarea id="qc-quote" rows="3" maxlength="320">${esc(draftQuote)}</textarea></label>
+        <label>Author / Source<input id="qc-source" maxlength="70" value="${esc(draftSource)}" /></label>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px">
+        <button type="button" class="btn btn-secondary btn-sm" id="qc-share-cm">📣 Post to Community</button>
+        <button type="button" class="btn btn-primary btn-sm" id="qc-download">⬇ Download 9:16 PNG</button>
+      </div>
+    </div>
+  `;
 
-      function redraw() {
-        draftQuote = quoteEl.value;
-        draftSource = sourceEl.value;
-        drawQuoteCard(canvas, { quote: draftQuote, source: draftSource, kind, theme: activeTheme });
-      }
+  const canvas = root.querySelector('#qc-canvas');
+  const quoteEl = root.querySelector('#qc-quote');
+  const sourceEl = root.querySelector('#qc-source');
 
+  function redraw() {
+    draftQuote = quoteEl.value;
+    draftSource = sourceEl.value;
+    drawQuoteCard(canvas, { quote: draftQuote, source: draftSource, kind, theme: activeTheme });
+  }
+
+  redraw();
+  quoteEl.addEventListener('input', redraw);
+  sourceEl.addEventListener('input', redraw);
+
+  root.querySelectorAll('[data-qc-theme]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-qc-theme');
+      activeTheme = CARD_THEMES.find((t) => t.id === id) || CARD_THEMES[0];
+      root.querySelectorAll('[data-qc-theme]').forEach((b) => b.classList.toggle('active', b === btn));
       redraw();
-      quoteEl.addEventListener('input', redraw);
-      sourceEl.addEventListener('input', redraw);
+    });
+  });
 
-      slot.querySelectorAll('[data-qc-theme]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const id = btn.getAttribute('data-qc-theme');
-          activeTheme = CARD_THEMES.find((t) => t.id === id) || CARD_THEMES[0];
-          slot.querySelectorAll('[data-qc-theme]').forEach((b) => b.classList.toggle('active', b === btn));
-          redraw();
-        });
-      });
+  root.querySelector('#qc-download')?.addEventListener('click', () => {
+    redraw();
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = `inkframe-quote-${Date.now()}.png`;
+    a.click();
+    recordRewardEvent('quote_card', { xpOverride: 15 });
+    toast('Downloaded 9:16 PNG Quote Card!');
+  });
 
-      slot.querySelector('#qc-download')?.addEventListener('click', () => {
-        redraw();
-        const a = document.createElement('a');
-        a.href = canvas.toDataURL('image/png');
-        a.download = `inkframe-quote-${Date.now()}.png`;
-        a.click();
-        recordRewardEvent('quote_card', { xpOverride: 15 });
-        toast('Downloaded 9:16 PNG Quote Card!');
-      });
-
-      slot.querySelector('#qc-share-cm')?.addEventListener('click', () => {
-        redraw();
-        close();
-        shareToCommunityModal({
-          defaultTitle: `Quote Card · ${draftSource || 'Reading Highlight'}`,
-          defaultText: `“${draftQuote.trim()}”\n\n— ${draftSource.trim() || 'Inkframe Reader'}`,
-          flair: 'Quote Card',
-        });
-      });
-    },
+  root.querySelector('#qc-share-cm')?.addEventListener('click', () => {
+    redraw();
+    shareToCommunityModal({
+      defaultTitle: `Quote Card · ${draftSource || 'Reading Highlight'}`,
+      defaultText: `“${draftQuote.trim()}”\n\n— ${draftSource.trim() || 'Inkframe Reader'}`,
+      flair: 'Quote Card',
+    });
   });
 }

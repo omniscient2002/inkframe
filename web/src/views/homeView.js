@@ -8,7 +8,7 @@ import { getRewardsSnapshot, getSurprisePick } from '../services/rewardsEngine.j
 import { getGrowthSnapshot } from '../services/growthEngine.js';
 import { openDailySparkModal } from './activityView.js?v=3';
 import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js';
-import { getActiveFocusTimer } from './focusAndShelfView.js?v=3';
+import { getActiveFocusTimer } from './focusAndShelfView.js?v=12';
 import { iconSvg } from '../icons.js?v=3';
 import { applyCurrentAppearance, getState, localShelfFiles } from '../state.js?v=3';
 import { blendHex, readableOn, tileStyleForCategory } from '../theme.js?v=3';
@@ -79,7 +79,7 @@ export function renderHomeView(root, params) {
       <button type="button" class="ribbon-pill" id="home-spark-pill">✨ Daily Spark</button>
       <a class="ribbon-pill" href="#/feeds">📰 ${feedsSummary.unreadCount > 0 ? `${feedsSummary.unreadCount} unread` : `${feedsSummary.sourceCount} feeds`}</a>
       <button type="button" class="ribbon-pill" id="home-surprise-pill">🎲 Surprise</button>
-      ${s.notes.length > 0 ? `<button type="button" class="ribbon-pill" id="home-notes-pill">✎ ${s.notes.length} ${s.notes.length === 1 ? 'note' : 'notes'}</button>` : ''}
+      ${s.notes.length > 0 ? `<a class="ribbon-pill" href="#/notes" id="home-notes-pill">✎ ${s.notes.length} ${s.notes.length === 1 ? 'note' : 'notes'}</a>` : ''}
     </div>
 
     ${recent ? `
@@ -140,7 +140,7 @@ export function renderHomeView(root, params) {
           <span class="discover-title">Free Library</span>
           <span class="discover-cta">Free ›</span>
         </div>
-        <div class="discover-sub">Books · Comics · Audio</div>
+        <div class="discover-sub">Books · Comics · Audio · Music · Video</div>
       </a>
       <a class="discover-tile" href="#/bookstore" style="background:${bsFill};color:${bsFg};text-decoration:none">
         <div class="discover-top">

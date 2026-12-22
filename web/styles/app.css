@@ -1905,29 +1905,71 @@ body.feeds-area { background: var(--feeds-bg, var(--bg)); }
 .spark-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .spark-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 
-/* Multi-Tiered & Secret Achievements */
+/* Multi-Tiered & Secret Achievements — Vivid Jewel-Tone Collectible Medals */
 .ach-summary-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .ach-badge-top { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; }
 .ach-rarity-pill {
-  padding: 2px 7px;
+  padding: 3px 9px;
   border-radius: 999px;
   font-size: 10.5px;
   font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: 0.3px;
-  background: var(--bg);
-  color: var(--muted);
+  letter-spacing: 0.4px;
+  color: #ffffff;
+  background: #64748b;
 }
-.ach-rarity-pill.rarity-bronze { color: #b45309; }
-.ach-rarity-pill.rarity-silver { color: #64748b; }
-.ach-rarity-pill.rarity-gold { color: #ca8a04; }
-.ach-rarity-pill.rarity-obsidian { color: var(--accent); }
-.ach-xp-tag { font-size: 11px; font-weight: 700; color: var(--accent); }
-.activity-badge.unlocked { outline: 1.5px solid color-mix(in srgb, var(--accent) 42%, transparent); }
-.activity-badge.secret-locked { opacity: 0.85; border: 1px dashed var(--rule); }
+.ach-rarity-pill.rarity-bronze { background: linear-gradient(135deg, #d97706, #b45309); color: #fff; }
+.ach-rarity-pill.rarity-silver { background: linear-gradient(135deg, #0ea5e9, #2563eb); color: #fff; }
+.ach-rarity-pill.rarity-gold { background: linear-gradient(135deg, #f59e0b, #ea580c); color: #fff; }
+.ach-rarity-pill.rarity-obsidian { background: linear-gradient(135deg, #9333ea, #ec4899); color: #fff; }
+.ach-xp-tag { font-size: 11px; font-weight: 800; color: var(--accent); }
+
+.activity-badge {
+  position: relative;
+  overflow: hidden;
+  border: 1.5px solid var(--rule);
+  transition: transform 120ms ease, box-shadow 140ms ease;
+}
+.activity-badge .activity-badge-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  margin: 2px auto 8px;
+  color: #ffffff;
+  font-size: 24px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
+}
+.activity-badge.rarity-bronze .activity-badge-icon { background: linear-gradient(135deg, #f59e0b, #b45309); }
+.activity-badge.rarity-silver .activity-badge-icon { background: linear-gradient(135deg, #38bdf8, #2563eb); }
+.activity-badge.rarity-gold .activity-badge-icon { background: linear-gradient(135deg, #fde047, #f59e0b 55%, #ea580c); color: #1c1917; }
+.activity-badge.rarity-obsidian .activity-badge-icon { background: linear-gradient(135deg, #a855f7, #ec4899 55%, #6366f1); }
+.activity-badge.secret-locked .activity-badge-icon { background: linear-gradient(135deg, #10b981, #7c3aed); }
+
+.activity-badge.rarity-bronze { border-color: rgba(217, 119, 6, 0.42); background: linear-gradient(180deg, rgba(217, 119, 6, 0.12), var(--surface) 58%); }
+.activity-badge.rarity-silver { border-color: rgba(14, 165, 233, 0.42); background: linear-gradient(180deg, rgba(14, 165, 233, 0.12), var(--surface) 58%); }
+.activity-badge.rarity-gold { border-color: rgba(245, 158, 11, 0.5); background: linear-gradient(180deg, rgba(245, 158, 11, 0.14), var(--surface) 58%); }
+.activity-badge.rarity-obsidian { border-color: rgba(168, 85, 247, 0.52); background: linear-gradient(180deg, rgba(168, 85, 247, 0.15), var(--surface) 58%); }
+
+.activity-badge.unlocked.rarity-bronze { border-color: #d97706; box-shadow: 0 4px 16px rgba(217, 119, 6, 0.22); }
+.activity-badge.unlocked.rarity-silver { border-color: #0ea5e9; box-shadow: 0 4px 16px rgba(14, 165, 233, 0.24); }
+.activity-badge.unlocked.rarity-gold { border-color: #f59e0b; box-shadow: 0 4px 18px rgba(245, 158, 11, 0.28); }
+.activity-badge.unlocked.rarity-obsidian { border-color: #a855f7; box-shadow: 0 4px 20px rgba(168, 85, 247, 0.30); }
+.activity-badge.secret-locked { opacity: 0.9; border-style: dashed; border-color: rgba(16, 185, 129, 0.55); }
+
 .ach-prog-row { width: 100%; display: grid; gap: 4px; margin-top: 8px; }
-.ach-prog-bar { width: 100%; height: 5px; border-radius: 999px; background: var(--bg); overflow: hidden; }
+.ach-prog-bar { width: 100%; height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; }
 .ach-prog-fill { height: 100%; border-radius: 999px; background: var(--accent); transition: width 280ms ease-out; }
+.activity-badge.rarity-bronze .ach-prog-fill { background: linear-gradient(90deg, #f59e0b, #b45309); }
+.activity-badge.rarity-silver .ach-prog-fill { background: linear-gradient(90deg, #38bdf8, #2563eb); }
+.activity-badge.rarity-gold .ach-prog-fill { background: linear-gradient(90deg, #facc15, #ea580c); }
+.activity-badge.rarity-obsidian .ach-prog-fill { background: linear-gradient(90deg, #a855f7, #ec4899); }
+
+.profile-badge-chip.rarity-bronze { background: linear-gradient(135deg, #d97706, #b45309) !important; color: #fff !important; border-color: transparent !important; }
+.profile-badge-chip.rarity-silver { background: linear-gradient(135deg, #0ea5e9, #2563eb) !important; color: #fff !important; border-color: transparent !important; }
+.profile-badge-chip.rarity-gold { background: linear-gradient(135deg, #f59e0b, #ea580c) !important; color: #fff !important; border-color: transparent !important; }
+.profile-badge-chip.rarity-obsidian { background: linear-gradient(135deg, #9333ea, #ec4899) !important; color: #fff !important; border-color: transparent !important; }
 .ach-prog-text { font-size: 11px; font-weight: 700; color: var(--muted); }
 .activity-badge.unlocked .ach-prog-text { color: var(--accent); }
 .ach-share-btn { margin-top: 8px; font-size: 12px; font-weight: 700; color: var(--accent); padding: 4px 6px; }
@@ -2280,4 +2322,127 @@ body.feeds-area { background: var(--feeds-bg, var(--bg)); }
   border-radius: 10px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
 }
+
+/* Unified Consistency Controls: Topbar "+ Add", Shelf Mode Tabs, Full-Screen Detail Pages & Ambient Soundscapes */
+.topbar-add-btn {
+  min-height: 36px;
+  padding: 6px 13px !important;
+  border-radius: 999px !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+#tb-import.topbar-add-btn {
+  width: auto !important;
+  height: 36px !important;
+  border-radius: 999px !important;
+}
+.shelf-mode-tabs {
+  margin-bottom: 12px;
+}
+.shelf-mode-tabs .tab-btn {
+  flex: 1;
+  text-align: center;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.empty-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 4px;
+}
+.detail-page {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 24px;
+}
+.detail-hero-card {
+  align-items: flex-start;
+  padding: 14px;
+}
+
+/* Native Full-Screen Sub-Page Mode for Community Panels & Quizzes (No Cramped Dialog Box!) */
+.modal-root.modal-fullscreen {
+  padding: 0;
+  align-items: stretch;
+  justify-content: center;
+  background: var(--bg);
+}
+.modal-root.modal-fullscreen .modal-card.modal-page {
+  width: 100%;
+  max-width: var(--shell-max);
+  height: 100vh;
+  max-height: 100vh;
+  border-radius: 0;
+  border: none;
+  background: var(--bg);
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+}
+.modal-page-head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start !important;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--rule);
+}
+.modal-page-head #modal-close-btn {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+}
+.modal-page-head h3 {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-heading);
+  font-weight: var(--weight-heading);
+  font-size: 21px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.modal-root.modal-fullscreen .modal-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 20px 120px;
+}
+
+/* Focus Studio Real CC0 Ambient Soundscape Controls */
+.ambience-vol-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.ambience-vol-row input[type="range"] {
+  flex: 1;
+  accent-color: var(--accent);
+}
+.ambience-card {
+  display: flex !important;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 3px;
+}
+.amb-title { font-weight: 700; font-size: 13.5px; }
+.amb-sub { font-size: 11.5px; opacity: 0.78; font-weight: 500; }
+
 

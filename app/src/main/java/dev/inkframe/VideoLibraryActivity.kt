@@ -238,7 +238,7 @@ internal class VideoLibraryActivity : Activity() {
                 setPadding(dp(12), 0, dp(8), 0)
                 isAccessibilityHeading = true
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(text("+ Add Video", 14f, onAccent, "sans-serif-medium").apply {
+            addView(text("+ Add", 14f, onAccent, "sans-serif-medium").apply {
                 gravity = Gravity.CENTER
                 setPadding(dp(14), 0, dp(14), 0)
                 background = pressable(accent, 20)

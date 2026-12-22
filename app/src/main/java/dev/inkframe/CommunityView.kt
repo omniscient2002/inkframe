@@ -350,7 +350,7 @@ internal class CommunityView(
                 isSelected = name == selected
                 isFocusable = true
                 val active = name == selected
-                if (ReaderStyle.preset == ColorPreset.COLOR_BLOCK || ReaderStyle.preset == ColorPreset.COLLECTORS) {
+                if (ReaderStyle.preset.solidHomeTiles) {
                     if (active) setTextColor(HomeStyle.onAccent)
                     background = activity.pressable(if (active) HomeStyle.accent else HomeStyle.surface, 28)
                 } else {
@@ -454,7 +454,7 @@ internal class CommunityView(
     }
 
     private fun communityCard(title: String, detail: String, button: String, open: () -> Unit) {
-        val fill = if (ReaderStyle.preset == ColorPreset.COLOR_BLOCK) 0xffffdc54.toInt() else HomeStyle.surface
+        val fill = HomeStyle.surface
         val ink = readableOn(fill)
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL

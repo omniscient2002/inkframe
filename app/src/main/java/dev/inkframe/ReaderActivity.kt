@@ -776,7 +776,7 @@ class ReaderActivity : Activity() {
         destinationDivider.visibility = destinationBar.visibility
         for (target in Destination.entries) {
             val active = target == destination
-            val pill = ReaderStyle.preset == ColorPreset.COLLECTORS
+            val pill = false
             val color = when {
                 active && pill -> HomeStyle.onAccent
                 active -> HomeStyle.accent
@@ -2073,29 +2073,29 @@ class ReaderActivity : Activity() {
         dialog.inkShow(shelfPalette())
     }
 
-    private fun renderAudiobookHeader() {
+    private fun renderShelfModeHeader(title: String, freeTab: String, accent: Int, fg: Int) {
         audioShelfHeader.removeAllViews()
-        audioShelfHeader.addView(text("Audiobooks", 34f, AudioStyle.foreground, "serif").apply {
+        audioShelfHeader.addView(text(title, 34f, fg, "serif").apply {
             isAccessibilityHeading = true
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         audioShelfHeader.addView(LinearLayout(this).apply {
-            val library = text("Library", 16f, AudioStyle.accent, "serif").apply {
+            val library = text("My Library", 16f, accent, "serif").apply {
                 gravity = Gravity.CENTER
                 isSelected = true
                 background = android.graphics.drawable.LayerDrawable(arrayOf(
                     android.graphics.drawable.ColorDrawable(Color.TRANSPARENT),
-                    android.graphics.drawable.ColorDrawable(AudioStyle.accent),
+                    android.graphics.drawable.ColorDrawable(accent),
                 )).apply {
                     setLayerHeight(1, dp(2))
                     setLayerGravity(1, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
                 }
             }
             addView(library, LinearLayout.LayoutParams(0, dp(48), 1f))
-            addView(text("Free Classics", 16f, AudioStyle.foreground, "serif").apply {
+            addView(text("Free Library", 16f, fg, "serif").apply {
                 gravity = Gravity.CENTER
                 isFocusable = true
                 background = pressable(Color.TRANSPARENT, 0)
-                setOnClickListener { openFreeAudiobooks() }
+                setOnClickListener { openFreeLibrary(freeTab) }
             }, LinearLayout.LayoutParams(0, dp(48), 1f))
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
     }
@@ -2160,8 +2160,12 @@ class ReaderActivity : Activity() {
         importAction.background = pressable(surfaceColor, 14)
         refreshDestinationBar()
         libraryHome.visibility = if (home) View.VISIBLE else View.GONE
-        audioShelfHeader.visibility = if (audioShelf) View.VISIBLE else View.GONE
-        if (audioShelf) renderAudiobookHeader()
+        audioShelfHeader.visibility = if (!home) View.VISIBLE else View.GONE
+        if (!home) {
+            val headerTitle = if (audioShelf) "Audiobooks" else if (bookShelf) "Books" else "Comics"
+            val freeTab = if (audioShelf) "audiobooks" else if (bookShelf) "books" else "comics"
+            renderShelfModeHeader(headerTitle, freeTab, accent, ink)
+        }
         if (home) {
             importAction.contentDescription = "Import files"
             emptyState.visibility = View.GONE

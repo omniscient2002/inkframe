@@ -1,10 +1,12 @@
 // Inkframe Web App Bootstrapper — 1:1 Android Shell (Top Bar + 4 Bottom Destinations + Draggable Note FAB).
 import { initPlayerBar } from './components/playerBar.js?v=3';
-import { initStickyNotes } from './components/stickyNotes.js?v=3';
+import { renderQuoteCardView } from './components/quoteCardStudio.js';
+import { initStickyNotes } from './components/stickyNotes.js?v=12';
 import { esc, openModal, toast } from './config.js';
 import { iconSvg } from './icons.js?v=3';
 import { checkBackendHealth, syncRemotePartners } from './services/api.js?v=3';
 import { openShelfEntry } from './services/localReader.js?v=3';
+import { clearTopbarAddAction, goBack, recordRoute, triggerTopbarAddAction } from './services/navigation.js';
 import { applyCurrentAppearance, getState, localShelfFiles, registerLocalFile, restoreLocalShelf, SUPPORTED_LOCAL_EXTENSIONS } from './state.js?v=3';
 import { renderActivityView } from './views/activityView.js?v=3';
 import { renderProfileView, renderSettingsView } from './views/accountViews.js?v=3';
@@ -12,18 +14,26 @@ import { renderBookstoreView } from './views/bookstoreView.js?v=3';
 import { renderMusicLibrary } from './views/musicLibrary.js';
 import { renderCinemaView } from './views/cinemaView.js';
 import { renderCommunityView } from './views/communityView.js?v=3';
-import { renderFocusView } from './views/focusAndShelfView.js?v=3';
-import { renderFreeLibraryView } from './views/freeLibraryView.js?v=3';
+import { renderFocusView } from './views/focusAndShelfView.js?v=12';
+import { renderAudiobookChaptersView, renderFilmDetailView, renderFreeLibraryView } from './views/freeLibraryView.js?v=3';
 import { renderHomeView } from './views/homeView.js?v=3';
-import { renderProView } from './views/proAndCreatorView.js';
+import {
+  renderCoinWalletView,
+  renderCreatorStudioView,
+  renderIndieOriginalView,
+  renderProView,
+  renderReferralsView,
+} from './views/proAndCreatorView.js';
 import { cleanupFeedsView, getFeedsContextLabel, renderFeedsView } from './views/feedsView.js';
-import { renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=3';
+import { renderPodcastShowView, renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=3';
 import {
   renderAudiobooksShelf,
   renderBooksShelf,
+  renderCollectionDetailView,
   renderCollectionsView,
   renderComicsShelf,
   renderGlobalSearchModal,
+  renderNotesView,
   renderSharedView,
 } from './views/shelvesView.js?v=3';
 
@@ -36,23 +46,33 @@ const DESTINATIONS = [
 
 const ROUTES = {
   home: { title: 'Library', topLevel: true, render: renderHomeView },
-  community: { title: 'Community', topLevel: true, render: renderCommunityView },
-  activity: { title: 'Activity', topLevel: true, render: renderActivityView },
-  profile: { title: 'Profile', topLevel: true, render: renderProfileView },
-  comics: { title: 'Comics', topLevel: false, render: renderComicsShelf },
-  books: { title: 'Books', topLevel: false, render: renderBooksShelf },
-  audiobooks: { title: 'Audiobooks', topLevel: false, render: renderAudiobooksShelf },
-  music: { title: 'Music', topLevel: false, render: renderMusicLibrary },
-  videos: { title: 'Videos', topLevel: false, render: renderCinemaView },
-  podcasts: { title: 'Podcasts', topLevel: false, render: renderPodcastsView },
-  radio: { title: 'Live Radio', topLevel: false, render: renderRadioView },
-  feeds: { title: 'Daily Reading', topLevel: false, render: renderFeedsView },
+  community: { title: 'Community', topLevel: true, customHeader: true, render: renderCommunityView },
+  activity: { title: 'Activity', topLevel: true, customHeader: true, render: renderActivityView },
+  profile: { title: 'Profile', topLevel: true, customHeader: true, render: renderProfileView },
+  comics: { title: 'Comics', topLevel: false, hasAdd: true, render: renderComicsShelf },
+  books: { title: 'Books', topLevel: false, hasAdd: true, render: renderBooksShelf },
+  audiobooks: { title: 'Audiobooks', topLevel: false, hasAdd: true, render: renderAudiobooksShelf },
+  music: { title: 'Music', topLevel: false, hasAdd: true, render: renderMusicLibrary },
+  videos: { title: 'Videos', topLevel: false, hasAdd: true, render: renderCinemaView },
+  podcasts: { title: 'Podcasts', topLevel: false, hasAdd: true, render: renderPodcastsView },
+  podcast: { title: 'Episodes', topLevel: false, render: renderPodcastShowView },
+  radio: { title: 'Live Radio', topLevel: false, hasAdd: true, render: renderRadioView },
+  feeds: { title: 'Daily Reading', topLevel: false, customHeader: true, render: renderFeedsView },
   'free-library': { title: 'Free Library', topLevel: false, render: renderFreeLibraryView },
+  'audiobook-chapters': { title: 'Chapters', topLevel: false, render: renderAudiobookChaptersView },
+  film: { title: 'Classic Film', topLevel: false, render: renderFilmDetailView },
   bookstore: { title: 'Digital Bookstore', topLevel: false, render: renderBookstoreView },
+  original: { title: 'Indie Original', topLevel: false, render: renderIndieOriginalView },
+  'creator-studio': { title: 'Creator Studio', topLevel: false, render: renderCreatorStudioView },
+  wallet: { title: 'Coin Wallet', topLevel: false, render: renderCoinWalletView },
+  referrals: { title: 'Invite Friends', topLevel: false, render: renderReferralsView },
+  'quote-card': { title: 'Quote Card Studio', topLevel: false, render: renderQuoteCardView },
   pro: { title: 'Inkframe Pro', topLevel: false, render: renderProView },
   focus: { title: 'Focus Studio', topLevel: false, render: renderFocusView },
-  collections: { title: 'Collections', topLevel: false, render: renderCollectionsView },
-  shared: { title: 'Shared', topLevel: false, render: renderSharedView },
+  collections: { title: 'Collections', topLevel: false, hasAdd: true, render: renderCollectionsView },
+  collection: { title: 'Collection', topLevel: false, hasAdd: true, render: renderCollectionDetailView },
+  notes: { title: 'Saved Notes', topLevel: false, hasAdd: true, render: renderNotesView },
+  shared: { title: 'Reading Sync', topLevel: false, hasAdd: true, render: renderSharedView },
   settings: { title: 'Settings', topLevel: false, render: (r) => renderSettingsView(r, renderChrome) },
 };
 
@@ -113,20 +133,12 @@ function renderChrome() {
   if (topbar) {
     topbar.classList.toggle('library-topbar', activeId === 'home');
     if (activeId === 'home') {
-      // Exact Android Library Home header: left "Inkframe" wordmark + right Search & Import icons
       topbar.innerHTML = `
         <div class="topbar-title-wrap"><span class="inkframe-wordmark">Inkframe</span></div>
         <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library" title="Search">${iconSvg('search', 22)}</button>
-        <button type="button" class="ink-icon-btn" id="tb-import" aria-label="Import" title="Import">${iconSvg('import', 22)}</button>
+        <button type="button" class="btn btn-primary btn-sm topbar-add-btn" id="tb-import" aria-label="Add files" title="Add files">+ Add</button>
       `;
-    } else if (['comics', 'books', 'audiobooks'].includes(activeId)) {
-      topbar.innerHTML = `
-        <button type="button" class="ink-icon-btn surface" id="tb-back" aria-label="Back to Library">${iconSvg('back', 22)}</button>
-        <div class="topbar-title-wrap"><span class="inkframe-wordmark">Inkframe</span></div>
-        <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library">${iconSvg('search', 22)}</button>
-        <button type="button" class="ink-icon-btn surface" id="tb-import" aria-label="Import">${iconSvg('import', 22)}</button>
-      `;
-    } else if (activeId === 'profile' || activeId === 'activity' || activeId === 'community' || activeId === 'videos' || activeId === 'music' || activeId === 'feeds') {
+    } else if (route.customHeader) {
       topbar.innerHTML = '';
     } else if (route.topLevel) {
       topbar.innerHTML = `
@@ -135,18 +147,22 @@ function renderChrome() {
         <a class="ink-icon-btn" href="#/settings" aria-label="Settings" title="Settings">${iconSvg('settings', 21)}</a>
       `;
     } else {
-      // Exact Android sub-section header: Back button + Title + Search
+      // Unified sub-screen header: History-aware Back + Category Title + Search + Consistent "+ Add" pill!
       topbar.innerHTML = `
-        <button type="button" class="ink-icon-btn surface" id="tb-back" aria-label="Back to Library">${iconSvg('back', 22)}</button>
+        <button type="button" class="ink-icon-btn surface" id="tb-back" aria-label="Go back">${iconSvg('back', 22)}</button>
         <div class="topbar-title-wrap">
-          <h1 class="topbar-title">${esc(route.title)}</h1>
+          <h1 class="topbar-title" id="tb-title">${esc(route.title)}</h1>
         </div>
-        <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library">${iconSvg('search', 21)}</button>
+        <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library" title="Search">${iconSvg('search', 21)}</button>
+        ${route.hasAdd ? `<button type="button" class="btn btn-primary btn-sm topbar-add-btn" id="tb-add" aria-label="Add to ${esc(route.title)}">+ Add</button>` : ''}
       `;
     }
-    topbar.querySelector('#tb-back')?.addEventListener('click', () => { window.location.hash = '#/home'; });
+    topbar.querySelector('#tb-back')?.addEventListener('click', () => { goBack('#/home'); });
     topbar.querySelector('#tb-search')?.addEventListener('click', renderGlobalSearchModal);
     topbar.querySelector('#tb-import')?.addEventListener('click', showImportSheet);
+    topbar.querySelector('#tb-add')?.addEventListener('click', () => {
+      if (!triggerTopbarAddAction()) showImportSheet();
+    });
   }
 
   if (bottombar) {
@@ -165,7 +181,9 @@ function renderChrome() {
 
 function navigate() {
   const { id, params } = parseHash();
+  recordRoute(window.location.hash || '#/home');
   if (activeId === 'feeds' && id !== 'feeds') cleanupFeedsView();
+  clearTopbarAddAction();
   activeId = id;
   renderChrome();
   const root = document.getElementById('view-root');

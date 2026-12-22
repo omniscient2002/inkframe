@@ -5,7 +5,76 @@ import { closeModal, esc, initialsOf, openModal, toast } from '../config.js';
 import { fetchRssXml, parseRssEpisodes, searchPodcastsLive } from '../services/api.js?v=3';
 import { isStationSaved, savedStations, searchStationDirectory, toggleSavedStation } from '../services/radioStations.js';
 import { getPlaybackSnapshot, playTrack, togglePlayPause } from '../services/audioPlayer.js?v=3';
+import { setTopbarAddAction } from '../services/navigation.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
+
+const podcastShowCache = new Map();
+
+function findPodcastByFeed(feedUrl) {
+  if (!feedUrl) return null;
+  if (podcastShowCache.has(feedUrl)) return podcastShowCache.get(feedUrl);
+  const fromFollowed = (getState().followedPodcasts || []).find((p) => p.feedUrl === feedUrl);
+  if (fromFollowed) return fromFollowed;
+  return CATALOGS.podcasts.find((p) => p.feedUrl === feedUrl) || null;
+}
+
+function followToggleHelper(show) {
+  const list = getState().followedPodcasts || [];
+  const exists = list.some((p) => p.feedUrl === show.feedUrl);
+  updateState((s) => {
+    const cur = s.followedPodcasts ??= [];
+    if (exists) s.followedPodcasts = cur.filter((p) => p.feedUrl !== show.feedUrl);
+    else cur.unshift({
+      id: show.id || `pod-${Date.now()}`,
+      title: show.title,
+      author: show.author || 'Podcast',
+      category: show.category || 'Podcasts',
+      description: show.description || '',
+      imageUrl: show.imageUrl || '',
+      feedUrl: show.feedUrl,
+    });
+  });
+  if (!exists) recordRewardEvent('bookmark', { xpOverride: 10 });
+  toast(exists ? `Unfollowed ${show.title}` : `Following ${show.title}!`);
+  return !exists;
+}
+
+function saveEpisodeHelper(ep, show) {
+  const list = getState().savedEpisodes || [];
+  const exists = list.some((e) => e.audioUrl === ep.audioUrl);
+  updateState((s) => {
+    const cur = s.savedEpisodes ??= [];
+    if (exists) s.savedEpisodes = cur.filter((e) => e.audioUrl !== ep.audioUrl);
+    else cur.unshift({
+      title: ep.title,
+      showTitle: show.title,
+      audioUrl: ep.audioUrl,
+      coverUrl: show.imageUrl || '',
+      pubDate: ep.pubDate || '',
+      duration: ep.duration || '',
+      savedAt: new Date().toLocaleDateString(),
+    });
+  });
+  if (!exists) recordRewardEvent('bookmark', { xpOverride: 10 });
+  toast(exists ? 'Removed from Saved Episodes.' : 'Episode saved!');
+  return !exists;
+}
+
+function logPodcastHistoryHelper(ep, showTitle, coverUrl) {
+  updateState((s) => {
+    const list = (s.podcastHistory ??= []).filter((h) => h.audioUrl !== ep.audioUrl);
+    list.unshift({
+      title: ep.title,
+      showTitle,
+      audioUrl: ep.audioUrl,
+      coverUrl: coverUrl || '',
+      duration: ep.duration || '',
+      playedAt: new Date().toLocaleString(),
+    });
+    s.podcastHistory = list.slice(0, 60);
+  });
+  recordRewardEvent('reading_minute', { amount: 1, silent: true });
+}
 
 let podTab = 'Discover';
 let podCat = 'All';
@@ -24,58 +93,16 @@ export function renderPodcastsView(root) {
   function isEpSaved(audioUrl) { return savedEpList().some((e) => e.audioUrl === audioUrl); }
 
   function toggleFollow(show) {
-    const exists = isFollowed(show.feedUrl);
-    updateState((s) => {
-      const list = s.followedPodcasts ??= [];
-      if (exists) s.followedPodcasts = list.filter((p) => p.feedUrl !== show.feedUrl);
-      else list.unshift({
-        id: show.id || `pod-${Date.now()}`,
-        title: show.title,
-        author: show.author || 'Podcast',
-        category: show.category || 'Podcasts',
-        description: show.description || '',
-        imageUrl: show.imageUrl || '',
-        feedUrl: show.feedUrl,
-      });
-    });
-    if (!exists) recordRewardEvent('bookmark', { xpOverride: 10 });
-    toast(exists ? `Unfollowed ${show.title}` : `Following ${show.title}!`);
+    followToggleHelper(show);
     paint();
   }
 
   function toggleSaveEpisode(ep, show) {
-    const exists = isEpSaved(ep.audioUrl);
-    updateState((s) => {
-      const list = s.savedEpisodes ??= [];
-      if (exists) s.savedEpisodes = list.filter((e) => e.audioUrl !== ep.audioUrl);
-      else list.unshift({
-        title: ep.title,
-        showTitle: show.title,
-        audioUrl: ep.audioUrl,
-        coverUrl: show.imageUrl || '',
-        pubDate: ep.pubDate || '',
-        duration: ep.duration || '',
-        savedAt: new Date().toLocaleDateString(),
-      });
-    });
-    if (!exists) recordRewardEvent('bookmark', { xpOverride: 10 });
-    toast(exists ? 'Removed from Saved Episodes.' : 'Episode saved!');
+    saveEpisodeHelper(ep, show);
   }
 
   function logPodcastHistory(ep, showTitle, coverUrl) {
-    updateState((s) => {
-      const list = (s.podcastHistory ??= []).filter((h) => h.audioUrl !== ep.audioUrl);
-      list.unshift({
-        title: ep.title,
-        showTitle,
-        audioUrl: ep.audioUrl,
-        coverUrl: coverUrl || '',
-        duration: ep.duration || '',
-        playedAt: new Date().toLocaleString(),
-      });
-      s.podcastHistory = list.slice(0, 60);
-    });
-    recordRewardEvent('reading_minute', { amount: 1, silent: true });
+    logPodcastHistoryHelper(ep, showTitle, coverUrl);
   }
 
   function openAddPodcastRss() {
@@ -145,7 +172,6 @@ export function renderPodcastsView(root) {
         <button type="button" class="tab-btn ${podTab === 'Following' ? 'active' : ''}" data-pod-tab="Following">Following${followed.length ? ` (${followed.length})` : ''}</button>
         <button type="button" class="tab-btn ${podTab === 'Saved' ? 'active' : ''}" data-pod-tab="Saved">Saved${savedEps.length ? ` (${savedEps.length})` : ''}</button>
         <button type="button" class="tab-btn ${podTab === 'History' ? 'active' : ''}" data-pod-tab="History">History${hist.length ? ` (${hist.length})` : ''}</button>
-        <button type="button" class="btn btn-primary btn-sm" id="pod-add-rss" style="margin-left:auto;flex-shrink:0">+ Add RSS</button>
       </div>
 
       ${podTab === 'Discover' ? `
@@ -214,7 +240,7 @@ export function renderPodcastsView(root) {
       `}
     `;
 
-    root.querySelector('#pod-add-rss')?.addEventListener('click', openAddPodcastRss);
+    setTopbarAddAction(openAddPodcastRss);
     root.querySelectorAll('[data-pod-tab]').forEach((b) => {
       b.onclick = () => { podTab = b.dataset.podTab; podLimit = 30; paint(); };
     });
@@ -276,61 +302,138 @@ export function renderPodcastsView(root) {
     });
   }
 
-  async function openPodcastEpisodes(show) {
-    openModal({
-      title: show.title,
-      bodyHtml: `<div class="loading-shell">Loading episodes…</div>`,
-      onMount: async (slot) => {
-        try {
-          const xml = await fetchRssXml(show.feedUrl);
-          const eps = parseRssEpisodes(xml);
-          if (!eps.length) throw new Error('No playable episodes found.');
-          const paintEps = () => {
-            const fol = isFollowed(show.feedUrl);
-            slot.innerHTML = `
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap">
-                <p style="margin:0;font-size:13px;color:var(--muted)">${esc(show.author)} · ${eps.length} episodes</p>
-                <button type="button" class="btn ${fol ? 'btn-secondary' : 'btn-primary'} btn-sm" id="pod-ep-follow">${fol ? 'Following ✓' : '+ Follow Show'}</button>
-              </div>
-              <div class="cards-stack">
-                ${eps.map((ep, idx) => {
-                  const saved = isEpSaved(ep.audioUrl);
-                  return `
-                    <div class="settings-row">
-                      <div>
-                        <div class="settings-row-title">${esc(ep.title)}</div>
-                        <div class="settings-row-sub">${esc([ep.pubDate, ep.duration].filter(Boolean).join(' · '))}</div>
-                      </div>
-                      <div style="display:flex;gap:6px;flex-shrink:0">
-                        <button type="button" class="btn btn-secondary btn-sm" data-ep-save="${idx}">${saved ? '★' : '☆'}</button>
-                        <button type="button" class="btn btn-primary btn-sm" data-ep-idx="${idx}">▶ Play</button>
-                      </div>
-                    </div>
-                  `;
-                }).join('')}
-              </div>
-            `;
-            slot.querySelector('#pod-ep-follow').onclick = () => { toggleFollow(show); paintEps(); };
-            slot.querySelectorAll('[data-ep-save]').forEach((btn) => {
-              btn.onclick = () => { toggleSaveEpisode(eps[Number(btn.dataset.epSave)], show); paintEps(); };
-            });
-            slot.querySelectorAll('[data-ep-idx]').forEach((btn) => {
-              btn.onclick = () => {
-                const ep = eps[Number(btn.getAttribute('data-ep-idx'))];
-                playTrack({ title: ep.title, subtitle: show.title, src: ep.audioUrl, coverUrl: show.imageUrl, isLive: false, route: '#/podcasts' });
-                logPodcastHistory(ep, show.title, show.imageUrl);
-                toast(`Playing ${ep.title}`);
-              };
-            });
-          };
-          paintEps();
-        } catch (err) {
-          slot.innerHTML = `<div class="loading-shell">Could not load feed (${esc(err.message)}).</div>`;
-        }
-      },
-    });
+  function openPodcastEpisodes(show) {
+    if (!show?.feedUrl) return;
+    podcastShowCache.set(show.feedUrl, show);
+    window.location.hash = `#/podcast?feed=${encodeURIComponent(show.feedUrl)}`;
   }
   paint();
+}
+
+export function renderPodcastShowView(root, params) {
+  const feedUrl = params?.get('feed') || '';
+  const show = findPodcastByFeed(feedUrl) || {
+    title: 'Podcast Show',
+    author: 'Podcast Creator',
+    category: 'Podcasts',
+    description: '',
+    imageUrl: '',
+    feedUrl,
+  };
+  const titleEl = document.getElementById('tb-title');
+  if (titleEl) titleEl.textContent = show.title || 'Episodes';
+
+  let episodes = null;
+  let loadError = '';
+  let epFilter = '';
+
+  function paint() {
+    const fol = (getState().followedPodcasts || []).some((p) => p.feedUrl === show.feedUrl);
+    const savedSet = new Set((getState().savedEpisodes || []).map((e) => e.audioUrl));
+    const q = epFilter.trim().toLowerCase();
+    const visible = (episodes || []).filter((ep) => !q || `${ep.title} ${ep.description}`.toLowerCase().includes(q));
+
+    root.innerHTML = `
+      <div class="detail-page">
+        <section class="media-card detail-hero-card">
+          <div class="cover-box square" style="width:84px;height:84px;background:linear-gradient(135deg,var(--audio),#1f2937)">
+            <span>${esc(initialsOf(show.title))}</span>
+            ${show.imageUrl ? `<img src="${esc(show.imageUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()" />` : ''}
+          </div>
+          <div class="card-body">
+            <h2 class="card-title" style="font-size:19px;-webkit-line-clamp:3">${esc(show.title)}</h2>
+            <div class="card-author">${esc(show.author || 'Podcast Creator')}</div>
+            <div class="card-meta">${esc(show.category || 'Podcasts')}${episodes ? ` · ${episodes.length} episodes` : ''}</div>
+            ${show.description ? `<p class="card-desc" style="-webkit-line-clamp:4">${esc(show.description)}</p>` : ''}
+            <div class="card-actions">
+              <button type="button" class="btn ${fol ? 'btn-secondary' : 'btn-primary'} btn-sm" id="pod-show-follow">${fol ? 'Following ✓' : '+ Follow Show'}</button>
+            </div>
+          </div>
+        </section>
+
+        ${episodes ? `
+          <div class="search-row" style="margin-top:12px">
+            <input class="input" id="pod-ep-filter" value="${esc(epFilter)}" placeholder="Filter ${episodes.length} episodes…" aria-label="Filter episodes" />
+          </div>
+          <div class="cards-stack">
+            ${visible.length ? visible.map((ep, idx) => {
+              const saved = savedSet.has(ep.audioUrl);
+              return `
+                <article class="media-card" style="align-items:flex-start">
+                  <div class="card-body">
+                    <h3 class="card-title">${esc(ep.title)}</h3>
+                    <div class="card-meta">${esc([ep.pubDate, ep.duration].filter(Boolean).join(' · '))}</div>
+                    ${ep.description ? `<p class="card-desc">${esc(ep.description)}</p>` : ''}
+                    <div class="card-actions">
+                      <button type="button" class="btn btn-primary btn-sm" data-ep-idx="${idx}">▶ Play</button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-ep-save="${idx}">${saved ? '★ Saved' : '☆ Save'}</button>
+                    </div>
+                  </div>
+                </article>
+              `;
+            }).join('') : '<div class="loading-shell">No episodes match your filter.</div>'}
+          </div>
+        ` : loadError ? `
+          <div class="loading-shell">Could not load podcast feed (${esc(loadError)}).</div>
+        ` : `
+          <div class="loading-shell">Loading episodes…</div>
+        `}
+      </div>
+    `;
+
+    root.querySelector('#pod-show-follow')?.addEventListener('click', () => {
+      followToggleHelper(show);
+      paint();
+    });
+    root.querySelector('#pod-ep-filter')?.addEventListener('input', (e) => {
+      epFilter = e.target.value;
+      paint();
+      const el = root.querySelector('#pod-ep-filter');
+      if (el) { el.focus(); el.selectionStart = el.selectionEnd = el.value.length; }
+    });
+    root.querySelectorAll('[data-ep-save]').forEach((btn) => {
+      btn.onclick = () => {
+        saveEpisodeHelper(visible[Number(btn.dataset.epSave)], show);
+        paint();
+      };
+    });
+    root.querySelectorAll('[data-ep-idx]').forEach((btn) => {
+      btn.onclick = () => {
+        const ep = visible[Number(btn.getAttribute('data-ep-idx'))];
+        playTrack({
+          title: ep.title,
+          subtitle: show.title,
+          src: ep.audioUrl,
+          coverUrl: show.imageUrl,
+          isLive: false,
+          route: `#/podcast?feed=${encodeURIComponent(show.feedUrl)}`,
+        });
+        logPodcastHistoryHelper(ep, show.title, show.imageUrl);
+        toast(`Playing ${ep.title}`);
+      };
+    });
+  }
+
+  const mountHash = window.location.hash;
+  paint();
+  if (!feedUrl) {
+    loadError = 'Missing feed URL';
+    paint();
+    return;
+  }
+  fetchRssXml(feedUrl)
+    .then((xml) => {
+      if (!root.isConnected || window.location.hash !== mountHash) return;
+      const eps = parseRssEpisodes(xml);
+      if (!eps.length) throw new Error('No playable episodes found.');
+      episodes = eps;
+      paint();
+    })
+    .catch((err) => {
+      if (!root.isConnected || window.location.hash !== mountHash) return;
+      loadError = err.message || 'Feed unavailable';
+      paint();
+    });
 }
 
 // === SPOTIFY-STYLE LIVE RADIO (matches RadioLibraryActivity) ===
@@ -464,16 +567,16 @@ export function renderRadioView(root) {
   }
 
   function paint() {
+    setTopbarAddAction(addStation);
     root.innerHTML = '<section class="radio-library"><div class="radio-tabs">' +
       ['Discover', 'Saved', 'Search'].map((tab) => '<button class="btn ' + (tab === radioTab ? 'btn-primary' : 'btn-secondary') +
         '" type="button" data-radio-tab="' + tab + '" aria-pressed="' + (tab === radioTab) + '">' + (tab === 'Saved' ? savedLabel() : tab) + '</button>').join('') +
-      '<button class="btn btn-primary" type="button" id="radio-add">+ Add</button></div>' +
+      '</div>' +
       (radioTab === 'Discover' ? '<div class="chips-row">' + genres.map((genre) => '<button class="chip ' + (genre === radioGenre ? 'active' : '') +
         '" type="button" data-radio-genre="' + esc(genre) + '">' + esc(genre) + '</button>').join('') + '</div>' : '') +
       (radioTab === 'Search' ? '<form class="radio-search" id="radio-search"><input class="input" id="rad-q" type="search" aria-label="Search stations worldwide" placeholder="Search stations worldwide" value="' + esc(radioQuery) + '"><button class="btn btn-primary">Search</button></form>' +
         '<div class="chips-row">' + radioQuickSearches.map((term) => '<button class="chip" type="button" data-radio-quick="' + term + '">' + term + '</button>').join('') + '</div>' : '') +
       '<div id="radio-stations"></div></section>';
-    root.querySelector('#radio-add').onclick = addStation;
     root.querySelectorAll('[data-radio-tab]').forEach((button) => { button.onclick = () => { radioTab = button.dataset.radioTab; paint(); }; });
     root.querySelectorAll('[data-radio-genre]').forEach((button) => { button.onclick = () => { radioGenre = button.dataset.radioGenre; paint(); }; });
     root.querySelector('#rad-q')?.addEventListener('input', (event) => {

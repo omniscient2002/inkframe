@@ -276,7 +276,7 @@ export function renderSettingsView(root, onThemeChanged) {
         </div>
       </div>
 
-      <div class="settings-sec">Inkframe Theme (${COLOR_PRESETS.length} Android Presets)</div>
+      <div class="settings-sec">Inkframe Theme (${COLOR_PRESETS.length} Curated Studio Themes)</div>
       ${COLOR_PRESETS.map((p) => `
         <button type="button" class="settings-row ${s.colorPreset === p.id ? 'selected' : ''}" data-preset="${p.id}">
           <div>
@@ -302,7 +302,7 @@ export function renderSettingsView(root, onThemeChanged) {
         <span style="color:var(--accent);font-weight:700">Open ›</span>
       </button>
       <a class="settings-row" href="#/free-library" style="text-decoration:none;color:inherit">
-        <div><div class="settings-row-title">Free Library</div><div class="settings-row-sub">30 Free Books · 20 Free Comics · 27 Free Audiobooks</div></div>
+        <div><div class="settings-row-title">Free Library</div><div class="settings-row-sub">Books · Comics · Audiobooks · Music · Classic Cinema</div></div>
         <span style="color:var(--accent);font-weight:700">›</span>
       </a>
       <a class="settings-row" href="#/bookstore" style="text-decoration:none;color:inherit">

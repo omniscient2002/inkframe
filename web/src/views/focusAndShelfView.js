@@ -1,5 +1,12 @@
-// Deep Focus Studio (Background-safe Pomodoro + 12 Ambient Soundscapes + XP & Activity integration).
-import { activeAmbienceId, playAmbience, stopAmbience } from '../services/ambience.js';
+// Deep Focus Studio (Background-safe Pomodoro + 12 Real High-Clarity CC0 Field Recordings + Volume + XP).
+import {
+  activeAmbienceId,
+  AMBIENT_SOUNDSCAPES,
+  getAmbienceVolume,
+  playAmbience,
+  setAmbienceVolume,
+  stopAmbience,
+} from '../services/ambience.js?v=12';
 import { dayKey } from '../services/activityClock.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
 import { esc, formatClock, toast } from '../config.js';
@@ -10,21 +17,6 @@ let focusPlannedMin = 25;
 let focusRemainingSec = 25 * 60;
 let focusInterval = null;
 const focusAmbience = Symbol('Focus Studio');
-
-const AMBIENCES = [
-  { id: 'rain', label: 'Soft Rain', type: 'pink', freq: 950 },
-  { id: 'thunder', label: 'Distant Thunder', type: 'brown', freq: 210 },
-  { id: 'ocean', label: 'Ocean Waves', type: 'pink', freq: 520 },
-  { id: 'stream', label: 'Forest Stream', type: 'pink', freq: 1350 },
-  { id: 'wind', label: 'Mountain Wind', type: 'pink', freq: 740 },
-  { id: 'fireplace', label: 'Cozy Fireplace', type: 'brown', freq: 410 },
-  { id: 'night', label: 'Night Crickets', type: 'pink', freq: 1800 },
-  { id: 'cafe', label: 'Coffee Shop Murmur', type: 'brown', freq: 560 },
-  { id: 'library', label: 'Quiet Library', type: 'brown', freq: 340 },
-  { id: 'train', label: 'Night Train', type: 'brown', freq: 260 },
-  { id: 'brown', label: 'Deep Brown Noise', type: 'brown', freq: 300 },
-  { id: 'pink', label: 'Warm Pink Noise', type: 'pink', freq: 1100 },
-];
 
 export function getActiveFocusTimer() {
   if (focusEndAt <= Date.now()) return null;
@@ -62,6 +54,10 @@ export function renderFocusView(root) {
   function paint() {
     const running = focusEndAt > Date.now();
     const todayFocus = getState().activity?.focusMinutesToday || 0;
+    const currentId = activeAmbienceId();
+    const currentPreset = AMBIENT_SOUNDSCAPES.find((a) => a.id === currentId);
+    const volPct = Math.round(getAmbienceVolume() * 100);
+
     root.innerHTML = `
       <div class="focus-panel">
         <div style="font-size:12px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:1px">${running ? 'Focus Active · Runs in Background' : 'Deep Focus Timer'}</div>
@@ -76,13 +72,27 @@ export function renderFocusView(root) {
         </div>
       </div>
 
-      <div class="settings-sec">Ambient Focus Sounds (12)</div>
+      <div class="settings-sec" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <span>Real Ambient Soundscapes (12 · CC0 Studio Recordings)</span>
+        ${currentPreset ? `<button type="button" class="btn btn-secondary btn-sm" id="fc-stop-amb">Stop</button>` : ''}
+      </div>
+
+      <div class="ambience-vol-row">
+        <span>🔊 Volume</span>
+        <input type="range" id="fc-amb-vol" min="5" max="100" value="${volPct}" aria-label="Ambient sound volume" />
+        <span id="fc-amb-vol-val">${volPct}%</span>
+      </div>
+
       <div class="ambience-grid">
-        ${AMBIENCES.map((a) => `
-          <button type="button" class="ambience-card ${activeAmbienceId() === a.id ? 'active' : ''}" data-amb="${a.id}">
-            ${activeAmbienceId() === a.id ? '🔊 ' : '○ '}${esc(a.label)}
-          </button>
-        `).join('')}
+        ${AMBIENT_SOUNDSCAPES.map((a) => {
+          const isOn = currentId === a.id;
+          return `
+            <button type="button" class="ambience-card ${isOn ? 'active' : ''}" data-amb="${a.id}" aria-pressed="${isOn}">
+              <span class="amb-title">${isOn ? '🔊 ' : '○ '}${esc(a.label)}</span>
+              <small class="amb-sub">${esc(a.subtitle)}</small>
+            </button>
+          `;
+        }).join('')}
       </div>
     `;
 
@@ -117,6 +127,13 @@ export function renderFocusView(root) {
     root.querySelector('#fc-reset')?.addEventListener('click', () => {
       clearInterval(focusInterval); focusInterval = null; focusEndAt = 0; focusRemainingSec = focusPlannedMin * 60; paint();
     });
+    root.querySelector('#fc-stop-amb')?.addEventListener('click', () => { stopAmbience(); paint(); });
+    root.querySelector('#fc-amb-vol')?.addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      setAmbienceVolume(v / 100);
+      const lbl = root.querySelector('#fc-amb-vol-val');
+      if (lbl) lbl.textContent = `${v}%`;
+    });
     root.querySelectorAll('[data-fc-min]').forEach((b) => {
       b.onclick = () => {
         clearInterval(focusInterval); focusInterval = null; focusEndAt = 0;
@@ -127,7 +144,7 @@ export function renderFocusView(root) {
     });
     root.querySelectorAll('[data-amb]').forEach((b) => {
       b.onclick = () => {
-        const preset = AMBIENCES.find((x) => x.id === b.getAttribute('data-amb'));
+        const preset = AMBIENT_SOUNDSCAPES.find((x) => x.id === b.getAttribute('data-amb'));
         if (preset) toggleAmbience(preset);
         paint();
       };

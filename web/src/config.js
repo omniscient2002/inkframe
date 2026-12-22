@@ -74,14 +74,23 @@ export function toast(message, durationMs = 2600) {
 
 let cleanupModal;
 
-export function openModal({ title, bodyHtml, wide = false, sheet = false, onMount = null, onClose = null }) {
+export function openModal({ title, bodyHtml, wide = false, sheet = false, fullscreen = false, onMount = null, onClose = null }) {
   const root = document.getElementById('modal-root');
   if (!root) return;
   cleanupModal?.();
   cleanupModal = onClose;
   root.classList.remove('hidden');
-  root.classList.toggle('modal-sheet', sheet);
-  root.innerHTML = `
+  root.classList.toggle('modal-sheet', Boolean(sheet && !fullscreen));
+  root.classList.toggle('modal-fullscreen', Boolean(fullscreen));
+  root.innerHTML = fullscreen ? `
+    <div class="modal-card modal-page">
+      <div class="modal-head modal-page-head">
+        <button type="button" class="ink-icon-btn surface" id="modal-close-btn" aria-label="Go back">‹</button>
+        <h3>${esc(title)}</h3>
+      </div>
+      <div class="modal-body" id="modal-body-slot">${bodyHtml}</div>
+    </div>
+  ` : `
     <div class="modal-card ${wide ? 'reader-wide' : ''}">
       <div class="modal-head">
         <h3>${esc(title)}</h3>
@@ -92,7 +101,7 @@ export function openModal({ title, bodyHtml, wide = false, sheet = false, onMoun
   `;
   const close = () => closeModal();
   root.querySelector('#modal-close-btn')?.addEventListener('click', close);
-  root.onclick = (e) => { if (e.target === root) close(); };
+  root.onclick = (e) => { if (!fullscreen && e.target === root) close(); };
   if (onMount) onMount(root.querySelector('#modal-body-slot'), close);
 }
 
@@ -103,5 +112,6 @@ export function closeModal() {
   cleanupModal = null;
   cleanup?.();
   root.classList.add('hidden');
+  root.classList.remove('modal-sheet', 'modal-fullscreen');
   root.innerHTML = '';
 }
