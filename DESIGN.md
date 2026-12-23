@@ -54,6 +54,7 @@ Each theme defines 7 category signature hues (Comics, Books, Audio/Podcasts, Mus
 ## 5. Anti-Slop Audit Checklist (Run on Every Screen)
 
 - [ ] Zero raw emojis in buttons, tabs, headers, or nav chrome
+- [ ] Zero virtual coins, gems, or wallets — clean **Inkframe Pro**, **Digital Bookstore**, and **Direct Creator Patronage** only
 - [ ] Zero OS-specific keycap glyphs (`⌘`, `⌥`)
 - [ ] Zero user-facing dev jargon, server URL editors, or exposed partner/affiliate IDs
 - [ ] Every control (`Collections`, `Sort`, selects, pills) inherits active theme tokens across all 5 themes

@@ -10,7 +10,7 @@ import { openQuoteCardStudio } from '../components/quoteCardStudio.js';
 import { buildAvatarSvgDataUrl, openAvatarStudio, syncMyAvatarToServer } from '../components/avatarStudio.js?v=23';
 import { getAuthSession, openAuthModal, refreshSessionQuietly, signOutAccount } from '../components/authModal.js?v=23';
 import { openDirectChat, openMessagesInbox } from '../components/messagesModal.js?v=23';
-import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=23';
+import { openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=25';
 import { getState, localShelfFiles, setAppearance, updateState } from '../state.js?v=3';
 import { COLOR_PRESETS, CUSTOM_ACCENT_SWATCHES } from '../theme.js?v=23';
 
@@ -254,8 +254,7 @@ export function renderProfileView(root) {
 
         <div class="ig-highlights-row">
           <a class="ig-highlight-pill" href="#/activity?tab=achievements"><span>${iconSvg('trophy', 17)}</span><small>${rw.unlockedCount}/${rw.totalAchievements}</small></a>
-          <button type="button" class="ig-highlight-pill" id="prof-wallet-btn"><span>${iconSvg('coins', 17)}</span><small>${growth.coins}</small></button>
-          <a class="ig-highlight-pill ${growth.proActive ? 'pro-lit' : ''}" href="#/pro"><span>${iconSvg('crown', 17)}</span><small>${growth.proActive ? 'Pro' : 'Pro'}</small></a>
+          <a class="ig-highlight-pill ${growth.proActive ? 'pro-lit' : ''}" href="#/pro"><span>${iconSvg('crown', 17)}</span><small>${growth.proActive ? 'Pro Active' : 'Pro'}</small></a>
           <button type="button" class="ig-highlight-pill" id="prof-qc-btn"><span>${iconSvg('sparkles', 17)}</span><small>Quote</small></button>
           <button type="button" class="ig-highlight-pill" id="prof-ref-btn"><span>${iconSvg('userPlus', 17)}</span><small>Invite</small></button>
         </div>
@@ -323,7 +322,6 @@ export function renderProfileView(root) {
       };
     });
 
-    root.querySelector('#prof-wallet-btn')?.addEventListener('click', () => openCoinTopUpModal(paint));
     root.querySelector('#prof-ref-btn')?.addEventListener('click', () => openReferralModal(paint));
     root.querySelector('#prof-qc-btn')?.addEventListener('click', () => {
       const latestNote = (getState().notes || [])[0];
@@ -566,7 +564,7 @@ export function renderSettingsView(root, onThemeChanged) {
 
       <div class="settings-sec">Library &amp; Sync</div>
       <a class="settings-row" href="#/pro" style="text-decoration:none;color:inherit">
-        <div><div class="settings-row-title">Inkframe Pro &amp; Coins</div><div class="settings-row-sub">Membership, coins &amp; friend invites</div></div>
+        <div><div class="settings-row-title">Inkframe Pro</div><div class="settings-row-sub">Membership, cloud sync &amp; Indie Originals</div></div>
         <span style="color:var(--accent);display:grid;place-items:center">${iconSvg('chevron', 16)}</span>
       </a>
       <button type="button" class="settings-row" id="set-personalize-btn">

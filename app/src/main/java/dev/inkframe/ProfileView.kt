@@ -151,7 +151,6 @@ internal class ProfileView(
             addView(context.homeText("${rank.xp} XP · $shields shields", 12f, HomeStyle.accent, "sans-serif-medium"))
         }
         content.addView(rankStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(10) })
-        val coins = InkGrowthEngine.coins(context)
         val proActive = InkGrowthEngine.isProActive(context)
         val refCode = InkGrowthEngine.deriveReferralCode(handle.ifBlank { name })
         val growthStrip = LinearLayout(context).apply {
@@ -163,13 +162,13 @@ internal class ProfileView(
                     if (InkGrowthEngine.isProActive(context)) {
                         AlertDialog.Builder(context)
                             .setTitle("Inkframe Pro Active")
-                            .setMessage("Your 14-day Pro trial is active with unlimited Cloud Sync, all 5 studio themes, 3 Streak Shields, and Creator Coins.")
+                            .setMessage("Your 14-day Pro trial is active with unlimited Cloud Sync, full Indie Originals access, 3 Streak Shields, and all 5 studio themes.")
                             .setPositiveButton("OK", null)
                             .show()
                     } else {
                         AlertDialog.Builder(context)
                             .setTitle("Inkframe Pro (14-Day Free Trial)")
-                            .setMessage("Unlock Cloud Sync, +50 Monthly Creator Coins, 3 Streak Shields & all 5 studio themes.\n\nWeb-direct pricing: ₹99/mo (₹799/yr) · \$4.99/mo (\$39.99/yr).")
+                            .setMessage("Unlock Cloud Sync, full Indie Originals access, 3 Streak Shields & all 5 studio themes.\n\nDirect web pricing: ₹99/mo (₹799/yr) · \$4.99/mo (\$39.99/yr).")
                             .setPositiveButton("Start 14-Day Trial") { _, _ ->
                                 InkGrowthEngine.activateProTrial(context)
                                 render(entries)
@@ -179,16 +178,16 @@ internal class ProfileView(
                     }
                 }
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(context.homeText("$coins coins · Invite", 12.5f, HomeStyle.ink, "sans-serif-medium").apply {
+            addView(context.homeText("Invite Friends", 12.5f, HomeStyle.ink, "sans-serif-medium").apply {
                 setOnClickListener {
                     val invited = InkGrowthEngine.referredCount(context)
                     AlertDialog.Builder(context)
-                        .setTitle("Wallet & Friend Referrals")
-                        .setMessage("Wallet Balance: $coins Inkframe Coins (80% of chapter unlocks & 90% of tips go directly to Indie Creators).\n\nYour Referral Code: $refCode\nInvited Friends: $invited / 5 toward a Free 30-Day Pro Pass!")
+                        .setTitle("Invite Friends")
+                        .setMessage("Share your invite code for +7 free days of Inkframe Pro & +1 Streak Shield for both of you.\n\nYour Referral Code: $refCode\nInvited Friends: $invited / 5 toward a Free 30-Day Pro Pass.")
                         .setPositiveButton("Share Code") { _, _ ->
                             val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(android.content.Intent.EXTRA_TEXT, "Join me on Inkframe — use my referral code $refCode for +200 XP, +25 Coins & +1 Streak Shield!")
+                                putExtra(android.content.Intent.EXTRA_TEXT, "Join me on Inkframe — use my invite code $refCode for +7 free days of Inkframe Pro & +1 Streak Shield.")
                             }
                             runCatching { context.startActivity(android.content.Intent.createChooser(send, "Invite Friend")) }
                         }

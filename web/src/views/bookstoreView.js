@@ -3,8 +3,8 @@ import { CATALOGS } from '../../data/catalogs.js';
 import { esc, initialsOf, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=23';
 import { buildDigitalOffers, fetchCreatorCatalog, searchStoreLive, trackReferralClick } from '../services/api.js?v=3';
-import { getGrowthSnapshot, spendCoins } from '../services/growthEngine.js';
-import { openCoinTopUpModal, openCreatorStudioModal, openIndieWorkReaderModal } from './proAndCreatorView.js?v=23';
+import { getGrowthSnapshot } from '../services/growthEngine.js';
+import { openCreatorStudioModal, openIndieWorkReaderModal } from './proAndCreatorView.js?v=25';
 import { getState, isWishlisted, toggleWishlist, updateState } from '../state.js?v=3';
 
 let activeTab = 'book';
@@ -116,7 +116,6 @@ export function renderBookstoreView(root, params) {
       <div class="ribbon-note" style="flex-wrap:wrap;gap:6px">
         <span style="display:inline-flex;align-items:center;gap:6px">${iconSvg('store', 14)} Digital Bookstore · ${s.region === 'IN' ? 'India' : 'Global'}</span>
         <div style="display:flex;flex-wrap:wrap;gap:6px">
-          <button type="button" class="btn btn-primary btn-sm" id="bs-coins-btn">${iconSvg('coins', 14)}<span>${growth.coins} Coins</span></button>
           <button type="button" class="btn btn-secondary btn-sm" id="bs-studio-btn">${iconSvg('edit', 14)}<span>Creator Studio</span></button>
           <button type="button" class="btn btn-secondary btn-sm" id="bs-region-toggle">${s.region === 'IN' ? 'Global' : 'India'}</button>
           <a class="btn btn-secondary btn-sm" href="#/free-library">${iconSvg('globe', 14)}<span>Free Library</span></a>
@@ -135,8 +134,8 @@ export function renderBookstoreView(root, params) {
         <div class="pro-hero-card" style="margin-bottom:14px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
             <div>
-              <div class="pro-eyebrow" style="display:inline-flex;align-items:center;gap:5px">${iconSvg('sparkles', 13)} INDIE ORIGINALS · 85% CREATOR PAYOUT</div>
-              <div style="font-size:13px;color:var(--muted);margin-top:4px">Chapter 1 is always free. Unlock early chapters, sponsor a Club Bundle, or publish your own series.</div>
+              <div class="pro-eyebrow" style="display:inline-flex;align-items:center;gap:5px">${iconSvg('sparkles', 13)} INDIE ORIGINALS · INCLUDED WITH INKFRAME PRO</div>
+              <div style="font-size:13px;color:var(--muted);margin-top:4px">Chapter 1 is always free. Full series included with Inkframe Pro, or support authors directly (85% creator payout).</div>
             </div>
             <button type="button" class="btn btn-primary btn-sm" id="bs-orig-publish">${iconSvg('plus', 14)}<span>Publish</span></button>
           </div>
@@ -145,8 +144,7 @@ export function renderBookstoreView(root, params) {
           ${creatorLoading && !list.length ? '<div class="loading-shell">Loading Indie Originals…</div>' : list.map((work, idx) => {
             const chapters = work.chapters || [];
             const lockedCh = chapters.find((c) => !c.unlocked && c.coinCost > 0 && !growth.unlockedChapters[`${work.id}:${c.id}`]);
-            const bundleCost = Math.max(20, Math.round((lockedCh?.coinCost || 10) * 4));
-            const badge = work.publishedByMe ? 'Your Original' : lockedCh ? `Ch. 1 Free · Early Access ${lockedCh.coinCost} coins` : 'All Chapters Unlocked';
+            const badge = work.publishedByMe ? 'Your Original' : (growth.proActive || !lockedCh) ? 'Included with Pro' : 'Ch. 1 Free · Full Series with Pro';
             return `
               <article class="media-card">
                 <div class="cover-box" style="background:linear-gradient(135deg,${esc(work.accentColor || '#1D4D3A')},#111827)">
@@ -155,11 +153,11 @@ export function renderBookstoreView(root, params) {
                 <div class="card-body">
                   <h3 class="card-title">${esc(work.title)}</h3>
                   <div class="card-author">${esc(work.author)} · ${esc(work.genre)}</div>
-                  <div class="card-meta tabular">${esc(badge)} · ${Number(work.reads || 0).toLocaleString()} reads · ${work.tipsCoins || 0} tips</div>
+                  <div class="card-meta tabular">${esc(badge)} · ${Number(work.reads || 0).toLocaleString()} reads</div>
                   <p class="card-desc">${esc(work.synopsis)}</p>
                   <div class="card-actions">
-                    <button type="button" class="btn btn-primary btn-sm" data-orig-read="${idx}">${iconSvg('book', 14)}<span>Read / Unlock</span></button>
-                    <button type="button" class="btn btn-secondary btn-sm" data-orig-bundle="${idx}" data-bundle-cost="${bundleCost}">${iconSvg('users', 14)}<span>Club Bundle (${bundleCost})</span></button>
+                    <button type="button" class="btn btn-primary btn-sm" data-orig-read="${idx}">${iconSvg('book', 14)}<span>${growth.proActive || !lockedCh ? 'Read Series' : 'Read Ch. 1 Free'}</span></button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-orig-bundle="${idx}">${iconSvg('users', 14)}<span>Share to Club</span></button>
                     <span class="indie-rev-pill">85% Creator Payout</span>
                   </div>
                 </div>
@@ -230,7 +228,6 @@ export function renderBookstoreView(root, params) {
       `}
     `;
 
-    root.querySelector('#bs-coins-btn')?.addEventListener('click', () => openCoinTopUpModal());
     const openStudio = () => openCreatorStudioModal();
     root.querySelector('#bs-studio-btn')?.addEventListener('click', openStudio);
     root.querySelector('#bs-orig-publish')?.addEventListener('click', openStudio);
@@ -252,29 +249,24 @@ export function renderBookstoreView(root, params) {
     root.querySelectorAll('[data-orig-bundle]').forEach((b) => {
       b.onclick = () => {
         const w = list[Number(b.getAttribute('data-orig-bundle'))];
-        const cost = Number(b.getAttribute('data-bundle-cost')) || 40;
         if (!w) return;
-        const res = spendCoins(cost, `Club Bundle: ${w.title} (5 copies)`);
-        if (!res.ok) {
-          toast(`Need ${cost} coins for a 5-copy Club Bundle.`);
-          return;
-        }
         const bundleCode = `CLUB-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-        toast(`Club Bundle ready! Share code ${bundleCode}`);
+        const shareUrl = `${window.location.origin}/#/original?id=${encodeURIComponent(w.id)}&club=${bundleCode}`;
+        navigator.clipboard?.writeText(shareUrl).catch(() => {});
+        toast(`Club reading link copied: ${bundleCode}`);
         openModal({
-          title: 'Club Bundle Sponsored',
+          title: 'Start a Club Read',
           bodyHtml: `
-            <p class="ereader-note" style="margin-bottom:12px">You sponsored <strong>5 digital copies</strong> of <strong>${esc(w.title)}</strong> (20% Club discount · 85% goes directly to ${esc(w.author)}).</p>
-            <div class="ref-code-box"><strong>${esc(bundleCode)}</strong><button type="button" class="btn btn-primary btn-sm" id="cb-copy">Copy Code</button></div>
+            <p class="ereader-note" style="margin-bottom:12px">Invite your reading club to read <strong>${esc(w.title)}</strong> by ${esc(w.author)} together. Chapter 1 is free for everyone.</p>
+            <div class="ref-code-box"><strong>${esc(bundleCode)}</strong><button type="button" class="btn btn-primary btn-sm" id="cb-copy">Copy Link</button></div>
           `,
           onMount(slot) {
             slot.querySelector('#cb-copy').onclick = () => {
-              navigator.clipboard?.writeText(bundleCode).catch(() => {});
-              toast(`Copied ${bundleCode}`);
+              navigator.clipboard?.writeText(shareUrl).catch(() => {});
+              toast('Club reading link copied.');
             };
           },
         });
-        paint();
       };
     });
     root.querySelector('#bs-region-toggle')?.addEventListener('click', () => {

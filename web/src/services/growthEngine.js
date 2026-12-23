@@ -1,8 +1,7 @@
-// Inkframe Growth, Monetization, Coin Wallet, Pro Membership & Onboarding Engine.
-// Transparent, zero-dark-pattern founder economics:
-// - Welcome Coins + Earn Free Coins via Daily Sweep Chests & Referrals
-// - 80% Creator / 20% Platform Indie Originals split (90% on Creator Tips)
-// - Web-Direct Inkframe Pro pricing (India ₹99/mo · ₹799/yr | Global $4.99/mo · $39.99/yr)
+// Inkframe Growth & Membership Engine — transparent editorial monetization (zero virtual coins).
+// - Free Library, Community & Daily Reading always free
+// - Inkframe Pro (Monthly / Annual / Lifetime + Gift Pass) includes all Indie Originals & Auto Kobo KEPUB Sync
+// - Substack/Bandcamp-style direct creator patronage (85% creator payout / 90% direct tips)
 import { getState, setAppearance, updateState } from '../state.js?v=3';
 import { recordRewardEvent, showRewardToast } from './rewardsEngine.js';
 
@@ -43,9 +42,9 @@ export function createGiftPassCode() {
 }
 
 export const REFERRAL_MILESTONES = [
-  { target: 1, title: 'Community Ambassador', reward: 'Ambassador Badge + 200 XP + 1 Streak Shield' },
-  { target: 3, title: 'Patron Circle', reward: '+50 Inkframe Coins & Pro Theme Preview' },
-  { target: 5, title: 'Founding Luminary', reward: '30-Day Inkframe Pro Pass (Free)' },
+  { target: 1, title: 'Reader Ambassador', reward: '+7 Days Inkframe Pro & +1 Streak Shield' },
+  { target: 3, title: 'Patron Circle', reward: '+14 Days Inkframe Pro & Priority Sync' },
+  { target: 5, title: 'Founding Luminary', reward: '30-Day Inkframe Pro Pass' },
 ];
 
 export function ensureGrowth(state) {
@@ -134,25 +133,18 @@ export function markChapterUnlockedLocal(workId, chapterId) {
 }
 
 export function activateProTrial(plan = 'annual') {
-  let awardedBonus = false;
   updateState((s) => {
     const g = ensureGrowth(s);
     g.pro.active = true;
     g.pro.plan = plan;
     g.pro.trialStartedAt = Date.now();
-    g.pro.expiresAt = Date.now() + 14 * 86_400_000;
-    if (!g.pro.bonusClaimed) {
-      g.pro.bonusClaimed = true;
-      g.coins += 50;
-      g.coinHistory.unshift({ delta: 50, reason: 'Inkframe Pro Trial Welcome Coins', at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
-      awardedBonus = true;
-    }
+    g.pro.expiresAt = plan === 'lifetime' ? Date.now() + 36500 * 86_400_000 : Date.now() + 14 * 86_400_000;
     if (s.rewards) s.rewards.streakShields = Math.max(3, s.rewards.streakShields || 1);
   });
   showRewardToast({
-    badge: '👑',
-    title: 'Inkframe Pro Trial Active (14 Days)',
-    detail: awardedBonus ? '+50 Bonus Coins & 3 Streak Shields unlocked!' : 'All Pro perks enabled.',
+    badge: 'Pro',
+    title: plan === 'lifetime' ? 'Inkframe Pro Lifetime Active' : 'Inkframe Pro Trial Active (14 Days)',
+    detail: 'Full Indie Originals access, Auto Kobo KEPUB Sync & 3 Streak Shields unlocked.',
     celebration: true,
   });
   return getGrowthSnapshot();
@@ -175,10 +167,6 @@ export function saveOnboardingPlan({ formats = [], goalMinutes = 15, vibe = '' }
     const g = ensureGrowth(s);
     g.onboarding = { completed: true, formats: [...formats], goalMinutes: cleanGoal, vibe };
     s.activity.dailyGoalMinutes = cleanGoal;
-    if (firstTime) {
-      g.coins += 50;
-      g.coinHistory.unshift({ delta: 50, reason: 'Personalized Reading Plan Bonus', at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
-    }
   });
   if (vibe && ['MONOCHROME', 'PAPER_ORCHARD', 'BOTANICAL_SAGE', 'KYOTO_KINTSUGI', 'MIDNIGHT_INDIGO'].includes(vibe)) {
     setAppearance({ colorPreset: vibe, themeMode: 'system', customAccent: '', customHeading: '', ...(vibe === 'KYOTO_KINTSUGI' || vibe === 'MIDNIGHT_INDIGO' ? { oledBlack: false } : {}) });
@@ -186,9 +174,9 @@ export function saveOnboardingPlan({ formats = [], goalMinutes = 15, vibe = '' }
   if (firstTime) {
     recordRewardEvent('onboarding_plan', { xpOverride: 50, silent: true });
     showRewardToast({
-      badge: '🧭',
-      title: 'Reading Plan Created!',
-      detail: '+50 Welcome Coins added to your wallet',
+      badge: 'Plan',
+      title: 'Reading Plan Ready',
+      detail: `Daily goal set to ${cleanGoal} min with your curated shelves.`,
       xp: 50,
       celebration: true,
     });
@@ -196,33 +184,30 @@ export function saveOnboardingPlan({ formats = [], goalMinutes = 15, vibe = '' }
   return { firstTime, snapshot: getGrowthSnapshot() };
 }
 
-export function applyReferralRewardsLocal({ code, bonusXp = 200, bonusCoins = 25, bonusShields = 1, referredCount = 1 }) {
+export function applyReferralRewardsLocal({ code, bonusXp = 200, bonusShields = 1, referredCount = 1 }) {
   updateState((s) => {
     const g = ensureGrowth(s);
     if (code && !g.referrals.claimedCodes.includes(code)) {
       g.referrals.claimedCodes.push(code);
     }
     g.referrals.referredCount = Math.max(g.referrals.referredCount || 0, Number(referredCount) || 1);
-    if (bonusCoins > 0) {
-      g.coins += bonusCoins;
-      g.coinHistory.unshift({ delta: bonusCoins, reason: `Referral Bonus (${code || 'Friend'})`, at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
-    }
     if (s.rewards && bonusShields > 0) {
       s.rewards.streakShields = Math.min(5, (s.rewards.streakShields || 1) + bonusShields);
     }
-    if (g.referrals.referredCount >= 5 && !g.pro.active) {
-      g.pro.active = true;
-      g.pro.plan = 'referral-pass';
-      g.pro.expiresAt = Date.now() + 30 * 86_400_000;
-    }
+    const now = Date.now();
+    const baseExp = g.pro.active && g.pro.expiresAt > now ? g.pro.expiresAt : now;
+    const bonusDays = g.referrals.referredCount >= 5 ? 30 : 7;
+    g.pro.active = true;
+    g.pro.plan = 'referral-pass';
+    g.pro.expiresAt = Math.max(g.pro.expiresAt || 0, baseExp + bonusDays * 86_400_000);
   });
   if (bonusXp > 0) {
     recordRewardEvent('referral_claim', { xpOverride: bonusXp, silent: true });
   }
   showRewardToast({
-    badge: '🤝',
-    title: 'Referral Reward Unlocked!',
-    detail: `+${bonusCoins} Coins & +${bonusShields} Streak Shield`,
+    badge: 'Pro',
+    title: 'Referral Reward Unlocked',
+    detail: `+7 Days Inkframe Pro & +${bonusShields} Streak Shield added.`,
     xp: bonusXp,
     celebration: true,
   });

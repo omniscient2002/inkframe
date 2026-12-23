@@ -584,13 +584,13 @@ export function claimDailySweepChest(now = new Date()) {
     window.dispatchEvent(new CustomEvent('inkframe-chest-unwrapped', { detail: { bonusXp, coins: 15 } }));
   }
   showRewardToast({
-    badge: '🎁',
-    title: 'Daily Chest Unwrapped! (+15 Coins)',
+    badge: 'Reward',
+    title: 'Daily Reward Unlocked',
     detail: perkLabel,
     xp: bonusXp,
     celebration: true,
   });
-  return { bonusXp, perkLabel, bonusCoins: 15 };
+  return { bonusXp, perkLabel };
 }
 
 if (typeof window !== 'undefined' && !window.__inkframeRewardsMinuteHooked) {

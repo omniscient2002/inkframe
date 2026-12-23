@@ -120,12 +120,12 @@ export function openPersonalizePlanModal(onSaved) {
               <div class="pro-eyebrow">YOUR PERSONALIZED INKFRAME PLAN</div>
               <h3 style="margin:6px 0 8px;font-size:20px">${chosenGoal} min/day · ~${estBooksYr} titles/year</h3>
               <p style="margin:0 0 12px;font-size:13.5px;color:var(--muted)">
-                Your daily goal, Starter Streak Shield, and ${fresh.coins} Inkframe Coins are ready!
+                Your daily goal, Starter Streak Shield, and curated reading shelves are ready.
               </p>
               <div class="pro-perks-mini">
-                <span>✓ Daily Goal set to ${chosenGoal} min</span>
-                <span>✓ ${[...chosenFormats].length} favorite media hubs curated</span>
-                <span>✓ Wallet balance: 🪙 ${fresh.coins} Coins</span>
+                <span>Daily Goal set to ${chosenGoal} min</span>
+                <span>${[...chosenFormats].length} favorite media hubs curated</span>
+                <span>Includes Starter Streak Shield</span>
               </div>
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px">
@@ -151,64 +151,11 @@ export function openPersonalizePlanModal(onSaved) {
 
 export function openCoinTopUpModal() {
   closeModal();
-  window.location.hash = '#/wallet';
+  window.location.hash = '#/pro';
 }
 
 export function renderCoinWalletView(root) {
-  function paint() {
-    const snap = getGrowthSnapshot();
-    root.innerHTML = `
-      <div class="detail-page">
-        <div class="pro-hero-card" style="margin-bottom:14px">
-          <div class="pro-eyebrow">TRANSPARENT CREATOR WALLET</div>
-          <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-top:4px">
-            <strong style="font-size:30px">🪙 ${snap.coins} Coins</strong>
-            <button type="button" class="btn btn-secondary btn-sm" id="cw-region">${snap.region === 'IN' ? 'India (₹)' : 'Global ($)'} ⇄</button>
-          </div>
-          <p style="margin:6px 0 0;font-size:13px;color:var(--muted)">
-            80% of every chapter unlock and 90% of every tip goes directly to the indie creator. Earn free Coins daily from Sweep Chests (+15) &amp; Friend Referrals (+25)!
-          </p>
-        </div>
-
-        <h2 style="margin:12px 0 8px;font-size:17px">Instant Top-Up Preview (0% Store Fee Web Direct)</h2>
-        <div class="cards-stack" style="margin-bottom:14px">
-          ${snap.pricing.coinPacks.map((pk) => `
-            <div class="settings-row ${pk.popular ? 'selected' : ''}">
-              <div>
-                <div class="settings-row-title">${esc(pk.label)} · ${pk.coins + pk.bonus} Coins ${pk.popular ? '<span class="pro-tag">Popular</span>' : ''}</div>
-                <div class="settings-row-sub">${esc(pk.note)}</div>
-              </div>
-              <button type="button" class="btn btn-primary btn-sm" data-buy-pack="${pk.id}" data-pack-coins="${pk.coins + pk.bonus}" data-pack-label="${esc(pk.label)}">${esc(pk.price)}</button>
-            </div>
-          `).join('')}
-        </div>
-
-        <h2 style="margin:12px 0 8px;font-size:17px">Recent Coin Activity</h2>
-        <div class="cards-stack">
-          ${snap.coinHistory.map((h) => `
-            <div class="coin-ledger-row">
-              <span>${esc(h.reason)} <small style="color:var(--muted)">· ${esc(h.at)}</small></span>
-              <strong style="color:${h.delta >= 0 ? 'var(--accent)' : 'var(--muted)'}">${h.delta >= 0 ? `+${h.delta}` : h.delta} 🪙</strong>
-            </div>
-          `).join('')}
-        </div>
-      </div>
-    `;
-    root.querySelector('#cw-region').onclick = () => {
-      updateState((st) => { st.region = st.region === 'IN' ? 'US' : 'IN'; });
-      paint();
-    };
-    root.querySelectorAll('[data-buy-pack]').forEach((b) => {
-      b.onclick = () => {
-        const coins = Number(b.getAttribute('data-pack-coins'));
-        const label = b.getAttribute('data-pack-label');
-        addCoins(coins, `Preview Top-Up: ${label}`);
-        toast(`Added +${coins} Coins to your wallet! (Demo preview checkout)`);
-        paint();
-      };
-    });
-  }
-  paint();
+  renderProView(root);
 }
 
 export function openReferralModal() {
@@ -234,7 +181,7 @@ export function renderReferralsView(root) {
         <div class="pro-hero-card" style="margin-bottom:14px">
           <div class="pro-eyebrow">TWO-SIDED READER REFERRAL</div>
           <p style="margin:6px 0 10px;font-size:13.5px;color:var(--muted)">
-            Share your personal invite code. Both you and your friend unlock <strong>+200 XP, +25 Coins &amp; +1 Streak Shield</strong> immediately!
+            Share your personal invite code. Both you and your friend unlock <strong>+7 Free Days of Inkframe Pro &amp; +1 Streak Shield</strong> immediately.
           </p>
           <div class="ref-code-box">
             <strong id="ref-my-code">${esc(code)}</strong>
@@ -323,7 +270,7 @@ export function renderProView(root) {
           </div>
           <h1 style="margin:8px 0 6px;font-size:26px;font-family:var(--font-heading);letter-spacing:-0.025em">Read deeper. Sync everywhere.</h1>
           <p style="margin:0 0 14px;font-size:13.5px;color:var(--muted)">
-            Your library, Free Classics, Daily Reading &amp; Community are always free. Pro unlocks automatic Kobo KEPUB sync, cloud shelves, bonus coins, and studio craft.
+            Your library, Free Classics, Daily Reading &amp; Community are always free. Pro unlocks automatic Kobo KEPUB sync, full Indie Originals access, cloud shelves, and studio craft.
           </p>
           ${snap.proActive ? `
             <div class="pro-active-banner">
@@ -340,7 +287,7 @@ export function renderProView(root) {
               <div class="tabular" style="font-size:28px;font-family:var(--font-heading);font-weight:var(--weight-heading)">${esc(priceLine)}</div>
               <div style="font-size:12px;color:var(--accent);font-weight:600;margin-top:2px">${billing === 'lifetime' ? 'Pay once · Keep Inkframe Pro forever' : esc(p.savingsBadge)}</div>
             </div>
-            <button type="button" class="btn btn-primary" id="pro-start-trial" style="width:100%">${billing === 'lifetime' ? 'Activate Lifetime Preview (+100 Bonus Coins)' : 'Start 14-Day Free Trial (+50 Bonus Coins)'}</button>
+            <button type="button" class="btn btn-primary" id="pro-start-trial" style="width:100%">${billing === 'lifetime' ? 'Activate Lifetime Studio' : 'Start 14-Day Free Trial'}</button>
           `}
         </div>
 
@@ -351,11 +298,11 @@ export function renderProView(root) {
           <div class="pro-compare-head" style="text-align:center;color:var(--accent)">Pro</div>
           ${[
             ['Library, Free Classics & Community', 'Included', 'Included'],
+            ['All Indie Originals Included', 'Ch. 1 Free', 'Full Access'],
             ['Automatic Kobo KEPUB & Kindle Sync', 'Manual', 'Auto'],
-            ['Monthly Creator Coins', '—', '+60 / mo'],
             ['Streak Shields', '1', '3'],
             ['Studio Themes & Pure Black OLED', 'All 5', 'All 5 + Custom'],
-            ['Club Bundle Discounts', '—', '20% Off'],
+            ['Priority Cloud Sync & Archive', '—', 'Included'],
           ].map(([feat, freeVal, proVal]) => `
             <div>${feat}</div>
             <div class="pro-compare-free">${freeVal}</div>
@@ -373,16 +320,12 @@ export function renderProView(root) {
 
         <h2 style="margin:16px 0 8px;font-size:17px">Creator &amp; Growth</h2>
         <div class="cards-stack">
-          <a class="settings-row" href="#/wallet" style="text-decoration:none;color:inherit">
-            <div><div class="settings-row-title">Coin Wallet (${snap.coins} Coins)</div><div class="settings-row-sub">Top up or review your coin ledger</div></div>
-            <span style="color:var(--accent);display:grid;place-items:center">${iconSvg('chevron', 16)}</span>
-          </a>
           <a class="settings-row" href="#/referrals" style="text-decoration:none;color:inherit">
-            <div><div class="settings-row-title">Invite Friends (Earn 30-Day Pro Free)</div><div class="settings-row-sub">Your code: ${esc(snap.referralCode)} · ${snap.referredCount}/5 invited</div></div>
+            <div><div class="settings-row-title">Invite Friends (Earn Free Pro Days)</div><div class="settings-row-sub">Your code: ${esc(snap.referralCode)} · ${snap.referredCount}/5 invited</div></div>
             <span style="color:var(--accent);display:grid;place-items:center">${iconSvg('chevron', 16)}</span>
           </a>
           <a class="settings-row" href="#/bookstore?tab=originals" style="text-decoration:none;color:inherit">
-            <div><div class="settings-row-title">Indie Originals &amp; Creator Studio</div><div class="settings-row-sub">Read indie chapters or publish your own series (85% creator payout)</div></div>
+            <div><div class="settings-row-title">Indie Originals &amp; Creator Studio</div><div class="settings-row-sub">Read indie series or publish your own (85% creator payout)</div></div>
             <span style="color:var(--accent);display:grid;place-items:center">${iconSvg('chevron', 16)}</span>
           </a>
         </div>
@@ -398,7 +341,6 @@ export function renderProView(root) {
     });
     root.querySelector('#pro-start-trial')?.addEventListener('click', () => {
       activateProTrial(billing);
-      if (billing === 'lifetime') addCoins(50, 'Lifetime Studio Bonus');
       paint();
     });
     root.querySelector('#pro-gift-btn')?.addEventListener('click', () => {
@@ -438,27 +380,26 @@ export function renderIndieOriginalView(root, params) {
     const snap = getGrowthSnapshot();
     const chapters = work.chapters || [];
     const ch = chapters[activeChIdx] || chapters[0];
-    const isUnlocked = Boolean(ch?.unlocked || ch?.coinCost === 0 || snap.unlockedChapters[`${work.id}:${ch?.id}`]);
+    const isUnlocked = Boolean(ch?.unlocked || ch?.coinCost === 0 || snap.proActive || snap.unlockedChapters[`${work.id}:${ch?.id}`]);
 
     root.innerHTML = `
       <div class="detail-page">
         <div class="indie-head-bar">
           <div>
             <div style="font-size:13.5px;font-weight:700;color:var(--accent)">${esc(work.author)} · @${esc(work.handle || 'creator')}</div>
-            <div style="font-size:12px;color:var(--muted)">${esc(work.genre)} · ${Number(work.reads || 0).toLocaleString()} reads · 💛 ${work.tipsCoins || 0} tips</div>
+            <div style="font-size:12px;color:var(--muted)">${esc(work.genre)} · ${Number(work.reads || 0).toLocaleString()} reads</div>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-            <button type="button" class="btn btn-secondary btn-sm" id="ir-ereader">📲 eReader</button>
-            <a class="btn btn-secondary btn-sm" id="ir-wallet" href="#/wallet">🪙 ${snap.coins}</a>
-            <button type="button" class="btn btn-secondary btn-sm" id="ir-tip">💛 Tip</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="ir-ereader">${iconSvg('tablet', 14)}<span>eReader</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" id="ir-tip">${iconSvg('heart', 14)}<span>Support Author</span></button>
           </div>
         </div>
 
         <div class="tabs-row" style="margin:12px 0">
           ${chapters.map((c, idx) => {
-            const chOpen = Boolean(c.unlocked || c.coinCost === 0 || snap.unlockedChapters[`${work.id}:${c.id}`]);
+            const chOpen = Boolean(c.unlocked || c.coinCost === 0 || snap.proActive || snap.unlockedChapters[`${work.id}:${c.id}`]);
             return `<button type="button" class="tab-btn ${idx === activeChIdx ? 'active' : ''}" data-ir-ch="${idx}">
-              Ch. ${c.number} ${chOpen ? '✓' : `🔒 ${c.coinCost}🪙`}
+              Ch. ${c.number} ${chOpen ? '' : '· Pro'}
             </button>`;
           }).join('')}
         </div>
@@ -466,20 +407,19 @@ export function renderIndieOriginalView(root, params) {
         ${ch ? `
           <h2 style="margin:8px 0 12px;font-family:var(--font-serif);font-size:22px">${esc(ch.title)}</h2>
           ${isUnlocked ? `
-            <div class="indie-chapter-text">${esc(ch.content || ch.teaser).replace(/\n\n/g, '</p><p>').replace(/^/, '<p>').replace(/$/, '</p>')}</div>
-            <div class="indie-split-note">✓ Unlocked · 80% of chapter unlocks &amp; 90% of tips go directly to ${esc(work.author)}.</div>
+            <div class="indie-chapter-text reader-prose">${esc(ch.content || ch.teaser).replace(/\n\n/g, '</p><p>').replace(/^/, '<p>').replace(/$/, '</p>')}</div>
+            <div class="indie-split-note">Included with Inkframe Pro · 85% of member payouts and 90% of direct support go to ${esc(work.author)}.</div>
           ` : `
             <div class="indie-teaser-box">
               <p class="indie-teaser-blur">${esc(ch.teaser)}</p>
               <div class="indie-lock-panel">
-                <strong>🔒 Early-Access Indie Chapter</strong>
-                <p style="margin:4px 0 10px;font-size:13px;color:var(--muted)">
-                  Unlock right now for <strong>${ch.coinCost} Coins</strong> (80% goes straight to ${esc(work.author)}) — or wait ${ch.waitFreeHours || 24}h for Free Pass!
+                <strong>Full Series Included with Inkframe Pro</strong>
+                <p style="margin:4px 0 12px;font-size:13px;color:var(--muted)">
+                  Chapter 1 is always free. Read every chapter of <strong>${esc(work.title)}</strong> with Inkframe Pro — 85% of payouts support ${esc(work.author)}.
                 </p>
                 <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">
-                  ${snap.coins >= ch.coinCost
-                    ? `<button type="button" class="btn btn-primary btn-sm" id="ir-unlock-btn">🔓 Unlock for ${ch.coinCost} Coins</button>`
-                    : `<a class="btn btn-primary btn-sm" id="ir-need-coins" href="#/wallet">Need ${ch.coinCost - snap.coins} more Coins · Top Up</a>`}
+                  <button type="button" class="btn btn-primary btn-sm" id="ir-unlock-btn">Unlock Preview</button>
+                  <a class="btn btn-secondary btn-sm" href="#/pro">Explore Inkframe Pro</a>
                 </div>
               </div>
             </div>
@@ -497,13 +437,10 @@ export function renderIndieOriginalView(root, params) {
       btn.disabled = true;
       try {
         const res = await unlockCreatorChapter({ workId: work.id, chapterId: ch.id });
-        if (!res.alreadyUnlocked && res.coinCost > 0) {
-          spendCoins(res.coinCost, `Unlocked ${work.title} Ch. ${ch.number}`);
-        }
         markChapterUnlockedLocal(work.id, ch.id);
         if (res.work) { work = res.work; workCache.set(work.id, work); }
         recordRewardEvent('indie_unlock', { xpOverride: 25, silent: true });
-        toast(`Unlocked Ch. ${ch.number}! (${res.creatorShare || Math.round(ch.coinCost * 0.8)} Coins sent to ${work.author})`);
+        toast(`Unlocked Ch. ${ch.number} of ${work.title}.`);
         paint();
       } catch (err) {
         toast(err?.message || 'Could not unlock chapter.');
@@ -527,23 +464,23 @@ export function renderIndieOriginalView(root, params) {
 
     root.querySelector('#ir-tip').onclick = () => {
       const profile = getState().profile || {};
+      const isIN = getGrowthSnapshot().region === 'IN';
       openModal({
-        title: `💛 Tip ${work.author}`,
+        title: `Support ${work.author}`,
         bodyHtml: `
-          <p style="margin:0 0 10px;font-size:13px;color:var(--muted)">Bandcamp-style direct support: <strong>90% of your tip</strong> goes directly to ${esc(work.author)}.</p>
+          <p style="margin:0 0 12px;font-size:13px;color:var(--muted)">Direct creator patronage: <strong>90% goes straight to ${esc(work.author)}</strong> with zero virtual tokens.</p>
           <form class="cm-form" id="tip-form" style="margin:0">
-            <label>Tip Amount (Your balance: 🪙 ${getGrowthSnapshot().coins} Coins)
+            <label>Support Amount (preview checkout)
               <select name="coins">
-                <option value="5">5 Coins (Creator gets 5)</option>
-                <option value="10" selected>10 Coins (Creator gets 9)</option>
-                <option value="25">25 Coins (Creator gets 23)</option>
-                <option value="50">50 Coins (Creator gets 45)</option>
+                <option value="5">${isIN ? '₹49 — Coffee Patron' : '$2 — Coffee Patron'}</option>
+                <option value="10" selected>${isIN ? '₹99 — Reader Patron' : '$5 — Reader Patron'}</option>
+                <option value="25">${isIN ? '₹249 — Founding Patron' : '$10 — Founding Patron'}</option>
               </select>
             </label>
-            <label>Encouragement Note (optional)<input name="message" maxlength="160" placeholder="Loved the opening chapter!" /></label>
+            <label>Note to Author (optional)<input name="message" maxlength="160" placeholder="Loved the opening chapter!" /></label>
             <div style="display:flex;justify-content:flex-end;gap:8px">
               <button type="button" class="btn btn-secondary btn-sm" id="tip-cancel">Cancel</button>
-              <button type="submit" class="btn btn-primary btn-sm" id="tip-send">Send Tip 💛</button>
+              <button type="submit" class="btn btn-primary btn-sm" id="tip-send">Send Support</button>
             </div>
           </form>
         `,
@@ -554,22 +491,17 @@ export function renderIndieOriginalView(root, params) {
             const sendBtn = tSlot.querySelector('#tip-send');
             const amt = Number(ev.target.elements.coins.value) || 10;
             const msg = ev.target.elements.message.value.trim();
-            if (getGrowthSnapshot().coins < amt) {
-              toast('Not enough Coins — top up in your Wallet!');
-              return;
-            }
             sendBtn.disabled = true;
             try {
               const res = await tipCreatorWork({ workId: work.id, coins: amt, sender: profile.name || 'Alex Reader', message: msg });
-              spendCoins(amt, `Tipped ${work.author}`);
               work.tipsCoins = res.totalTips;
               work.creatorEarnedCoins = res.creatorEarnedCoins;
               recordRewardEvent('creator_tip', { xpOverride: 30 });
-              toast(`Sent ${amt} Coins to ${work.author} (${res.creatorShare} direct to creator)!`);
+              toast(`Thank you for supporting ${work.author}. (Preview checkout)`);
               closeTip();
               paint();
             } catch (err) {
-              toast(err?.message || 'Could not send tip.');
+              toast(err?.message || 'Could not send support.');
               sendBtn.disabled = false;
             }
           };
@@ -612,14 +544,14 @@ export function renderCreatorStudioView(root) {
     root.innerHTML = `
       <div class="detail-page">
         <div class="pro-hero-card" style="margin-bottom:14px">
-          <div class="pro-eyebrow">CREATOR-FIRST MARKETPLACE · 80 / 20 SPLIT</div>
+          <div class="pro-eyebrow">CREATOR-FIRST PUBLISHING · 85% PAYOUT</div>
           <p style="margin:6px 0 8px;font-size:13.5px;color:var(--muted)">
-            Publish serialized books, indie comics, or audio scripts directly inside Inkframe. Keep <strong>80% of chapter unlocks</strong> and <strong>90% of reader tips</strong>!
+            Publish serialized books, indie comics, or audio scripts directly inside Inkframe. Keep <strong>85% of Pro reader payouts</strong> and <strong>90% of direct patronage</strong>.
           </p>
           <div class="pro-perks-mini">
-            <span>📚 ${works.length} Live Originals</span>
-            <span>✍️ ${myWorks.length} Published by You</span>
-            <span>🪙 ${totalCreatorCoins} Creator Coins Earned</span>
+            <span>${works.length} Live Originals</span>
+            <span>${myWorks.length} Published by You</span>
+            <span>Auto Kobo KEPUB Ready</span>
           </div>
         </div>
 
@@ -639,10 +571,15 @@ export function renderCreatorStudioView(root) {
           <label>Chapter 1 Title (Free Preview)<input name="ch1Title" maxlength="80" value="Chapter 1: First Light" required /></label>
           <label>Chapter 1 Content (Free Preview · min 20 chars)<textarea name="ch1Content" rows="4" required placeholder="Write the opening scene readers can read free…"></textarea></label>
           <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px">
-            <label>Chapter 2 Title (Coin-Locked Early Access)<input name="ch2Title" maxlength="80" value="Chapter 2: Into the Vault" /></label>
-            <label>Unlock Coins (5–50)<input type="number" name="ch2Coins" min="5" max="50" value="10" /></label>
+            <label>Chapter 2 Title (Inkframe Pro)<input name="ch2Title" maxlength="80" value="Chapter 2: Into the Vault" /></label>
+            <label>Access
+              <select name="ch2Coins">
+                <option value="10" selected>Pro Members</option>
+                <option value="0">Free for All</option>
+              </select>
+            </label>
           </div>
-          <label>Chapter 2 Content (optional — locked behind Coins)<textarea name="ch2Content" rows="4" placeholder="Readers unlock this with Coins (80% goes to you)…"></textarea></label>
+          <label>Chapter 2 Content (optional)<textarea name="ch2Content" rows="4" placeholder="Write chapter 2 (included for Inkframe Pro members)…"></textarea></label>
           <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
             <button type="button" class="btn btn-secondary btn-sm" id="cs-cancel">Cancel</button>
             <button type="submit" class="btn btn-primary btn-sm" id="cs-submit">🚀 Publish Original (+60 XP)</button>

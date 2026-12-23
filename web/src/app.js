@@ -11,21 +11,21 @@ import { openShelfEntry } from './services/localReader.js?v=3';
 import { clearTopbarAddAction, goBack, recordRoute, triggerTopbarAddAction } from './services/navigation.js';
 import { applyCurrentAppearance, getState, localShelfFiles, registerLocalFile, restoreLocalShelf, SUPPORTED_LOCAL_EXTENSIONS } from './state.js?v=3';
 import { renderActivityView } from './views/activityView.js?v=23';
-import { renderProfileView, renderSettingsView } from './views/accountViews.js?v=23';
-import { renderBookstoreView } from './views/bookstoreView.js?v=23';
+import { renderProfileView, renderSettingsView } from './views/accountViews.js?v=25';
+import { renderBookstoreView } from './views/bookstoreView.js?v=25';
 import { renderMusicLibrary } from './views/musicLibrary.js';
 import { renderCinemaView } from './views/cinemaView.js';
 import { renderCommunityView } from './views/communityView.js?v=23';
 import { renderFocusView } from './views/focusAndShelfView.js?v=23';
 import { renderAudiobookChaptersView, renderFilmDetailView, renderFreeLibraryView } from './views/freeLibraryView.js?v=23';
-import { renderHomeView } from './views/homeView.js?v=23';
+import { renderHomeView } from './views/homeView.js?v=25';
 import {
   renderCoinWalletView,
   renderCreatorStudioView,
   renderIndieOriginalView,
   renderProView,
   renderReferralsView,
-} from './views/proAndCreatorView.js?v=23';
+} from './views/proAndCreatorView.js?v=25';
 import { cleanupFeedsView, getFeedsContextLabel, renderFeedsView } from './views/feedsView.js?v=23';
 import { renderPodcastShowView, renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=23';
 import {
@@ -65,7 +65,7 @@ const ROUTES = {
   bookstore: { title: 'Digital Bookstore', topLevel: false, render: renderBookstoreView },
   original: { title: 'Indie Original', topLevel: false, render: renderIndieOriginalView },
   'creator-studio': { title: 'Creator Studio', topLevel: false, render: renderCreatorStudioView },
-  wallet: { title: 'Coin Wallet', topLevel: false, render: renderCoinWalletView },
+  wallet: { title: 'Inkframe Pro', topLevel: false, render: renderProView },
   referrals: { title: 'Invite Friends', topLevel: false, render: renderReferralsView },
   'quote-card': { title: 'Quote Card Studio', topLevel: false, render: renderQuoteCardView },
   pro: { title: 'Inkframe Pro', topLevel: false, render: renderProView },

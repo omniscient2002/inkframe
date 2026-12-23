@@ -7,7 +7,7 @@ import { openShelfEntry } from '../services/localReader.js?v=3';
 import { getRewardsSnapshot, getSurprisePick } from '../services/rewardsEngine.js';
 import { getGrowthSnapshot } from '../services/growthEngine.js';
 import { openDailySparkModal } from './activityView.js?v=23';
-import { openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=23';
+import { openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=25';
 import { getActiveFocusTimer } from './focusAndShelfView.js?v=23';
 import { iconSvg } from '../icons.js?v=23';
 import { applyCurrentAppearance, getState, localShelfFiles } from '../state.js?v=3';
@@ -186,7 +186,7 @@ export function renderHomeView(root, params) {
       <button type="button" class="home-subtle-link" id="home-surprise-pill">${iconSvg('shuffle', 13)} Surprise pick</button>
       ${!growth.onboarding.completed
         ? `<button type="button" class="home-subtle-link" id="home-plan-pill">${iconSvg('compass', 13)} Personalize</button>`
-        : `<a class="home-subtle-link" href="#/wallet">${iconSvg('coins', 13)} ${growth.coins} coins</a>`}
+        : ''}
       <a class="home-subtle-link" href="#/pro">${iconSvg('crown', 13)} ${growth.proActive ? 'Pro active' : 'Inkframe Pro'}</a>
       ${s.notes.length > 0 ? `<a class="home-subtle-link" href="#/notes">${iconSvg('notes', 13)} ${s.notes.length} ${s.notes.length === 1 ? 'note' : 'notes'}</a>` : ''}
     </div>
