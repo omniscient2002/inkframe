@@ -722,32 +722,45 @@ export function mergeFeedRefresh(existing, refreshed) {
 
 // === READABILITY-STYLE OPEN ARTICLE EXTRACTOR (mirrors WebArticleImporter.kt) ===
 
-const NOISE_CLASS_RE = /\b(cookie|consent|newsletter|subscribe|sidebar|share-bar|social-share|related-posts|comment-list|comments-area|ad-slot|advert|popup|breadcrumb|paywall)\b/i;
+const NOISE_CLASS_RE = /\b(cookie|consent|newsletter|subscribe|sidebar|share-bar|social-share|social-links|related-posts|comment-list|comments-area|ad-slot|advert|popup|breadcrumb|paywall|promo|toolbar|masthead-nav)\b/i;
 
+// Mozilla Readability-inspired content scoring (paragraph mass + punctuation density - link density)
 export function extractReadableArticle(html, sourceUrl) {
   const parser = new DOMParser();
   const doc = parser.parseFromString(String(html || ''), 'text/html');
-  doc.querySelectorAll('script,style,head,noscript,svg,canvas,iframe,form,nav,footer,aside,dialog,button,select').forEach((n) => n.remove());
-  doc.querySelectorAll('div,section,ul').forEach((n) => {
+  doc.querySelectorAll('script,style,head,noscript,svg,canvas,iframe,form,nav,footer,aside,dialog,button,select,[role="navigation"],[aria-hidden="true"]').forEach((n) => n.remove());
+  doc.querySelectorAll('div,section,ul,header').forEach((n) => {
     const idCls = `${n.id || ''} ${typeof n.className === 'string' ? n.className : ''}`;
     if (NOISE_CLASS_RE.test(idCls)) n.remove();
   });
 
   const scoreNode = (el) => {
+    const paragraphs = [...el.querySelectorAll('p')];
     let pLen = 0;
-    el.querySelectorAll('p').forEach((p) => { pLen += (p.textContent || '').trim().length; });
+    let commas = 0;
+    for (const p of paragraphs) {
+      const txt = (p.textContent || '').trim();
+      if (txt.length < 25) continue;
+      pLen += txt.length;
+      commas += (txt.match(/[,;—]/g) || []).length;
+    }
     const total = (el.textContent || '').trim().length;
-    return pLen * 2 + total;
+    let linkLen = 0;
+    el.querySelectorAll('a').forEach((a) => { linkLen += (a.textContent || '').trim().length; });
+    const linkDensity = total > 0 ? Math.min(0.95, linkLen / total) : 0;
+    const tagBonus = el.tagName === 'ARTICLE' ? 180 : el.tagName === 'MAIN' ? 100 : 0;
+    return (pLen * 2 + commas * 24 + tagBonus) * (1 - linkDensity * 0.75);
   };
 
-  const candidates = [...doc.querySelectorAll('article, main')];
+  const candidates = [...doc.querySelectorAll('article, main, section, div')];
   let best = null;
   let bestScore = 0;
   for (const c of candidates) {
+    if (c.tagName === 'DIV' && c.querySelectorAll('p').length < 2) continue;
     const sc = scoreNode(c);
     if (sc > bestScore) { bestScore = sc; best = c; }
   }
-  const region = (best && bestScore >= 120) ? best : doc.body;
+  const region = (best && bestScore >= 140) ? best : doc.body;
   const plainFallback = (region?.textContent || '').trim();
   const bodyHtml = sanitizeArticleHtml(region?.innerHTML || '', sourceUrl, plainFallback);
   const words = countWords(stripHtmlToPlain(bodyHtml));

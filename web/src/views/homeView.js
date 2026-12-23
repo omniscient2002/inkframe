@@ -6,12 +6,12 @@ import { getFeedsSummary } from '../services/feedsEngine.js';
 import { openShelfEntry } from '../services/localReader.js?v=3';
 import { getRewardsSnapshot, getSurprisePick } from '../services/rewardsEngine.js';
 import { getGrowthSnapshot } from '../services/growthEngine.js';
-import { openDailySparkModal } from './activityView.js?v=20';
-import { openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=20';
-import { getActiveFocusTimer } from './focusAndShelfView.js?v=20';
-import { iconSvg } from '../icons.js?v=20';
+import { openDailySparkModal } from './activityView.js?v=23';
+import { openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=23';
+import { getActiveFocusTimer } from './focusAndShelfView.js?v=23';
+import { iconSvg } from '../icons.js?v=23';
 import { applyCurrentAppearance, getState, localShelfFiles } from '../state.js?v=3';
-import { blendHex, readableOn, tileStyleForCategory } from '../theme.js?v=20';
+import { blendHex, readableOn, tileStyleForCategory } from '../theme.js?v=23';
 
 const WAVEFORM_SVG = `<svg viewBox="0 0 80 60" width="76" height="58" aria-hidden="true" style="opacity:0.2"><rect x="6" y="22" width="4" height="16" rx="2" fill="currentColor"/><rect x="15" y="14" width="4" height="32" rx="2" fill="currentColor"/><rect x="24" y="6" width="4" height="48" rx="2" fill="currentColor"/><rect x="33" y="18" width="4" height="24" rx="2" fill="currentColor"/><rect x="42" y="10" width="4" height="40" rx="2" fill="currentColor"/><rect x="51" y="16" width="4" height="28" rx="2" fill="currentColor"/><rect x="60" y="22" width="4" height="16" rx="2" fill="currentColor"/></svg>`;
 

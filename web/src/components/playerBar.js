@@ -4,7 +4,7 @@ import { openAudioNowPlaying } from './audioNowPlaying.js';
 import { subscribe } from '../state.js?v=3';
 import { fetchStationTrackTitle, isStationSaved, stationTrackFeed, toggleSavedStation } from '../services/radioStations.js';
 import { esc, formatClock, initialsOf, toast } from '../config.js';
-import { iconSvg } from '../icons.js?v=20';
+import { iconSvg } from '../icons.js?v=23';
 import {
   cycleSpeed,
   getPlaybackSnapshot,

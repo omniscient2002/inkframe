@@ -4144,3 +4144,192 @@ html[data-theme-mode="light"] .cat-tile-count {
     scroll-behavior: auto !important;
   }
 }
+
+/* ==========================================================================
+   INKFRAME LUXURY STUDIO LAYER — Ambient Aura, View Transitions, Readium CSS
+   & Editorial Bookstore / Pro Styling
+   ========================================================================== */
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--ambient-aura, none);
+  opacity: 0.95;
+  transition: opacity 280ms ease;
+}
+
+/* Native View Transitions API (graceful instant fallback when unsupported) */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 180ms;
+  animation-timing-function: var(--ease-spring);
+}
+
+/* Readium CSS-Inspired Editorial Reader Typography */
+.reader-prose,
+.epub-reader #ep-body,
+.feeds-reader-body {
+  max-width: 64ch;
+  margin-inline: auto;
+  line-height: 1.74;
+  letter-spacing: 0.002em;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  text-wrap: pretty;
+  font-feature-settings: "kern" 1, "liga" 1, "onum" 1;
+}
+.reader-prose p,
+.epub-reader #ep-body p,
+.feeds-reader-body p {
+  margin: 0 0 1.08em;
+}
+.reader-prose blockquote,
+.epub-reader #ep-body blockquote,
+.feeds-reader-body blockquote {
+  margin: 1.25em 0;
+  padding: 0.2em 0 0.2em 1.1em;
+  border-left: 2.5px solid var(--accent);
+  color: var(--muted);
+  font-style: italic;
+}
+.reader-prose h1, .reader-prose h2, .reader-prose h3,
+.feeds-reader-body h1, .feeds-reader-body h2, .feeds-reader-body h3 {
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  margin: 1.45em 0 0.5em;
+  text-wrap: balance;
+}
+.epub-reader[data-paper="ivory"] { --paper-bg: #faf6ee; --paper-ink: #241f1a; }
+.epub-reader[data-paper="dusk"] { --paper-bg: #1e2128; --paper-ink: #e4e1da; }
+
+/* Sheet grab cursor affordance */
+.sheet-handle { cursor: grab; touch-action: none; }
+.sheet-handle:active { cursor: grabbing; }
+
+/* Editorial Bookstore Spotlight Hero */
+.bs-spotlight {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 18px;
+  margin-bottom: 14px;
+  border-radius: 22px;
+  background: linear-gradient(135deg, var(--accent-soft) 0%, var(--surface-elevated) 58%, var(--surface) 100%);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-specular), var(--shadow-md);
+  overflow: hidden;
+}
+.bs-spotlight-art {
+  width: 82px;
+  height: 118px;
+  flex: 0 0 82px;
+  border-radius: 11px;
+  overflow: hidden;
+  position: relative;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-family: var(--font-heading);
+  font-size: 22px;
+  font-weight: 700;
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+.bs-spotlight-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.bs-spotlight-body { flex: 1; min-width: 0; }
+.bs-spotlight-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.bs-spotlight-title {
+  margin: 4px 0 3px;
+  font-family: var(--font-heading);
+  font-weight: var(--weight-heading);
+  font-size: 21px;
+  line-height: 1.16;
+  letter-spacing: -0.02em;
+}
+.bs-spotlight-meta { font-size: 12.5px; color: var(--muted); margin-bottom: 7px; }
+.bs-spotlight-desc {
+  margin: 0 0 11px;
+  font-size: 13px;
+  line-height: 1.44;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.bs-sample-prose {
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  margin-bottom: 14px;
+  font-family: 'New York', 'Iowan Old Style', Georgia, serif;
+  font-size: 16.5px;
+}
+.bs-sample-prose .sample-eyebrow {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--accent);
+  margin-bottom: 10px;
+}
+
+/* Luxury Pro Plan Selector & Comparison Table */
+.pro-tier-track {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 15px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  margin-bottom: 12px;
+}
+.pro-tier-btn {
+  padding: 9px 6px;
+  border-radius: 11px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  transition: background 150ms var(--ease-spring), color 140ms ease;
+}
+.pro-tier-btn.active {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 3px 10px var(--accent-glow);
+}
+.pro-compare-grid {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 10px 14px;
+  align-items: center;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+.pro-compare-head { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.pro-compare-pro { color: var(--accent); font-weight: 700; display: grid; place-items: center; }
+.pro-compare-free { color: var(--muted); text-align: center; }
+
+@media (max-width: 440px) {
+  .bs-spotlight { padding: 14px; gap: 12px; }
+  .bs-spotlight-art { width: 68px; height: 98px; flex-basis: 68px; }
+  .bs-spotlight-title { font-size: 18px; }
+}

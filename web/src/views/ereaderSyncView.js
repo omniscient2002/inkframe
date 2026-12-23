@@ -109,8 +109,8 @@ export function renderEreaderSyncView(root) {
       return `
         <div class="ereader-guide-card">
           <div class="ereader-method">
-            <div class="ereader-method-title">Wi-Fi Sync (One-time USB setup)</div>
-            <p class="ereader-tiny">In <code>.kobo/Kobo/Kobo eReader.conf</code>, paste under <code>[OneStoreServices]</code>:</p>
+            <div class="ereader-method-title">Wi-Fi Sync · True Kobo KEPUB (One-time USB setup)</div>
+            <p class="ereader-tiny">Native Kobo chapter stats &amp; fast page turns included. Paste in <code>.kobo/Kobo/Kobo eReader.conf</code> under <code>[OneStoreServices]</code>:</p>
             <pre class="ereader-code" id="er-kobo-conf">${esc(koboConf)}</pre>
             <div class="card-actions">
               <button type="button" class="btn btn-primary btn-sm" id="er-copy-kobo">Copy Config</button>

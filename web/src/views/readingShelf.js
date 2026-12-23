@@ -1,6 +1,6 @@
 import { waveform } from '../components/audioNowPlaying.js';
 import { esc, openModal, toast } from '../config.js';
-import { iconSvg } from '../icons.js?v=20';
+import { iconSvg } from '../icons.js?v=23';
 import { loadShelfCover, openShelfEntry } from '../services/localReader.js?v=3';
 import {
   autoSyncImportedFileIfEnabled,
@@ -13,7 +13,7 @@ import {
 } from '../services/ereaderSync.js?v=17';
 import { setTopbarAddAction } from '../services/navigation.js';
 import { deleteLocalFile, getState, localShelfFiles, registerLocalFile, updateState } from '../state.js?v=3';
-import { editReadingLog } from './activityView.js?v=20';
+import { editReadingLog } from './activityView.js?v=23';
 
 const SORTS = [['recent','Recently opened'],['added','Recently added'],['progress','Most progress'],
   ['series','Grouped by series'],['asc','Title A–Z'],['desc','Title Z–A']];

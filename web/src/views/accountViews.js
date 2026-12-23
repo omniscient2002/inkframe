@@ -1,18 +1,18 @@
 // Instagram-Inspired Community Profile (Posts · Followers · Following · Messages · Liked · Saved · Shelves · Auth/SSO)
 // + Clean, Locked Settings (zero server/dev/partner exposure).
 import { esc, getApiBaseUrl, openModal, toast } from '../config.js';
-import { iconSvg } from '../icons.js?v=20';
+import { iconSvg } from '../icons.js?v=23';
 import { openShelfEntry } from '../services/localReader.js?v=3';
 import { communityRequest as request } from '../services/api.js?v=3';
 import { getGrowthSnapshot } from '../services/growthEngine.js';
 import { getRewardsSnapshot, syncLeaderboardQuietly } from '../services/rewardsEngine.js';
 import { openQuoteCardStudio } from '../components/quoteCardStudio.js';
-import { buildAvatarSvgDataUrl, openAvatarStudio, syncMyAvatarToServer } from '../components/avatarStudio.js?v=20';
-import { getAuthSession, openAuthModal, refreshSessionQuietly, signOutAccount } from '../components/authModal.js?v=20';
-import { openDirectChat, openMessagesInbox } from '../components/messagesModal.js?v=20';
-import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=20';
+import { buildAvatarSvgDataUrl, openAvatarStudio, syncMyAvatarToServer } from '../components/avatarStudio.js?v=23';
+import { getAuthSession, openAuthModal, refreshSessionQuietly, signOutAccount } from '../components/authModal.js?v=23';
+import { openDirectChat, openMessagesInbox } from '../components/messagesModal.js?v=23';
+import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=23';
 import { getState, localShelfFiles, setAppearance, updateState } from '../state.js?v=3';
-import { COLOR_PRESETS, CUSTOM_ACCENT_SWATCHES } from '../theme.js?v=20';
+import { COLOR_PRESETS, CUSTOM_ACCENT_SWATCHES } from '../theme.js?v=23';
 
 const buckets = [
   ['comics', 'Favorite comics', 'pages'],

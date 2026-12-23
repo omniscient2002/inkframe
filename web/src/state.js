@@ -1,5 +1,5 @@
 // Centralized Inkframe state persisted to localStorage — mirrors Android SharedPreferences ("reader").
-import { applyInkframePalette } from './theme.js?v=20';
+import { applyInkframePalette } from './theme.js?v=23';
 
 const KEY = 'inkframe_web_state_v3';
 

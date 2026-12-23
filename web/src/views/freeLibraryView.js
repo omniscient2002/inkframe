@@ -2,7 +2,7 @@
 // Books · Comics · Audiobooks · Music · Videos (Classic Cinema).
 import { CATALOGS } from '../../data/catalogs.js';
 import { esc, formatBytes, initialsOf, openModal, toast } from '../config.js';
-import { iconSvg } from '../icons.js?v=20';
+import { iconSvg } from '../icons.js?v=23';
 import {
   fetchRssXml,
   parseRssEpisodes,

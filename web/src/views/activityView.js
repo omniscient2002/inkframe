@@ -2,7 +2,7 @@
 // Variable-Reward Sweep Chest, 21 Tiered+Secret Achievements & Shareable Wrapped Card.
 import { esc, openModal, toast } from '../config.js';
 import { openQuoteCardStudio } from '../components/quoteCardStudio.js';
-import { iconSvg } from '../icons.js?v=20';
+import { iconSvg } from '../icons.js?v=23';
 import { communityRequest } from '../services/api.js?v=3';
 import { activitySummary, dayKey, shiftDay } from '../services/activityClock.js';
 import {

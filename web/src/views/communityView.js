@@ -3,15 +3,15 @@
 // Join by Code, Membership Applications, User-Created Polls & Spoiler-Locked Buddy Reads,
 // User-Created Weekly Challenges, Daily Prompt, Reader Circle, Reply Upvotes, Watch, Delete & Report.
 import { esc, getApiBaseUrl, openModal, toast } from '../config.js';
-import { iconSvg } from '../icons.js?v=20';
+import { iconSvg } from '../icons.js?v=23';
 import {
   AVATAR_PALETTES,
   CLUB_ICONS,
   buildClubSvgDataUrl,
   openClubPicStudio,
   syncMyAvatarToServer,
-} from '../components/avatarStudio.js?v=20';
-import { openDirectChat, openMessagesInbox } from '../components/messagesModal.js?v=20';
+} from '../components/avatarStudio.js?v=23';
+import { openDirectChat, openMessagesInbox } from '../components/messagesModal.js?v=23';
 import { communityRequest as request } from '../services/api.js?v=3';
 import { getRewardsSnapshot, recordRewardEvent, syncLeaderboardQuietly } from '../services/rewardsEngine.js';
 import { getState } from '../state.js?v=3';

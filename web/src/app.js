@@ -1,33 +1,33 @@
 // Inkframe Web App Bootstrapper — Floating Liquid Glass Shell + Command Palette + 4 Destinations.
-import { initPlayerBar } from './components/playerBar.js?v=20';
-import { openCommandPalette, isCommandPaletteOpen, closeCommandPalette } from './components/commandPalette.js?v=20';
+import { initPlayerBar } from './components/playerBar.js?v=23';
+import { openCommandPalette, isCommandPaletteOpen, closeCommandPalette } from './components/commandPalette.js?v=23';
 import { renderQuoteCardView } from './components/quoteCardStudio.js';
-import { initStickyNotes } from './components/stickyNotes.js?v=20';
-import { esc, openModal, toast } from './config.js';
-import { iconSvg } from './icons.js?v=20';
+import { initStickyNotes } from './components/stickyNotes.js?v=23';
+import { esc, openModal, toast, withViewTransition } from './config.js';
+import { iconSvg } from './icons.js?v=23';
 import { checkBackendHealth, syncRemotePartners } from './services/api.js?v=3';
 import { autoSyncImportedFileIfEnabled, initOfflineEreaderAutoSync } from './services/ereaderSync.js?v=17';
 import { openShelfEntry } from './services/localReader.js?v=3';
 import { clearTopbarAddAction, goBack, recordRoute, triggerTopbarAddAction } from './services/navigation.js';
 import { applyCurrentAppearance, getState, localShelfFiles, registerLocalFile, restoreLocalShelf, SUPPORTED_LOCAL_EXTENSIONS } from './state.js?v=3';
-import { renderActivityView } from './views/activityView.js?v=20';
-import { renderProfileView, renderSettingsView } from './views/accountViews.js?v=20';
-import { renderBookstoreView } from './views/bookstoreView.js?v=20';
+import { renderActivityView } from './views/activityView.js?v=23';
+import { renderProfileView, renderSettingsView } from './views/accountViews.js?v=23';
+import { renderBookstoreView } from './views/bookstoreView.js?v=23';
 import { renderMusicLibrary } from './views/musicLibrary.js';
 import { renderCinemaView } from './views/cinemaView.js';
-import { renderCommunityView } from './views/communityView.js?v=20';
-import { renderFocusView } from './views/focusAndShelfView.js?v=20';
-import { renderAudiobookChaptersView, renderFilmDetailView, renderFreeLibraryView } from './views/freeLibraryView.js?v=20';
-import { renderHomeView } from './views/homeView.js?v=22';
+import { renderCommunityView } from './views/communityView.js?v=23';
+import { renderFocusView } from './views/focusAndShelfView.js?v=23';
+import { renderAudiobookChaptersView, renderFilmDetailView, renderFreeLibraryView } from './views/freeLibraryView.js?v=23';
+import { renderHomeView } from './views/homeView.js?v=23';
 import {
   renderCoinWalletView,
   renderCreatorStudioView,
   renderIndieOriginalView,
   renderProView,
   renderReferralsView,
-} from './views/proAndCreatorView.js?v=20';
-import { cleanupFeedsView, getFeedsContextLabel, renderFeedsView } from './views/feedsView.js?v=20';
-import { renderPodcastShowView, renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=20';
+} from './views/proAndCreatorView.js?v=23';
+import { cleanupFeedsView, getFeedsContextLabel, renderFeedsView } from './views/feedsView.js?v=23';
+import { renderPodcastShowView, renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=23';
 import {
   renderAudiobooksShelf,
   renderBooksShelf,
@@ -36,7 +36,7 @@ import {
   renderComicsShelf,
   renderNotesView,
   renderSharedView,
-} from './views/shelvesView.js?v=20';
+} from './views/shelvesView.js?v=23';
 
 const DESTINATIONS = [
   { id: 'home', hash: '#/home', label: 'Library', icon: 'book' },
@@ -136,8 +136,8 @@ function renderChrome() {
     if (activeId === 'home') {
       topbar.innerHTML = `
         <div class="topbar-title-wrap"><span class="inkframe-wordmark"><span class="inkframe-mark">${iconSvg('book', 14)}</span>Inkframe</span></div>
-        <button type="button" class="topbar-search-pill" id="tb-search" aria-label="Search or jump (Ctrl+K)" title="Search (Ctrl+K)">
-          ${iconSvg('search', 15)}<span>Search</span><kbd>⌘K</kbd>
+        <button type="button" class="topbar-search-pill" id="tb-search" aria-label="Search library" title="Search">
+          ${iconSvg('search', 15)}<span>Search</span>
         </button>
         <button type="button" class="btn btn-primary btn-sm topbar-add-btn" id="tb-import" aria-label="Add files" title="Add files">${iconSvg('plus', 15)}<span>Add</span></button>
       `;
@@ -146,7 +146,7 @@ function renderChrome() {
     } else if (route.topLevel) {
       topbar.innerHTML = `
         <div class="topbar-title-wrap"></div>
-        <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library" title="Search (Ctrl+K)">${iconSvg('search', 19)}</button>
+        <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library" title="Search">${iconSvg('search', 19)}</button>
         <a class="ink-icon-btn" href="#/settings" aria-label="Settings" title="Settings">${iconSvg('settings', 19)}</a>
       `;
     } else {
@@ -155,7 +155,7 @@ function renderChrome() {
         <div class="topbar-title-wrap">
           <h1 class="topbar-title" id="tb-title">${esc(route.title)}</h1>
         </div>
-        <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library" title="Search (Ctrl+K)">${iconSvg('search', 19)}</button>
+        <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library" title="Search">${iconSvg('search', 19)}</button>
         ${route.hasAdd ? `<button type="button" class="btn btn-primary btn-sm topbar-add-btn" id="tb-add" aria-label="Add to ${esc(route.title)}">${iconSvg('plus', 15)}<span>Add</span></button>` : ''}
       `;
     }
@@ -190,11 +190,13 @@ function navigate() {
   renderChrome();
   const root = document.getElementById('view-root');
   if (root) {
-    ROUTES[activeId].render(root, params);
-    root.classList.remove('view-enter');
-    void root.offsetWidth;
-    root.classList.add('view-enter');
-    window.scrollTo({ top: 0, behavior: 'instant' });
+    withViewTransition(() => {
+      ROUTES[activeId].render(root, params);
+      root.classList.remove('view-enter');
+      void root.offsetWidth;
+      root.classList.add('view-enter');
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    });
   }
 }
 

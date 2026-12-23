@@ -1180,6 +1180,188 @@ public class InkframeDevServer {
         sendBookBinary(ex, uuid, requestedFilename, headOnly, false);
     }
 
+    static File ereaderKepubCacheFile(String uuid) {
+        String safe = uuid.replaceAll("[^a-zA-Z0-9_-]", "");
+        return new File(EREADER_STORAGE_DIR, safe + ".kepub.epub");
+    }
+
+    /**
+     * Pure-Java Kobo KEPUB converter (inspired by pgaskin/kepubify):
+     * Wraps EPUB body content in #book-columns/#book-inner and sentences in
+     * span.koboSpan elements so Kobo eReaders unlock native chapter stats,
+     * reading-time estimates, and fast page turns.
+     */
+    static File ensureKepubFile(String uuid, File sourceEpub) {
+        if (sourceEpub == null || !sourceEpub.isFile() || sourceEpub.length() < 30) return sourceEpub;
+        try {
+            if (!EREADER_STORAGE_DIR.isDirectory()) EREADER_STORAGE_DIR.mkdirs();
+            File cached = ereaderKepubCacheFile(uuid);
+            if (cached.isFile() && cached.length() > 30 && cached.lastModified() >= sourceEpub.lastModified()) {
+                return cached;
+            }
+            File tmp = new File(EREADER_STORAGE_DIR, uuid.replaceAll("[^a-zA-Z0-9_-]", "") + ".kepub.tmp");
+            byte[] mimeBytes = "application/epub+zip".getBytes(StandardCharsets.US_ASCII);
+            CRC32 mimeCrc = new CRC32();
+            mimeCrc.update(mimeBytes);
+
+            try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(new BufferedInputStream(new FileInputStream(sourceEpub)));
+                 java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(new BufferedOutputStream(new FileOutputStream(tmp)))) {
+                // EPUB spec requires uncompressed mimetype as first entry
+                ZipEntry mimeEntry = new ZipEntry("mimetype");
+                mimeEntry.setMethod(ZipEntry.STORED);
+                mimeEntry.setSize(mimeBytes.length);
+                mimeEntry.setCompressedSize(mimeBytes.length);
+                mimeEntry.setCrc(mimeCrc.getValue());
+                zos.putNextEntry(mimeEntry);
+                zos.write(mimeBytes);
+                zos.closeEntry();
+
+                ZipEntry inEntry;
+                byte[] buf = new byte[16384];
+                while ((inEntry = zis.getNextEntry()) != null) {
+                    String name = inEntry.getName();
+                    if ("mimetype".equals(name)) {
+                        zis.closeEntry();
+                        continue;
+                    }
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    int n;
+                    while ((n = zis.read(buf)) >= 0) baos.write(buf, 0, n);
+                    zis.closeEntry();
+                    byte[] data = baos.toByteArray();
+
+                    String low = name.toLowerCase(Locale.ROOT);
+                    boolean isContentDoc = (low.endsWith(".xhtml") || low.endsWith(".html") || low.endsWith(".htm"))
+                        && !low.endsWith("nav.xhtml") && !low.endsWith("toc.xhtml");
+                    if (isContentDoc) {
+                        String xhtml = new String(data, StandardCharsets.UTF_8);
+                        if (!xhtml.contains("koboSpan") && !xhtml.contains("book-columns")) {
+                            data = transformXhtmlToKepub(xhtml).getBytes(StandardCharsets.UTF_8);
+                        }
+                    }
+
+                    ZipEntry outEntry = new ZipEntry(name);
+                    zos.putNextEntry(outEntry);
+                    zos.write(data);
+                    zos.closeEntry();
+                }
+            }
+            if (tmp.isFile() && tmp.length() > 30) {
+                if (cached.exists()) cached.delete();
+                if (!tmp.renameTo(cached)) {
+                    java.nio.file.Files.copy(tmp.toPath(), cached.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    tmp.delete();
+                }
+                return cached;
+            }
+            tmp.delete();
+        } catch (Exception ignored) { /* fall back gracefully to original EPUB */ }
+        return sourceEpub;
+    }
+
+    static String transformXhtmlToKepub(String xhtml) {
+        Matcher bodyOpen = Pattern.compile("(?is)<body\\b[^>]*>").matcher(xhtml);
+        if (!bodyOpen.find()) return xhtml;
+        int bodyStart = bodyOpen.end();
+        int bodyClose = xhtml.toLowerCase(Locale.ROOT).lastIndexOf("</body>");
+        if (bodyClose < bodyStart) return xhtml;
+
+        String headPart = xhtml.substring(0, bodyStart);
+        String bodyInner = xhtml.substring(bodyStart, bodyClose);
+        String tailPart = xhtml.substring(bodyClose);
+
+        StringBuilder out = new StringBuilder(bodyInner.length() + 512);
+        out.append("<div id=\"book-columns\"><div id=\"book-inner\">");
+
+        int len = bodyInner.length();
+        int i = 0;
+        int paraIdx = 0;
+        int spanIdx = 0;
+        int skipDepth = 0;
+        boolean inTextBlock = false;
+
+        while (i < len) {
+            char ch = bodyInner.charAt(i);
+            if (ch == '<') {
+                int end = bodyInner.indexOf('>', i + 1);
+                if (end < 0) {
+                    out.append(bodyInner.substring(i));
+                    break;
+                }
+                String tag = bodyInner.substring(i, end + 1);
+                String innerTag = tag.substring(1, tag.length() - 1).trim();
+                boolean isClosing = innerTag.startsWith("/");
+                boolean isSelfClosing = innerTag.endsWith("/") || innerTag.startsWith("!") || innerTag.startsWith("?");
+                String rawName = isClosing ? innerTag.substring(1).trim() : innerTag;
+                int sp = 0;
+                while (sp < rawName.length() && Character.isLetterOrDigit(rawName.charAt(sp))) sp++;
+                String tagName = rawName.substring(0, sp).toLowerCase(Locale.ROOT);
+
+                if (tagName.equals("script") || tagName.equals("style") || tagName.equals("pre") || tagName.equals("code") || tagName.equals("svg")) {
+                    if (!isSelfClosing) {
+                        if (isClosing && skipDepth > 0) skipDepth--;
+                        else if (!isClosing) skipDepth++;
+                    }
+                } else if (tagName.equals("p") || tagName.equals("li") || tagName.equals("blockquote")
+                    || tagName.equals("h1") || tagName.equals("h2") || tagName.equals("h3")
+                    || tagName.equals("h4") || tagName.equals("h5") || tagName.equals("h6")) {
+                    if (!isClosing && !isSelfClosing) {
+                        paraIdx++;
+                        spanIdx = 0;
+                        inTextBlock = true;
+                    } else if (isClosing) {
+                        inTextBlock = false;
+                    }
+                }
+                out.append(tag);
+                i = end + 1;
+            } else {
+                int nextTag = bodyInner.indexOf('<', i);
+                if (nextTag < 0) nextTag = len;
+                String text = bodyInner.substring(i, nextTag);
+                if (skipDepth == 0 && inTextBlock && !text.trim().isEmpty()) {
+                    // Split into sentence chunks while preserving original trailing whitespace & entities
+                    int start = 0;
+                    int tLen = text.length();
+                    for (int k = 0; k < tLen; k++) {
+                        char c = text.charAt(k);
+                        boolean isBoundary = (c == '.' || c == '!' || c == '?')
+                            && (k + 1 >= tLen || Character.isWhitespace(text.charAt(k + 1)));
+                        if (isBoundary) {
+                            int endChunk = k + 1;
+                            while (endChunk < tLen && Character.isWhitespace(text.charAt(endChunk))) endChunk++;
+                            String seg = text.substring(start, endChunk);
+                            if (!seg.trim().isEmpty()) {
+                                spanIdx++;
+                                out.append("<span class=\"koboSpan\" id=\"kobo.").append(paraIdx).append('.').append(spanIdx).append("\">")
+                                   .append(seg).append("</span>");
+                            } else {
+                                out.append(seg);
+                            }
+                            start = endChunk;
+                            k = endChunk - 1;
+                        }
+                    }
+                    if (start < tLen) {
+                        String rem = text.substring(start);
+                        if (!rem.trim().isEmpty()) {
+                            spanIdx++;
+                            out.append("<span class=\"koboSpan\" id=\"kobo.").append(paraIdx).append('.').append(spanIdx).append("\">")
+                               .append(rem).append("</span>");
+                        } else {
+                            out.append(rem);
+                        }
+                    }
+                } else {
+                    out.append(text);
+                }
+                i = nextTag;
+            }
+        }
+        out.append("</div></div>");
+        return headPart + out + tailPart;
+    }
+
     static void sendBookBinary(HttpExchange ex, String uuid, String requestedFilename, boolean headOnly, boolean preferKoboEpub) throws IOException {
         Map<String, Object> book = EREADER_BOOKS_BY_UUID.get(uuid);
         if (book == null || Boolean.TRUE.equals(book.get("removed"))) {
@@ -1187,7 +1369,8 @@ public class InkframeDevServer {
             return;
         }
         String fmt = String.valueOf(book.getOrDefault("format", "epub"));
-        boolean wantsKoboComp = preferKoboEpub || (requestedFilename != null && requestedFilename.toLowerCase(Locale.ROOT).endsWith(".epub") && !"epub".equalsIgnoreCase(fmt));
+        boolean wantsKepub = preferKoboEpub || (requestedFilename != null && requestedFilename.toLowerCase(Locale.ROOT).endsWith(".kepub.epub"));
+        boolean wantsKoboComp = wantsKepub || (requestedFilename != null && requestedFilename.toLowerCase(Locale.ROOT).endsWith(".epub") && !"epub".equalsIgnoreCase(fmt));
         File koboComp = ereaderKoboEpubFile(uuid);
         boolean servingKoboComp = wantsKoboComp && koboComp.isFile() && koboComp.length() > 30;
         File bookFile = servingKoboComp ? koboComp : resolveEreaderBookFile(book);
@@ -1195,8 +1378,16 @@ public class InkframeDevServer {
             sendJsonRaw(ex, 502, map("error", "book-download-unavailable"), false);
             return;
         }
-        long fileLen = bookFile.length();
         String effectiveFmt = servingKoboComp ? "epub" : fmt;
+        boolean servedKepub = false;
+        if (wantsKepub && "epub".equalsIgnoreCase(effectiveFmt)) {
+            File kepubFile = ensureKepubFile(uuid, bookFile);
+            if (kepubFile != null && kepubFile != bookFile && kepubFile.isFile() && kepubFile.length() > 30) {
+                bookFile = kepubFile;
+                servedKepub = true;
+            }
+        }
+        long fileLen = bookFile.length();
         String title = String.valueOf(book.getOrDefault("title", "book"));
         String fname = (requestedFilename != null && !requestedFilename.isBlank())
             ? requestedFilename.replaceAll("[^a-zA-Z0-9._-]+", "_")
@@ -1206,6 +1397,7 @@ public class InkframeDevServer {
         ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"" + fname + "\"");
         ex.getResponseHeaders().set("Accept-Ranges", "bytes");
         ex.getResponseHeaders().set("Cache-Control", "private, max-age=3600");
+        if (servedKepub) ex.getResponseHeaders().set("X-Inkframe-Format", "kepub");
         if (!headOnly) EREADER_DELIVERIES.incrementAndGet();
         if (headOnly) {
             ex.getResponseHeaders().set("Content-Length", String.valueOf(fileLen));

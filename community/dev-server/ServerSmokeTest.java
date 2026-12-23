@@ -279,6 +279,29 @@ public class ServerSmokeTest {
         try (InputStream is = koboDl.getInputStream()) { is.read(epubMagic); }
         check(epubMagic[0] == 'P' && epubMagic[1] == 'K', "Downloaded EPUB starts with valid ZIP/EPUB PK signature");
 
+        // Verify true Kobo KEPUB transform (koboSpan + book-columns inside EPUB ZIP)
+        HttpURLConnection kepubReq = req(base + "/inkframe/ereader/download/" + upUuid + "/My_Notes_Guide.kepub.epub", "GET", null, null);
+        check(kepubReq.getResponseCode() == 200 && "kepub".equalsIgnoreCase(kepubReq.getHeaderField("X-Inkframe-Format")),
+            "KEPUB download returns 200 with X-Inkframe-Format: kepub");
+        boolean foundKoboSpan = false;
+        try (java.util.zip.ZipInputStream kzis = new java.util.zip.ZipInputStream(kepubReq.getInputStream())) {
+            java.util.zip.ZipEntry ze;
+            byte[] kbuf = new byte[4096];
+            while ((ze = kzis.getNextEntry()) != null) {
+                if (ze.getName().toLowerCase().endsWith(".xhtml")) {
+                    ByteArrayOutputStream kbaos = new ByteArrayOutputStream();
+                    int kn;
+                    while ((kn = kzis.read(kbuf)) >= 0) kbaos.write(kbuf, 0, kn);
+                    String kxhtml = kbaos.toString(StandardCharsets.UTF_8);
+                    if (kxhtml.contains("koboSpan") && kxhtml.contains("book-columns")) {
+                        foundKoboSpan = true;
+                        break;
+                    }
+                }
+            }
+        }
+        check(foundKoboSpan, "KEPUB ZIP XHTML contains koboSpan and book-columns markup");
+
         HttpURLConnection opds = req(base + "/opds", "GET", null, null);
         String opdsBody = readBody(opds);
         check(opds.getResponseCode() == 200 && String.valueOf(opds.getContentType()).contains("atom+xml") && opdsBody.contains("opds-spec.org/acquisition") && opdsBody.contains("My Notes Guide"), "GET /opds serves valid OPDS 1.2 Atom acquisition feed");

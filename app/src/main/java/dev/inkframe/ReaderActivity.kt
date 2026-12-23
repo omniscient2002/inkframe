@@ -366,13 +366,20 @@ class ReaderActivity : Activity() {
             marginEnd = dp(14)
             bottomMargin = dp(8)
         })
-        destinationDivider = View(this).apply { setBackgroundColor(HomeStyle.rule) }
-        libraryHost.addView(destinationDivider, LinearLayout.LayoutParams(-1, dp(1)))
+        destinationDivider = View(this).apply { setBackgroundColor(Color.TRANSPARENT); visibility = View.GONE }
+        libraryHost.addView(destinationDivider, LinearLayout.LayoutParams(-1, 0))
         destinationBar = LinearLayout(this).apply {
-            setBackgroundColor(ReaderStyle.PAPER)
             setBaselineAligned(false)
+            setPadding(dp(5), dp(4), dp(5), dp(4))
+            elevation = dp(8).toFloat()
+            clipToOutline = true
         }
-        libraryHost.addView(destinationBar, LinearLayout.LayoutParams(-1, dp(56)))
+        libraryHost.addView(destinationBar, LinearLayout.LayoutParams(-1, dp(62)).apply {
+            marginStart = dp(14)
+            marginEnd = dp(14)
+            bottomMargin = dp(10)
+            topMargin = dp(4)
+        })
         root.addView(libraryHost, FrameLayout.LayoutParams(-1, -1))
         applyInsets(libraryHost, top = true, bottom = true)
 
@@ -772,38 +779,27 @@ class ReaderActivity : Activity() {
 
     private fun refreshDestinationBar() {
         destinationBar.removeAllViews()
-        destinationBar.setBackgroundColor(HomeStyle.background)
-        destinationDivider.setBackgroundColor(HomeStyle.rule)
-        destinationDivider.visibility = destinationBar.visibility
+        val dockBg = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = dp(28).toFloat()
+            setColor(androidx.core.graphics.ColorUtils.blendARGB(HomeStyle.surface, HomeStyle.background, 0.28f))
+            setStroke(dp(1), HomeStyle.rule)
+        }
+        destinationBar.background = dockBg
+        destinationDivider.visibility = View.GONE
         for (target in Destination.entries) {
             val active = target == destination
-            val pill = false
-            val color = when {
-                active && pill -> HomeStyle.onAccent
-                active -> HomeStyle.accent
-                else -> HomeStyle.ink
-            }
-            val control = text(target.label, 12f, color, "sans-serif-medium").apply {
+            val color = if (active) HomeStyle.accent else HomeStyle.muted
+            val activeFill = androidx.core.graphics.ColorUtils.blendARGB(HomeStyle.surface, HomeStyle.accent, if (ReaderStyle.light) 0.14f else 0.22f)
+            val control = text(target.label, 11.5f, color, "sans-serif-medium").apply {
                 gravity = Gravity.CENTER
                 compoundDrawablePadding = dp(3)
-                setPadding(0, dp(4), 0, dp(3))
-                val glyph = InkIconDrawable(target.icon, color, dp(22)).apply {
-                    setBounds(0, 0, dp(22), dp(22))
+                setPadding(0, dp(5), 0, dp(4))
+                val glyph = InkIconDrawable(target.icon, color, dp(20)).apply {
+                    setBounds(0, 0, dp(20), dp(20))
                 }
                 setCompoundDrawables(null, glyph, null, null)
-                background = when {
-                    active && pill -> pressable(HomeStyle.accent, 16)
-                    active && ReaderStyle.preset == ColorPreset.MONOCHROME -> {
-                        android.graphics.drawable.LayerDrawable(arrayOf(
-                            pressable(Color.TRANSPARENT, 8),
-                            surface(HomeStyle.accent, 2),
-                        )).apply {
-                            setLayerSize(1, dp(34), dp(3))
-                            setLayerGravity(1, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-                        }
-                    }
-                    else -> pressable(Color.TRANSPARENT, 8)
-                }
+                background = if (active) pressable(activeFill, 22) else pressable(Color.TRANSPARENT, 22)
                 isFocusable = true
                 isSelected = active
                 setOnClickListener {
@@ -812,10 +808,8 @@ class ReaderActivity : Activity() {
                 }
             }
             destinationBar.addView(control, LinearLayout.LayoutParams(0, -1, 1f).apply {
-                marginStart = dp(5)
-                marginEnd = dp(5)
-                topMargin = dp(4)
-                bottomMargin = dp(4)
+                marginStart = dp(3)
+                marginEnd = dp(3)
             })
         }
     }

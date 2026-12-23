@@ -10,7 +10,7 @@ import {
 import { dayKey } from '../services/activityClock.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
 import { esc, formatClock, toast } from '../config.js';
-import { iconSvg } from '../icons.js?v=20';
+import { iconSvg } from '../icons.js?v=23';
 import { getState, updateState } from '../state.js?v=3';
 
 let focusEndAt = 0;

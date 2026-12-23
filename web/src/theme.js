@@ -1,26 +1,26 @@
 // 5 Curated Award-Winning Studio Themes — exact 1:1 parity with Android AppPalette.kt (WCAG AAA contrast).
 
 export const COLOR_PRESETS = [
-  { id: 'MONOCHROME', label: 'Obsidian Ink', desc: 'Alabaster paper, architectural black & crisp sans', heading: 'sans-black', darkShell: false,
+  { id: 'MONOCHROME', label: 'Alabaster Ink', desc: 'Gallery alabaster paper, obsidian ink & crisp sans', heading: 'sans-black', darkShell: false,
     tileRadius: 16, solidTiles: false,
-    shell: '#f7f5f0', shellSurface: '#eeebe4', shellAccent: '#111111', player: '#111214', playerSurface: '#1e2024', playerAccent: '#f8f5ec',
-    cats: ['#c04d46', '#36699b', '#ae6c20', '#257d79', '#805790', '#4b7a47', '#b8860b'] },
-  { id: 'PAPER_ORCHARD', label: 'Paper Orchard', desc: 'Warm blush-linen, mulberry ink & editorial serif', heading: 'serif', darkShell: false,
+    shell: '#fbf9f5', shellSurface: '#f1eee8', shellAccent: '#121214', player: '#111214', playerSurface: '#1d1f23', playerAccent: '#f8f5ec',
+    cats: ['#b84a43', '#2e5e8e', '#a8671e', '#1f736f', '#785088', '#3f7040', '#ad7e12'] },
+  { id: 'PAPER_ORCHARD', label: 'Rosewood Atelier', desc: 'Blush-linen paper, deep rosewood & editorial serif', heading: 'serif', darkShell: false,
     tileRadius: 20, solidTiles: false,
-    shell: '#faf4ec', shellSurface: '#efe3d8', shellAccent: '#8a2e47', player: '#26161d', playerSurface: '#38222c', playerAccent: '#f6b3a8',
-    cats: ['#a14361', '#7f5a4b', '#a46439', '#4d736b', '#7b526e', '#4c7055', '#a6653b'] },
-  { id: 'BOTANICAL_SAGE', label: 'Botanical Sage', desc: 'Oat parchment, forest pine & biophilic serif', heading: 'serif', darkShell: false,
+    shell: '#fbf5f0', shellSurface: '#f1e6dd', shellAccent: '#7a1f38', player: '#24141b', playerSurface: '#361f29', playerAccent: '#f7b8ad',
+    cats: ['#9b3b58', '#785243', '#9e5e34', '#426b63', '#734b67', '#43694c', '#9e5f35'] },
+  { id: 'BOTANICAL_SAGE', label: 'Kyoto Moss', desc: 'Warm parchment, forest pine & biophilic serif', heading: 'serif', darkShell: false,
     tileRadius: 18, solidTiles: false,
-    shell: '#f2f0e8', shellSurface: '#e3e5da', shellAccent: '#2d5a43', player: '#15211b', playerSurface: '#213229', playerAccent: '#a7dfb9',
-    cats: ['#2d5a43', '#b85d42', '#b07a22', '#3a6b78', '#6d557a', '#3e7347', '#966434'] },
-  { id: 'KYOTO_KINTSUGI', label: 'Kyoto Kintsugi', desc: 'Sumi charcoal, warm gold & jade celadon', heading: 'serif', darkShell: true,
+    shell: '#f4f2ea', shellSurface: '#e6e7dc', shellAccent: '#1d4d3a', player: '#13201a', playerSurface: '#1e3027', playerAccent: '#a8e0bb',
+    cats: ['#24543e', '#b2573d', '#a6731e', '#336470', '#674f74', '#376c42', '#8e5e30'] },
+  { id: 'KYOTO_KINTSUGI', label: 'Sumi Gold', desc: 'Sumi charcoal canvas, brushed gold & jade accents', heading: 'serif', darkShell: true,
     tileRadius: 16, solidTiles: false,
-    shell: '#0f0e0d', shellSurface: '#1b1916', shellAccent: '#e2bc54', player: '#171513', playerSurface: '#25211d', playerAccent: '#f0cf74',
-    cats: ['#e2bc54', '#6eb5a3', '#d48462', '#8eb0cf', '#bc93bd', '#82b37f', '#e6a667'] },
-  { id: 'MIDNIGHT_INDIGO', label: 'Midnight Atlas', desc: 'Abyssal sapphire, glacier ice & crisp sans', heading: 'sans-serif-medium', darkShell: true,
+    shell: '#0d0c0b', shellSurface: '#181614', shellAccent: '#e6c15c', player: '#151311', playerSurface: '#231f1b', playerAccent: '#f2d37a',
+    cats: ['#e6c15c', '#6eb8a5', '#d98664', '#8eb2d2', '#c197c2', '#84b781', '#eba96a'] },
+  { id: 'MIDNIGHT_INDIGO', label: 'Nocturne Atlas', desc: 'Abyssal sapphire night, glacier ice & crisp sans', heading: 'sans-serif-medium', darkShell: true,
     tileRadius: 16, solidTiles: false,
-    shell: '#09101e', shellSurface: '#131e32', shellAccent: '#7dd3fc', player: '#0f172a', playerSurface: '#1c2942', playerAccent: '#a5b4fc',
-    cats: ['#f472b6', '#7dd3fc', '#fbbf24', '#34d399', '#a5b4fc', '#4ade80', '#fb923c'] },
+    shell: '#080e1b', shellSurface: '#111b30', shellAccent: '#82d4fa', player: '#0d1526', playerSurface: '#182540', playerAccent: '#a9b9ff',
+    cats: ['#f472b6', '#82d4fa', '#fbbf24', '#34d399', '#a9b9ff', '#4ade80', '#fb923c'] },
 ];
 
 const LEGACY_PRESET_MAP = {
@@ -182,22 +182,27 @@ export function applyInkframePalette(presetId, mode = 'system', oledBlack = fals
 
   const [bgR, bgG, bgB] = hexToRgb(p.bg);
   const [acR, acG, acB] = hexToRgb(p.accent);
-  const surfaceElevated = p.dark ? blendHex(p.surface, '#ffffff', 0.055) : blendHex(p.surface, '#ffffff', 0.62);
-  const surfaceSubtle = p.dark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(18, 18, 18, 0.05)';
+  const [c1R, c1G, c1B] = hexToRgb(p.preset.cats[1]);
+  const [c2R, c2G, c2B] = hexToRgb(p.preset.cats[0]);
+  const auraAlpha = p.dark ? '0.11' : '0.075';
+  const ambientAura = `radial-gradient(62% 48% at 14% 0%, rgba(${acR}, ${acG}, ${acB}, ${auraAlpha}) 0%, transparent 72%), radial-gradient(50% 42% at 90% 8%, rgba(${c1R}, ${c1G}, ${c1B}, ${p.dark ? '0.09' : '0.055'}) 0%, transparent 70%), radial-gradient(45% 40% at 50% 100%, rgba(${c2R}, ${c2G}, ${c2B}, ${p.dark ? '0.07' : '0.045'}) 0%, transparent 75%)`;
+  const surfaceElevated = p.dark ? blendHex(p.surface, '#ffffff', 0.055) : blendHex(p.surface, '#ffffff', 0.65);
+  const surfaceSubtle = p.dark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(18, 18, 18, 0.048)';
   const glassBg = p.dark
-    ? `rgba(${bgR}, ${bgG}, ${bgB}, 0.76)`
-    : `rgba(${bgR}, ${bgG}, ${bgB}, 0.80)`;
-  const glassBorder = p.dark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(18, 18, 18, 0.09)';
-  const glassSpecular = p.dark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.78)';
-  const hairline = p.dark ? 'rgba(255, 255, 255, 0.085)' : 'rgba(18, 18, 18, 0.08)';
-  const shadowSm = p.dark ? '0 2px 10px rgba(0, 0, 0, 0.34)' : '0 2px 10px rgba(18, 18, 18, 0.06)';
-  const shadowMd = p.dark ? '0 10px 28px rgba(0, 0, 0, 0.44)' : '0 10px 28px rgba(18, 18, 18, 0.09)';
+    ? `rgba(${bgR}, ${bgG}, ${bgB}, 0.72)`
+    : `rgba(${bgR}, ${bgG}, ${bgB}, 0.78)`;
+  const glassBorder = p.dark ? 'rgba(255, 255, 255, 0.13)' : 'rgba(18, 18, 18, 0.09)';
+  const glassSpecular = p.dark ? 'rgba(255, 255, 255, 0.20)' : 'rgba(255, 255, 255, 0.84)';
+  const hairline = p.dark ? 'rgba(255, 255, 255, 0.085)' : 'rgba(18, 18, 18, 0.075)';
+  const shadowSm = p.dark ? '0 2px 12px rgba(0, 0, 0, 0.36)' : '0 2px 12px rgba(18, 18, 18, 0.055)';
+  const shadowMd = p.dark ? '0 12px 32px rgba(0, 0, 0, 0.48)' : '0 12px 32px rgba(18, 18, 18, 0.085)';
   const shadowGlass = p.dark
-    ? '0 16px 42px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.30)'
-    : '0 14px 36px rgba(18, 18, 18, 0.12), 0 2px 6px rgba(18, 18, 18, 0.05)';
-  const accentGlow = `rgba(${acR}, ${acG}, ${acB}, ${p.dark ? '0.20' : '0.14'})`;
+    ? '0 18px 46px rgba(0, 0, 0, 0.58), 0 2px 8px rgba(0, 0, 0, 0.30)'
+    : '0 16px 40px rgba(18, 18, 18, 0.11), 0 2px 6px rgba(18, 18, 18, 0.04)';
+  const accentGlow = `rgba(${acR}, ${acG}, ${acB}, ${p.dark ? '0.22' : '0.14'})`;
 
   root.setProperty('--bg', p.bg);
+  root.setProperty('--ambient-aura', ambientAura);
   root.setProperty('--home-tile-radius', (p.preset.tileRadius || 16) + 'px');
   root.setProperty('--surface', p.surface);
   root.setProperty('--surface-elevated', surfaceElevated);

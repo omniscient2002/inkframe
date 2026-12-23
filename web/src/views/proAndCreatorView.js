@@ -6,6 +6,7 @@
 // 5. Indie Originals Full-Screen Reader (#/original?id=...)
 // 6. Creator Studio Dashboard & Publisher (#/creator-studio)
 import { closeModal, esc, openModal, toast } from '../config.js';
+import { iconSvg } from '../icons.js?v=23';
 import {
   claimReferralCode,
   fetchCreatorCatalog,
@@ -20,6 +21,7 @@ import {
   addCoins,
   applyReferralRewardsLocal,
   cancelProTrial,
+  createGiftPassCode,
   getGrowthSnapshot,
   markChapterUnlockedLocal,
   saveOnboardingPlan,
@@ -39,11 +41,11 @@ const FORMAT_CHOICES = [
 ];
 
 const VIBE_CHOICES = [
-  { id: 'MONOCHROME', label: 'Obsidian Ink', desc: 'Alabaster paper & jet black minimalism (OLED ready)' },
-  { id: 'PAPER_ORCHARD', label: 'Paper Orchard', desc: 'Warm blush-linen paper & deep mulberry serif' },
-  { id: 'BOTANICAL_SAGE', label: 'Botanical Sage', desc: 'Oat parchment & calm forest pine wellness palette' },
-  { id: 'KYOTO_KINTSUGI', label: 'Kyoto Kintsugi', desc: 'Sumi charcoal dark mode & 24k liquid gold' },
-  { id: 'MIDNIGHT_INDIGO', label: 'Midnight Atlas', desc: 'Abyssal sapphire dark mode & luminous ice accent' },
+  { id: 'MONOCHROME', label: 'Alabaster Ink', desc: 'Gallery alabaster paper, obsidian ink & crisp sans' },
+  { id: 'PAPER_ORCHARD', label: 'Rosewood Atelier', desc: 'Blush-linen paper, deep rosewood & editorial serif' },
+  { id: 'BOTANICAL_SAGE', label: 'Kyoto Moss', desc: 'Warm parchment, forest pine & biophilic serif' },
+  { id: 'KYOTO_KINTSUGI', label: 'Sumi Gold', desc: 'Sumi charcoal canvas, brushed gold & jade accents' },
+  { id: 'MIDNIGHT_INDIGO', label: 'Nocturne Atlas', desc: 'Abyssal sapphire night, glacier ice & crisp sans' },
 ];
 
 const workCache = new Map();
@@ -311,61 +313,77 @@ export function renderProView(root) {
   function paint() {
     const snap = getGrowthSnapshot();
     const p = snap.pricing;
+    const priceLine = billing === 'lifetime' ? p.lifetime : billing === 'annual' ? `${p.annual} (${p.annualMonthlyEquiv})` : p.monthly;
     root.innerHTML = `
       <div class="pro-screen">
         <div class="pro-hero-card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <span class="pro-eyebrow">INKFRAME PRO</span>
-            <button type="button" class="btn btn-secondary btn-sm" id="pro-region-btn">${snap.region === 'IN' ? 'India (₹)' : 'Global ($)'} ⇄</button>
+            <span class="pro-eyebrow" style="display:inline-flex;align-items:center;gap:5px">${iconSvg('crown', 13)} INKFRAME PRO</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="pro-region-btn">${snap.region === 'IN' ? 'India (₹)' : 'Global ($)'}</button>
           </div>
-          <h1 style="margin:8px 0 6px;font-size:25px;font-family:var(--font-heading)">Read deeper. Sync everywhere.</h1>
-          <p style="margin:0 0 12px;font-size:13.5px;color:var(--muted)">
-            Your library, Free Classics, Daily Reading &amp; Community are always free. Pro unlocks cloud sync, bonus coins, and studio perks.
+          <h1 style="margin:8px 0 6px;font-size:26px;font-family:var(--font-heading);letter-spacing:-0.025em">Read deeper. Sync everywhere.</h1>
+          <p style="margin:0 0 14px;font-size:13.5px;color:var(--muted)">
+            Your library, Free Classics, Daily Reading &amp; Community are always free. Pro unlocks automatic Kobo KEPUB sync, cloud shelves, bonus coins, and studio craft.
           </p>
           ${snap.proActive ? `
             <div class="pro-active-banner">
-              <strong>👑 Inkframe Pro Active (${snap.proDaysLeft} days remaining)</strong>
+              <strong style="display:inline-flex;align-items:center;gap:6px">${iconSvg('crown', 15)} Inkframe Pro Active (${snap.proDaysLeft} days remaining)</strong>
               <button type="button" class="btn btn-secondary btn-sm" id="pro-cancel-btn">Switch to Free</button>
             </div>
           ` : `
-            <div class="tabs-row" style="margin-bottom:10px">
-              <button type="button" class="tab-btn ${billing === 'annual' ? 'active' : ''}" data-bill="annual">Annual · ${esc(p.annual)} (${esc(p.annualMonthlyEquiv)})</button>
-              <button type="button" class="tab-btn ${billing === 'monthly' ? 'active' : ''}" data-bill="monthly">Monthly · ${esc(p.monthly)}</button>
+            <div class="pro-tier-track" role="tablist" aria-label="Billing cycle">
+              <button type="button" class="pro-tier-btn ${billing === 'monthly' ? 'active' : ''}" data-bill="monthly">Monthly</button>
+              <button type="button" class="pro-tier-btn ${billing === 'annual' ? 'active' : ''}" data-bill="annual">Annual · -33%</button>
+              <button type="button" class="pro-tier-btn ${billing === 'lifetime' ? 'active' : ''}" data-bill="lifetime">Lifetime</button>
             </div>
-            <div style="font-size:12px;color:var(--accent);font-weight:700;margin-bottom:10px">${esc(p.savingsBadge)}</div>
-            <button type="button" class="btn btn-primary" id="pro-start-trial" style="width:100%">Start 14-Day Free Trial (+50 Bonus Coins)</button>
+            <div style="text-align:center;margin:10px 0 12px">
+              <div class="tabular" style="font-size:28px;font-family:var(--font-heading);font-weight:var(--weight-heading)">${esc(priceLine)}</div>
+              <div style="font-size:12px;color:var(--accent);font-weight:600;margin-top:2px">${billing === 'lifetime' ? 'Pay once · Keep Inkframe Pro forever' : esc(p.savingsBadge)}</div>
+            </div>
+            <button type="button" class="btn btn-primary" id="pro-start-trial" style="width:100%">${billing === 'lifetime' ? 'Activate Lifetime Preview (+100 Bonus Coins)' : 'Start 14-Day Free Trial (+50 Bonus Coins)'}</button>
           `}
         </div>
 
-        <h2 style="margin:16px 0 8px;font-size:18px">What’s Included in Pro</h2>
-        <div class="cards-stack">
+        <h2 style="margin:18px 0 8px;font-size:17px">Free vs Pro</h2>
+        <div class="pro-compare-grid">
+          <div class="pro-compare-head">Feature</div>
+          <div class="pro-compare-head" style="text-align:center">Free</div>
+          <div class="pro-compare-head" style="text-align:center;color:var(--accent)">Pro</div>
           ${[
-            ['☁️ Multi-Device Sync', 'Sync books, highlights & reading progress across Web, Android, Kobo & eReaders.'],
-            ['🪙 +50 Monthly Coins', 'Unlock indie chapters & tip independent authors directly.'],
-            ['🛡️ Streak Shields', 'Protect your reading streak automatically on busy days.'],
-            ['🎨 Studio Customization', 'All 5 studio themes, custom accents, OLED black & HD Quote Cards.'],
-            ['📰 Reading Archive', 'Save articles offline and revisit your Daily Highlights anytime.'],
-          ].map(([t, s]) => `
-            <div class="settings-row">
-              <div><div class="settings-row-title">${t}</div><div class="settings-row-sub">${s}</div></div>
-              <span style="color:var(--accent);font-weight:700">✓</span>
-            </div>
+            ['Library, Free Classics & Community', 'Included', 'Included'],
+            ['Automatic Kobo KEPUB & Kindle Sync', 'Manual', 'Auto'],
+            ['Monthly Creator Coins', '—', '+60 / mo'],
+            ['Streak Shields', '1', '3'],
+            ['Studio Themes & Pure Black OLED', 'All 5', 'All 5 + Custom'],
+            ['Club Bundle Discounts', '—', '20% Off'],
+          ].map(([feat, freeVal, proVal]) => `
+            <div>${feat}</div>
+            <div class="pro-compare-free">${freeVal}</div>
+            <div class="pro-compare-pro">${proVal === 'Included' ? iconSvg('check', 15) : proVal}</div>
           `).join('')}
         </div>
 
-        <h2 style="margin:16px 0 8px;font-size:18px">Growth &amp; Creator Shortcuts</h2>
+        <div class="settings-row" style="margin-bottom:14px">
+          <div>
+            <div class="settings-row-title" style="display:inline-flex;align-items:center;gap:6px">${iconSvg('gift', 15)} Gift an Inkframe Pro Pass</div>
+            <div class="settings-row-sub">Generate a shareable 30-day Pro gift code for a friend or book club.</div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="pro-gift-btn">Create Gift</button>
+        </div>
+
+        <h2 style="margin:16px 0 8px;font-size:17px">Creator &amp; Growth</h2>
         <div class="cards-stack">
           <a class="settings-row" href="#/wallet" style="text-decoration:none;color:inherit">
-            <div><div class="settings-row-title">🪙 Coin Wallet (${snap.coins} Coins)</div><div class="settings-row-sub">Top up or check your earned coins ledger</div></div>
-            <span style="color:var(--accent);font-weight:700">Open ›</span>
+            <div><div class="settings-row-title">Coin Wallet (${snap.coins} Coins)</div><div class="settings-row-sub">Top up or review your coin ledger</div></div>
+            <span style="color:var(--accent);display:grid;place-items:center">${iconSvg('chevron', 16)}</span>
           </a>
           <a class="settings-row" href="#/referrals" style="text-decoration:none;color:inherit">
-            <div><div class="settings-row-title">🤝 Invite Friends (Earn 30-Day Pro Free)</div><div class="settings-row-sub">Your code: ${esc(snap.referralCode)} · ${snap.referredCount}/5 friends invited</div></div>
-            <span style="color:var(--accent);font-weight:700">Invite ›</span>
+            <div><div class="settings-row-title">Invite Friends (Earn 30-Day Pro Free)</div><div class="settings-row-sub">Your code: ${esc(snap.referralCode)} · ${snap.referredCount}/5 invited</div></div>
+            <span style="color:var(--accent);display:grid;place-items:center">${iconSvg('chevron', 16)}</span>
           </a>
           <a class="settings-row" href="#/bookstore?tab=originals" style="text-decoration:none;color:inherit">
-            <div><div class="settings-row-title">✍️ Indie Originals &amp; Creator Studio</div><div class="settings-row-sub">Read indie chapters or publish your own series (80% creator payout)</div></div>
-            <span style="color:var(--accent);font-weight:700">Open ›</span>
+            <div><div class="settings-row-title">Indie Originals &amp; Creator Studio</div><div class="settings-row-sub">Read indie chapters or publish your own series (85% creator payout)</div></div>
+            <span style="color:var(--accent);display:grid;place-items:center">${iconSvg('chevron', 16)}</span>
           </a>
         </div>
       </div>
@@ -380,7 +398,13 @@ export function renderProView(root) {
     });
     root.querySelector('#pro-start-trial')?.addEventListener('click', () => {
       activateProTrial(billing);
+      if (billing === 'lifetime') addCoins(50, 'Lifetime Studio Bonus');
       paint();
+    });
+    root.querySelector('#pro-gift-btn')?.addEventListener('click', () => {
+      const code = createGiftPassCode();
+      navigator.clipboard?.writeText(code).catch(() => {});
+      toast(`Gift pass created & copied: ${code}`);
     });
     root.querySelector('#pro-cancel-btn')?.addEventListener('click', () => {
       cancelProTrial();

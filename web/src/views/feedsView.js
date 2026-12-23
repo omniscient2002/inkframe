@@ -1,6 +1,6 @@
 // Exact 1:1 Web port of Android Inkframe's FeedReaderActivity.kt (Essential Daily Reading & RSS/Atom Reader).
 import { closeModal, esc, openModal, toast } from '../config.js';
-import { iconSvg } from '../icons.js?v=20';
+import { iconSvg } from '../icons.js?v=23';
 import { observeReading } from '../services/activityClock.js';
 import {
   ALL_PILLARS,

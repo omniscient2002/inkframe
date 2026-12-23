@@ -1,6 +1,6 @@
 // Unified Music Library View — Consistent topbar "+ Add", "My Library | Free Library" tabs & full local player.
 import { esc, openModal, toast } from '../config.js';
-import { iconSvg } from '../icons.js?v=20';
+import { iconSvg } from '../icons.js?v=23';
 import { updateMusicQueueDetails } from '../services/audioPlayer.js?v=3';
 import { setTopbarAddAction } from '../services/navigation.js';
 import { getState, localShelfFiles, registerLocalFile, saveMusicStream, updateState } from '../state.js?v=3';

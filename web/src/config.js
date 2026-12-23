@@ -42,6 +42,15 @@ export function formatClock(sec) {
   return `${m}:${String(rem).padStart(2, '0')}`;
 }
 
+export function withViewTransition(fn) {
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  if (!reduced && typeof document.startViewTransition === 'function') {
+    try { return document.startViewTransition(() => { fn(); }); } catch { /* fallback */ }
+  }
+  fn();
+  return null;
+}
+
 export function toast(message, durationMs = 2800) {
   const root = document.getElementById('toast-root');
   if (!root) return;
@@ -108,6 +117,48 @@ export function openModal({ title, bodyHtml, wide = false, sheet = false, fullsc
   if (!fullscreen) {
     escListener = (e) => { if (e.key === 'Escape') close(); };
     document.addEventListener('keydown', escListener);
+  }
+  if (isSheet) {
+    const card = root.querySelector('.modal-card');
+    const handle = root.querySelector('.sheet-handle');
+    const head = root.querySelector('.modal-head');
+    const startTargets = [handle, head].filter(Boolean);
+    let dragging = false;
+    let startY = 0;
+    let deltaY = 0;
+    const onDown = (e) => {
+      if (e.target.closest('button, a, input, select, textarea')) return;
+      dragging = true;
+      startY = e.clientY;
+      deltaY = 0;
+      card.style.transition = 'none';
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    };
+    const onMove = (e) => {
+      if (!dragging) return;
+      deltaY = Math.max(0, e.clientY - startY);
+      card.style.transform = `translateY(${deltaY}px)`;
+      card.style.opacity = String(Math.max(0.55, 1 - deltaY / 320));
+    };
+    const onUp = () => {
+      if (!dragging) return;
+      dragging = false;
+      card.style.transition = 'transform 240ms var(--ease-spring), opacity 200ms ease';
+      if (deltaY > 90) {
+        card.style.transform = 'translateY(100%)';
+        card.style.opacity = '0';
+        setTimeout(close, 160);
+      } else {
+        card.style.transform = '';
+        card.style.opacity = '';
+      }
+    };
+    for (const t of startTargets) {
+      t.addEventListener('pointerdown', onDown);
+      t.addEventListener('pointermove', onMove);
+      t.addEventListener('pointerup', onUp);
+      t.addEventListener('pointercancel', onUp);
+    }
   }
   if (onMount) onMount(root.querySelector('#modal-body-slot'), close);
 }

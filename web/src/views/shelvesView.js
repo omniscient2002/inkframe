@@ -1,15 +1,15 @@
 // Exact Android Shelf Views + Full Collections Manager, Cross-Device Reading Sync Hub & Unified Global Search!
 import { CATALOGS } from '../../data/catalogs.js';
 import { esc, openModal, toast } from '../config.js';
-import { iconSvg } from '../icons.js?v=20';
+import { iconSvg } from '../icons.js?v=23';
 import { loadFeedSnapshot } from '../services/feedsEngine.js';
 import { openQuoteCardStudio } from '../components/quoteCardStudio.js';
 import { openShelfEntry } from '../services/localReader.js?v=3';
 import { goBack, setTopbarAddAction } from '../services/navigation.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
 import { addQuickNote, deleteQuickNote, getState, localShelfFiles, updateState } from '../state.js?v=3';
-import { renderEreaderSyncView } from './ereaderSyncView.js?v=19';
-import { renderReadingShelf, shelfTitle } from './readingShelf.js?v=20';
+import { renderEreaderSyncView } from './ereaderSyncView.js?v=23';
+import { renderReadingShelf, shelfTitle } from './readingShelf.js?v=23';
 
 export function renderComicsShelf(root) {
   renderReadingShelf(root, {

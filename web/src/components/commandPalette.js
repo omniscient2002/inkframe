@@ -1,12 +1,12 @@
 // Linear / cmdk-inspired Quick Switcher Command Palette (Cmd+K / Ctrl+K / '/' or Search icon).
 import { esc, toast } from '../config.js';
-import { iconSvg } from '../icons.js?v=20';
+import { iconSvg } from '../icons.js?v=23';
 import { openShelfEntry } from '../services/localReader.js?v=3';
 import { localShelfFiles, setAppearance } from '../state.js?v=3';
-import { COLOR_PRESETS } from '../theme.js?v=20';
-import { openQuickNotesDrawer } from './stickyNotes.js?v=20';
-import { openMessagesInbox } from './messagesModal.js?v=20';
-import { openAuthModal } from './authModal.js?v=20';
+import { COLOR_PRESETS } from '../theme.js?v=23';
+import { openQuickNotesDrawer } from './stickyNotes.js?v=23';
+import { openMessagesInbox } from './messagesModal.js?v=23';
+import { openAuthModal } from './authModal.js?v=23';
 
 const ROUTE_ITEMS = [
   { label: 'Library', sub: 'Home overview & continue reading', icon: 'library', hash: '#/home' },
@@ -96,13 +96,13 @@ export function openCommandPalette({ onImport = null, onThemeChanged = null } = 
     <div class="cmdk-panel">
       <div class="cmdk-input-row">
         ${iconSvg('search', 18)}
-        <input type="search" class="cmdk-input" id="cmdk-input" placeholder="Search library, jump to a screen, or switch theme…" autocomplete="off" spellcheck="false" />
-        <button type="button" class="cmdk-esc" id="cmdk-close">Esc</button>
+        <input type="search" class="cmdk-input" id="cmdk-input" placeholder="Search library, shelves, actions &amp; themes…" autocomplete="off" spellcheck="false" />
+        <button type="button" class="modal-close-circle" id="cmdk-close" aria-label="Close search">${iconSvg('close', 15)}</button>
       </div>
       <div class="cmdk-list" id="cmdk-list" role="listbox"></div>
       <div class="cmdk-footer">
-        <span>↑↓ Navigate · ↵ Open · Esc Close</span>
-        <span>${iconSvg('command', 12)} K</span>
+        <span>Use arrow keys to navigate and Enter to open</span>
+        <span>Inkframe Quick Search</span>
       </div>
     </div>
   `;

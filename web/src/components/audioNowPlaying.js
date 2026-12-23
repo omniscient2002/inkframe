@@ -1,7 +1,7 @@
 import { esc, formatClock, openModal, toast } from '../config.js';
-import { iconSvg } from '../icons.js?v=20';
+import { iconSvg } from '../icons.js?v=23';
 import { getState, localShelfFiles, updateState } from '../state.js?v=3';
-import { editReadingLog } from '../views/activityView.js?v=20';
+import { editReadingLog } from '../views/activityView.js?v=23';
 import {
   audiobookSkipOptions, setAudiobookPreferences, setAudiobookBoost, getPlaybackSnapshot, seekTo, setPlaybackSpeed, setSleepTimer,
   skipBy, subscribePlayer, togglePlayPause,

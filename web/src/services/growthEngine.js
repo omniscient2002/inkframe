@@ -12,7 +12,8 @@ export const PRO_PLANS = {
     monthly: '₹99/mo',
     annual: '₹799/yr',
     annualMonthlyEquiv: '₹66/mo',
-    savingsBadge: 'Save 33% · Web Direct (0% store fee)',
+    lifetime: '₹1,999 once',
+    savingsBadge: 'Save 33% on Annual · Direct web checkout',
     coinPacks: [
       { id: 'pack-50', coins: 50, bonus: 0, price: '₹19', label: 'Starter Pouch', note: 'Unlock 5 indie chapters' },
       { id: 'pack-150', coins: 150, bonus: 20, price: '₹49', label: 'Reader Bundle', note: 'Best value · +20 bonus coins', popular: true },
@@ -24,7 +25,8 @@ export const PRO_PLANS = {
     monthly: '$4.99/mo',
     annual: '$39.99/yr',
     annualMonthlyEquiv: '$3.33/mo',
-    savingsBadge: 'Save 33% · Web Direct (0% store fee)',
+    lifetime: '$89.99 once',
+    savingsBadge: 'Save 33% on Annual · Direct web checkout',
     coinPacks: [
       { id: 'pack-50', coins: 50, bonus: 0, price: '$0.99', label: 'Starter Pouch', note: 'Unlock 5 indie chapters' },
       { id: 'pack-150', coins: 150, bonus: 20, price: '$2.49', label: 'Reader Bundle', note: 'Best value · +20 bonus coins', popular: true },
@@ -32,6 +34,13 @@ export const PRO_PLANS = {
     ],
   },
 };
+
+export function createGiftPassCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let tail = '';
+  for (let i = 0; i < 6; i++) tail += chars[Math.floor(Math.random() * chars.length)];
+  return `GIFT-INK-${tail}`;
+}
 
 export const REFERRAL_MILESTONES = [
   { target: 1, title: 'Community Ambassador', reward: 'Ambassador Badge + 200 XP + 1 Streak Shield' },
