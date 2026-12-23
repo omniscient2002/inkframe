@@ -3,15 +3,15 @@
 import { esc, getApiBaseUrl, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=23';
 import { openShelfEntry } from '../services/localReader.js?v=3';
-import { communityRequest as request } from '../services/api.js?v=3';
-import { getGrowthSnapshot } from '../services/growthEngine.js';
+import { communityRequest as request } from '../services/api.js?v=26';
+import { getGrowthSnapshot } from '../services/growthEngine.js?v=26';
 import { getRewardsSnapshot, syncLeaderboardQuietly } from '../services/rewardsEngine.js';
 import { openQuoteCardStudio } from '../components/quoteCardStudio.js';
 import { buildAvatarSvgDataUrl, openAvatarStudio, syncMyAvatarToServer } from '../components/avatarStudio.js?v=23';
-import { getAuthSession, openAuthModal, refreshSessionQuietly, signOutAccount } from '../components/authModal.js?v=23';
+import { applySignedInUser, evaluatePasswordStrength, getAuthSession, openAuthModal, refreshSessionQuietly, signOutAccount } from '../components/authModal.js?v=26';
 import { openDirectChat, openMessagesInbox } from '../components/messagesModal.js?v=23';
-import { openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=25';
-import { getState, localShelfFiles, setAppearance, updateState } from '../state.js?v=3';
+import { openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=26';
+import { getState, localShelfFiles, setAppearance, updateState } from '../state.js?v=26';
 import { COLOR_PRESETS, CUSTOM_ACCENT_SWATCHES } from '../theme.js?v=23';
 
 const buckets = [
@@ -49,7 +49,7 @@ export function renderProfileView(root) {
     openAvatarStudio({
       initialSpec: targetProfile.avatarSpec || null,
       initialPhoto: targetProfile.photo || '',
-      name: targetProfile.name || 'Alex Reader',
+      name: targetProfile.name || getAuthSession().user?.name || 'Reader',
       async onSave({ photo, avatarSpec }) {
         if (afterSave) {
           afterSave({ photo, avatarSpec });
@@ -185,8 +185,8 @@ export function renderProfileView(root) {
     const auth = getAuthSession();
     const rw = getRewardsSnapshot();
     const growth = getGrowthSnapshot();
-    const displayName = profile.name || auth.user?.name || 'Alex Reader';
-    const handle = profile.handle || auth.user?.handle || 'alex_reader';
+    const displayName = profile.name || auth.user?.name || 'Reader';
+    const handle = profile.handle || auth.user?.handle || 'reader';
     const postsCount = social?.postsCount ?? (social?.posts?.length || 0);
     const followersCount = social?.followersCount ?? 0;
     const followingCount = social?.followingCount ?? 0;
@@ -254,7 +254,8 @@ export function renderProfileView(root) {
 
         <div class="ig-highlights-row">
           <a class="ig-highlight-pill" href="#/activity?tab=achievements"><span>${iconSvg('trophy', 17)}</span><small>${rw.unlockedCount}/${rw.totalAchievements}</small></a>
-          <a class="ig-highlight-pill ${growth.proActive ? 'pro-lit' : ''}" href="#/pro"><span>${iconSvg('crown', 17)}</span><small>${growth.proActive ? 'Pro Active' : 'Pro'}</small></a>
+          <a class="ig-highlight-pill ${growth.proActive ? 'pro-lit' : ''}" href="#/pro"><span>${iconSvg('crown', 17)}</span><small>${growth.proPlan === 'atelier' ? 'Atelier' : growth.proActive ? 'Plus' : 'Plans'}</small></a>
+          <a class="ig-highlight-pill" href="#/security"><span>${iconSvg('shield', 17)}</span><small>Security</small></a>
           <button type="button" class="ig-highlight-pill" id="prof-qc-btn"><span>${iconSvg('sparkles', 17)}</span><small>Quote</small></button>
           <button type="button" class="ig-highlight-pill" id="prof-ref-btn"><span>${iconSvg('userPlus', 17)}</span><small>Invite</small></button>
         </div>
@@ -487,12 +488,19 @@ export function renderSettingsView(root, onThemeChanged) {
     const s = getState();
     const auth = getAuthSession();
     root.innerHTML = `
-      <div class="settings-sec">Account</div>
+      <div class="settings-sec">Account &amp; Security</div>
       ${auth.authenticated && auth.user ? `
+        <a class="settings-row" href="#/security" style="text-decoration:none;color:inherit">
+          <div>
+            <div class="settings-row-title">${esc(auth.user.name || 'Signed In')} · Security &amp; 2FA</div>
+            <div class="settings-row-sub">${esc(auth.user.email || `@${auth.user.handle}`)} · ${auth.user.totpEnabled ? '2FA Enabled' : 'Password & active sessions'}</div>
+          </div>
+          <span style="color:var(--accent);display:grid;place-items:center">${iconSvg('chevron', 16)}</span>
+        </a>
         <div class="settings-row">
           <div>
-            <div class="settings-row-title">${esc(auth.user.name || 'Signed In')}</div>
-            <div class="settings-row-sub">${esc(auth.user.email || `@${auth.user.handle}`)} · Signed in via ${esc(auth.user.provider || 'email')}</div>
+            <div class="settings-row-title">Sign Out</div>
+            <div class="settings-row-sub">End this device session cleanly</div>
           </div>
           <button type="button" class="btn btn-secondary btn-sm" id="set-signout-btn">Sign Out</button>
         </div>
@@ -500,7 +508,7 @@ export function renderSettingsView(root, onThemeChanged) {
         <button type="button" class="settings-row" id="set-auth-btn">
           <div>
             <div class="settings-row-title">Sign In or Create Account</div>
-            <div class="settings-row-sub">Email, 6-digit code, Google, Apple &amp; GitHub</div>
+            <div class="settings-row-sub">Email, password &amp; TOTP 2FA</div>
           </div>
           <span style="color:var(--accent);font-weight:700">Sign In ›</span>
         </button>
@@ -564,7 +572,7 @@ export function renderSettingsView(root, onThemeChanged) {
 
       <div class="settings-sec">Library &amp; Sync</div>
       <a class="settings-row" href="#/pro" style="text-decoration:none;color:inherit">
-        <div><div class="settings-row-title">Inkframe Pro</div><div class="settings-row-sub">Membership, cloud sync &amp; Indie Originals</div></div>
+        <div><div class="settings-row-title">Membership &amp; Billing</div><div class="settings-row-sub">Free, Plus &amp; Atelier recurring plans, usage &amp; invoices</div></div>
         <span style="color:var(--accent);display:grid;place-items:center">${iconSvg('chevron', 16)}</span>
       </a>
       <button type="button" class="settings-row" id="set-personalize-btn">
@@ -607,7 +615,6 @@ export function renderSettingsView(root, onThemeChanged) {
     });
     root.querySelector('#set-signout-btn')?.addEventListener('click', async () => {
       await signOutAccount();
-      paint();
     });
     root.querySelectorAll('[data-mode]').forEach((b) => {
       b.onclick = () => { setAppearance({ themeMode: b.getAttribute('data-mode') }); onThemeChanged?.(); paint(); };
@@ -673,4 +680,229 @@ export function renderSettingsView(root, onThemeChanged) {
     });
   }
   paint();
+}
+
+export function renderSecurityView(root) {
+  let sessions = null;
+  let totpSetup = null; // { secret, otpauthUri }
+  let recoveryCodesOnce = null;
+
+  async function loadAll() {
+    try {
+      const [, sessData] = await Promise.all([
+        refreshSessionQuietly(),
+        request('auth/sessions'),
+      ]);
+      sessions = sessData?.sessions || [];
+    } catch {
+      sessions = sessions || [];
+    }
+    if (root.isConnected) paint();
+  }
+
+  function paint() {
+    const auth = getAuthSession();
+    const u = auth.user || {};
+    const totpOn = Boolean(u.totpEnabled);
+
+    root.innerHTML = `
+      <div class="detail-page sec-page">
+        <div class="sec-card">
+          <div class="sec-card-head">
+            <div>
+              <div class="pro-eyebrow">ACCOUNT &amp; CREDENTIALS</div>
+              <h2 class="sec-title">${esc(u.name || 'Inkframe Reader')}</h2>
+              <div class="sec-sub">${esc(u.email || '')} · @${esc(u.handle || '')} · ${esc(u.role || 'member')}</div>
+            </div>
+            <span class="sec-badge ${totpOn ? 'ok' : ''}">${totpOn ? '2FA Active' : 'Password Only'}</span>
+          </div>
+          <div class="sec-meta-row">
+            <span>Last password update: ${esc(String(u.passwordChangedAt || u.createdAt || '—').slice(0, 10))}</span>
+            <a class="btn btn-secondary btn-sm" href="#/pro">Manage Membership</a>
+          </div>
+        </div>
+
+        <div class="sec-card">
+          <h3 class="sec-section-title">${iconSvg('mail', 15)}<span>Email Address</span></h3>
+          <form class="cm-form" id="sec-email-form">
+            <label>Email<input class="input" name="email" type="email" required value="${esc(u.email || '')}" /></label>
+            <label>Current Password (required to change email)<input class="input" name="currentPassword" type="password" required placeholder="Confirm current password" autocomplete="current-password" /></label>
+            <div style="display:flex;justify-content:flex-end"><button type="submit" class="btn btn-secondary btn-sm">Update Email</button></div>
+          </form>
+        </div>
+
+        <div class="sec-card">
+          <h3 class="sec-section-title">${iconSvg('lock', 15)}<span>Change Password</span></h3>
+          <form class="cm-form" id="sec-pw-form">
+            <label>Current Password<input class="input" name="currentPassword" type="password" required autocomplete="current-password" placeholder="Current password" /></label>
+            <label>New Password<input class="input" id="sec-new-pw" name="newPassword" type="password" required minlength="10" maxlength="128" autocomplete="new-password" placeholder="10+ chars, mixed case, number &amp; symbol" /></label>
+            <div class="pw-meter" id="sec-pw-meter"><div class="pw-bars"><span></span><span></span><span></span><span></span></div><div class="pw-meta"><span id="sec-pw-label">Minimum 10 characters</span><span>Rotates all sessions</span></div></div>
+            <label>Confirm New Password<input class="input" name="confirmPassword" type="password" required minlength="10" autocomplete="new-password" placeholder="Re-enter new password" /></label>
+            <div style="display:flex;justify-content:flex-end"><button type="submit" class="btn btn-primary btn-sm">Update Password</button></div>
+          </form>
+        </div>
+
+        <div class="sec-card">
+          <div class="sec-card-head">
+            <h3 class="sec-section-title" style="margin:0">${iconSvg('shield', 15)}<span>Two-Factor Authentication (TOTP)</span></h3>
+            <span class="sec-badge ${totpOn ? 'ok' : ''}">${totpOn ? 'Enabled' : 'Off'}</span>
+          </div>
+          ${recoveryCodesOnce ? `
+            <div class="sec-recovery-box">
+              <strong>Save these 8 recovery codes now</strong>
+              <p class="sec-sub" style="margin:4px 0 8px">Each code works once if you lose your authenticator app. They will not be shown again.</p>
+              <div class="sec-recovery-grid">${recoveryCodesOnce.map((c) => `<code>${esc(c)}</code>`).join('')}</div>
+              <div style="display:flex;gap:8px;margin-top:10px">
+                <button type="button" class="btn btn-secondary btn-sm" id="sec-copy-rc">Copy Codes</button>
+                <button type="button" class="btn btn-primary btn-sm" id="sec-done-rc">I Saved Them</button>
+              </div>
+            </div>
+          ` : totpOn ? `
+            <p class="sec-sub" style="margin:8px 0 10px">Protected by TOTP authenticator (${Number(u.recoveryCodesRemaining) || 0} recovery codes remaining).</p>
+            <form class="cm-form" id="sec-2fa-disable">
+              <label>Current Password<input class="input" name="password" type="password" required autocomplete="current-password" /></label>
+              <label>6-Digit Authenticator or Recovery Code<input class="input" name="code" required maxlength="20" placeholder="123456" /></label>
+              <div style="display:flex;justify-content:flex-end"><button type="submit" class="btn btn-secondary btn-sm">Disable 2FA</button></div>
+            </form>
+          ` : totpSetup ? `
+            <p class="sec-sub" style="margin:8px 0">Add this secret key to Google Authenticator, 1Password, or Authy, then confirm with the 6-digit code:</p>
+            <div class="ref-code-box" style="margin-bottom:8px">
+              <code style="font-size:13px;word-break:break-all">${esc(totpSetup.secret)}</code>
+              <button type="button" class="btn btn-secondary btn-sm" id="sec-copy-secret">Copy Key</button>
+            </div>
+            <form class="cm-form" id="sec-2fa-enable">
+              <label>6-Digit Confirmation Code<input class="input" name="code" required maxlength="6" inputmode="numeric" placeholder="123456" /></label>
+              <div style="display:flex;justify-content:flex-end;gap:8px">
+                <button type="button" class="btn btn-secondary btn-sm" id="sec-2fa-cancel">Cancel</button>
+                <button type="submit" class="btn btn-primary btn-sm">Verify &amp; Enable 2FA</button>
+              </div>
+            </form>
+          ` : `
+            <p class="sec-sub" style="margin:8px 0 10px">Require a 6-digit code from your authenticator app every time you sign in on a new device.</p>
+            <button type="button" class="btn btn-primary btn-sm" id="sec-2fa-start">Set Up Authenticator App</button>
+          `}
+        </div>
+
+        <div class="sec-card">
+          <div class="sec-card-head">
+            <h3 class="sec-section-title" style="margin:0">${iconSvg('tablet', 15)}<span>Active Sessions (${sessions ? sessions.length : '…'})</span></h3>
+            <button type="button" class="btn btn-secondary btn-sm" id="sec-logout-all">Sign Out All</button>
+          </div>
+          <div class="cards-stack" style="margin-top:10px">
+            ${!sessions ? '<div class="loading-shell">Loading active sessions…</div>' : sessions.map((s) => `
+              <div class="session-row">
+                <div style="min-width:0">
+                  <div class="settings-row-title">${esc(s.deviceLabel)} ${s.current ? '<span class="sec-badge ok">This Device</span>' : ''}</div>
+                  <div class="settings-row-sub tabular">${esc(s.ipMasked)} · Active ${esc(s.lastSeenAt)}</div>
+                </div>
+                ${s.current ? '' : `<button type="button" class="btn btn-secondary btn-sm" data-revoke-sid="${esc(s.sessionId)}">Revoke</button>`}
+              </div>
+            `).join('') || '<p class="muted-note">No active sessions.</p>'}
+          </div>
+        </div>
+
+        <div class="sec-card sec-danger-card">
+          <h3 class="sec-section-title" style="color:#E11D48">${iconSvg('trash', 15)}<span>Delete Account</span></h3>
+          <p class="sec-sub" style="margin:4px 0 10px">Permanently removes your server account, sessions, and billing history. Cannot be undone.</p>
+          <form class="cm-form" id="sec-del-form">
+            <label>Confirm Password<input class="input" name="password" type="password" required placeholder="Enter password to permanently delete" /></label>
+            <div style="display:flex;justify-content:flex-end"><button type="submit" class="btn btn-secondary btn-sm" style="color:#E11D48;border-color:rgba(225,29,72,0.4)">Delete Account</button></div>
+          </form>
+        </div>
+      </div>
+    `;
+
+    const pwInp = root.querySelector('#sec-new-pw');
+    const pwMeter = root.querySelector('#sec-pw-meter');
+    const pwLbl = root.querySelector('#sec-pw-label');
+    pwInp?.addEventListener('input', () => {
+      const res = evaluatePasswordStrength(pwInp.value);
+      if (pwMeter) pwMeter.dataset.score = String(res.score);
+      if (pwLbl) pwLbl.textContent = !pwInp.value ? 'Minimum 10 characters' : res.ok ? `${res.label} password` : 'Add uppercase, number, symbol (or 14+ chars)';
+    });
+
+    root.querySelector('#sec-email-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const fd = new FormData(e.target);
+        const res = await request('auth/profile', { form: { email: fd.get('email'), currentPassword: fd.get('currentPassword') } });
+        applySignedInUser(res);
+        toast('Email updated.');
+        paint();
+      } catch (err) { toast(err.message || 'Could not update email.'); }
+    });
+
+    root.querySelector('#sec-pw-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      if (fd.get('newPassword') !== fd.get('confirmPassword')) { toast('Passwords do not match.'); return; }
+      try {
+        const res = await request('auth/password', { form: { currentPassword: fd.get('currentPassword'), newPassword: fd.get('newPassword') } });
+        applySignedInUser(res);
+        toast('Password updated. Other devices signed out.');
+        loadAll();
+      } catch (err) { toast(err.message || 'Could not change password.'); }
+    });
+
+    root.querySelector('#sec-2fa-start')?.addEventListener('click', async () => {
+      try {
+        totpSetup = await request('auth/2fa/setup', { form: {} });
+        paint();
+      } catch (err) { toast(err.message || 'Could not start 2FA setup.'); }
+    });
+    root.querySelector('#sec-2fa-cancel')?.addEventListener('click', () => { totpSetup = null; paint(); });
+    root.querySelector('#sec-copy-secret')?.addEventListener('click', () => {
+      navigator.clipboard?.writeText(totpSetup.secret).then(() => toast('Secret key copied.')).catch(() => {});
+    });
+    root.querySelector('#sec-2fa-enable')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const code = e.target.elements.code.value.trim();
+        const res = await request('auth/2fa/enable', { form: { code } });
+        applySignedInUser(res);
+        totpSetup = null;
+        recoveryCodesOnce = res.recoveryCodes || [];
+        toast('Two-Factor Authentication enabled.');
+        paint();
+      } catch (err) { toast(err.message || 'Invalid code.'); }
+    });
+    root.querySelector('#sec-copy-rc')?.addEventListener('click', () => {
+      navigator.clipboard?.writeText((recoveryCodesOnce || []).join('\n')).then(() => toast('Recovery codes copied.')).catch(() => {});
+    });
+    root.querySelector('#sec-done-rc')?.addEventListener('click', () => { recoveryCodesOnce = null; paint(); });
+
+    root.querySelector('#sec-2fa-disable')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const fd = new FormData(e.target);
+        const res = await request('auth/2fa/disable', { form: { password: fd.get('password'), code: fd.get('code') } });
+        applySignedInUser(res);
+        toast('Two-Factor Authentication disabled.');
+        paint();
+      } catch (err) { toast(err.message || 'Could not disable 2FA.'); }
+    });
+
+    root.querySelectorAll('[data-revoke-sid]').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await request('auth/sessions/revoke', { form: { sessionId: btn.dataset.revokeSid } });
+          toast('Session revoked.');
+          loadAll();
+        } catch (err) { toast(err.message || 'Could not revoke session.'); }
+      };
+    });
+    root.querySelector('#sec-logout-all')?.addEventListener('click', () => signOutAccount({ allDevices: true }));
+
+    root.querySelector('#sec-del-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await request('auth/delete', { form: { password: e.target.elements.password.value } });
+        await signOutAccount();
+        toast('Account deleted permanently.');
+      } catch (err) { toast(err.message || 'Could not delete account.'); }
+    });
+  }
+
+  paint();
+  loadAll();
 }

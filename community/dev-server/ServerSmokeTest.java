@@ -14,6 +14,36 @@ public class ServerSmokeTest {
         System.out.println("PASS: " + msg);
     }
 
+    static String computeTotp(String base32Secret, long step) throws Exception {
+        String alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        String clean = base32Secret.toUpperCase().replaceAll("[^A-Z2-7]", "");
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        int buf = 0, bits = 0;
+        for (int i = 0; i < clean.length(); i++) {
+            int v = alpha.indexOf(clean.charAt(i));
+            if (v < 0) continue;
+            buf = (buf << 5) | v; bits += 5;
+            if (bits >= 8) { baos.write((buf >> (bits - 8)) & 0xFF); bits -= 8; }
+        }
+        byte[] msg = new byte[8];
+        long t = step;
+        for (int i = 7; i >= 0; i--) { msg[i] = (byte) (t & 0xFF); t >>>= 8; }
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA1");
+        mac.init(new javax.crypto.spec.SecretKeySpec(baos.toByteArray(), "HmacSHA1"));
+        byte[] h = mac.doFinal(msg);
+        int off = h[h.length - 1] & 0x0F;
+        int bin = ((h[off] & 0x7F) << 24) | ((h[off + 1] & 0xFF) << 16) | ((h[off + 2] & 0xFF) << 8) | (h[off + 3] & 0xFF);
+        return String.format("%06d", bin % 1_000_000);
+    }
+
+    static HttpURLConnection postAuth(String url, String token, String formBody) throws Exception {
+        HttpURLConnection c = req(url, "POST", "Content-Type", "application/x-www-form-urlencoded");
+        if (token != null && !token.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + token);
+        c.setDoOutput(true);
+        try (OutputStream os = c.getOutputStream()) { os.write((formBody == null ? "" : formBody).getBytes(StandardCharsets.UTF_8)); }
+        return c;
+    }
+
     static HttpURLConnection req(String url, String method, String extraHeader, String extraVal) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setRequestMethod(method);
@@ -98,27 +128,42 @@ public class ServerSmokeTest {
         String metBody = readBody(met);
         check(met.getResponseCode() == 200 && metBody.contains("\"rssProxyHits\":") && !metBody.contains("\"rssProxyHits\":0"), "/metrics confirms RSS proxy cache hit >= 1");
 
-        // 8. Community Challenges, Daily Prompt & Leaderboard endpoints
+        // 8. Provisioned owner login & strict 401 checks before authenticated tests
+        HttpURLConnection unauthMe = req(base + "/inkframe/profile/me", "GET", null, null);
+        check(unauthMe.getResponseCode() == 401, "GET /inkframe/profile/me rejects unauthenticated access (401)");
+        HttpURLConnection unauthSess = req(base + "/inkframe/auth/sessions", "GET", null, null);
+        check(unauthSess.getResponseCode() == 401, "GET /inkframe/auth/sessions rejects unauthenticated access (401)");
+        HttpURLConnection unauthBill = req(base + "/inkframe/billing/status", "GET", null, null);
+        check(unauthBill.getResponseCode() == 401, "GET /inkframe/billing/status rejects unauthenticated access (401)");
+        HttpURLConnection unauthDm = req(base + "/inkframe/messages", "GET", null, null);
+        check(unauthDm.getResponseCode() == 401, "GET /inkframe/messages rejects unauthenticated access (401)");
+        HttpURLConnection unauthDel = postAuth(base + "/inkframe/posts/delete", null, "id=35");
+        check(unauthDel.getResponseCode() == 401, "POST /inkframe/posts/delete rejects unauthenticated access (401)");
+        check("DENY".equals(unauthSess.getHeaderField("X-Frame-Options")), "Security header X-Frame-Options: DENY present");
+        check(String.valueOf(unauthSess.getHeaderField("Cache-Control")).contains("no-store"), "Auth endpoint sets Cache-Control: no-store");
+
+        HttpURLConnection ownerLogin = postAuth(base + "/inkframe/auth/login", null, "identifier=likhith@inkframe.app&password=" + URLEncoder.encode("Inkframe@2026!", "UTF-8"));
+        String ownerLoginBody = readBody(ownerLogin);
+        check(ownerLogin.getResponseCode() == 200 && ownerLoginBody.contains("\"authenticated\":true") && ownerLoginBody.contains("\"likhith\""), "Provisioned owner account likhith@inkframe.app signs in");
+        java.util.regex.Matcher mOwnerTok = java.util.regex.Pattern.compile("\"token\":\"([^\"]+)\"").matcher(ownerLoginBody);
+        check(mOwnerTok.find(), "Extracted owner Bearer token");
+        String ownerTok = mOwnerTok.group(1);
+
+        // Community Challenges, Daily Prompt & Leaderboard endpoints
         HttpURLConnection chGet = req(base + "/inkframe/challenges", "GET", null, null);
         String chBody = readBody(chGet);
         check(chGet.getResponseCode() == 200 && chBody.contains("\"dailyPrompt\"") && chBody.contains("\"leaderboard\""), "/inkframe/challenges returns dailyPrompt, challenges & leaderboard");
 
-        HttpURLConnection chCheckin = req(base + "/inkframe/challenges/checkin", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        chCheckin.setDoOutput(true);
-        try (OutputStream os = chCheckin.getOutputStream()) { os.write("id=ch-streak-sprint".getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection chCheckin = postAuth(base + "/inkframe/challenges/checkin", ownerTok, "id=ch-streak-sprint");
         String ciBody = readBody(chCheckin);
         check(chCheckin.getResponseCode() == 200 && ciBody.contains("\"xpAwarded\""), "POST /inkframe/challenges/checkin awards XP");
 
-        HttpURLConnection brNote = req(base + "/inkframe/buddy-read", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        brNote.setDoOutput(true);
-        try (OutputStream os = brNote.getOutputStream()) { os.write("id=28&chapter=6&note=That+EVA+sequence+was+incredible!".getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection brNote = postAuth(base + "/inkframe/buddy-read", ownerTok, "id=28&chapter=6&note=That+EVA+sequence+was+incredible!");
         String brBody = readBody(brNote);
         check(brNote.getResponseCode() == 200 && brBody.contains("\"chapterNotes\""), "POST /inkframe/buddy-read saves spoiler-locked chapter note");
 
         // 9. Real User-Created Club, Invite, Join-by-Code, Applications, Poll, Buddy Read, Challenge, Reply Vote, Report & Delete
-        HttpURLConnection createClub = req(base + "/inkframe/clubs", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        createClub.setDoOutput(true);
-        try (OutputStream os = createClub.getOutputStream()) { os.write("name=Midnight+Essays&description=Late-night+nonfiction+club&tag=Ideas&inviteOnly=1".getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection createClub = postAuth(base + "/inkframe/clubs", ownerTok, "name=Midnight+Essays&description=Late-night+nonfiction+club&tag=Ideas&inviteOnly=1");
         String clubBody = readBody(createClub);
         check(createClub.getResponseCode() == 200 && clubBody.contains("\"created\":true") && clubBody.contains("\"inviteCode\":\"INK-"), "POST /inkframe/clubs creates invite-only club with invite code");
 
@@ -129,103 +174,69 @@ public class ServerSmokeTest {
         check(mCode.find(), "Extracted invite code");
         String invCode = mCode.group(1);
 
-        HttpURLConnection sendInv = req(base + "/inkframe/clubs/invite", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        sendInv.setDoOutput(true);
-        try (OutputStream os = sendInv.getOutputStream()) { os.write(("clubId=" + clubId + "&personId=10&inviter=Alex+Reader").getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection sendInv = postAuth(base + "/inkframe/clubs/invite", ownerTok, "clubId=" + clubId + "&personId=10&inviter=Likhith");
         String invBody = readBody(sendInv);
         check(sendInv.getResponseCode() == 200 && invBody.contains("\"invited\":true"), "POST /inkframe/clubs/invite sends real club invitation");
 
-        HttpURLConnection joinCode = req(base + "/inkframe/clubs/join-code", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        joinCode.setDoOutput(true);
-        try (OutputStream os = joinCode.getOutputStream()) { os.write(("code=" + URLEncoder.encode(invCode, "UTF-8")).getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection joinCode = postAuth(base + "/inkframe/clubs/join-code", ownerTok, "code=" + URLEncoder.encode(invCode, "UTF-8"));
         String joinBody = readBody(joinCode);
         check(joinCode.getResponseCode() == 200 && joinBody.contains("\"joined\":true"), "POST /inkframe/clubs/join-code joins club by invite code");
 
-        HttpURLConnection getApps = req(base + "/inkframe/membership/applications?id=" + clubId, "GET", null, null);
+        HttpURLConnection getApps = req(base + "/inkframe/membership/applications?id=" + clubId, "GET", "Authorization", "Bearer " + ownerTok);
         check(getApps.getResponseCode() == 200 && readBody(getApps).contains("\"applications\""), "GET /inkframe/membership/applications returns valid JSON");
 
-        HttpURLConnection pubPoll = req(base + "/inkframe/publishing", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        pubPoll.setDoOutput(true);
-        try (OutputStream os = pubPoll.getOutputStream()) {
-            os.write(("club=" + clubId + "&title=Next+Weekend+Pick&text=Vote+now!&pollQuestion=Which+book+next?&pollOptions=Dune||Foundation||Hyperion").getBytes(StandardCharsets.UTF_8));
-        }
+        HttpURLConnection pubPoll = postAuth(base + "/inkframe/publishing", ownerTok, "club=" + clubId + "&title=Next+Weekend+Pick&text=Vote+now!&pollQuestion=Which+book+next?&pollOptions=Dune||Foundation||Hyperion");
         String pollPostBody = readBody(pubPoll);
         check(pubPoll.getResponseCode() == 200 && pollPostBody.contains("\"poll\"") && pollPostBody.contains("Foundation"), "POST /inkframe/publishing creates live user Poll");
         java.util.regex.Matcher mPost = java.util.regex.Pattern.compile("\"created\":true,\"id\":(\\d+)").matcher(pollPostBody);
         check(mPost.find(), "Extracted created poll post id");
         String pollPostId = mPost.group(1);
 
-        HttpURLConnection pubBr = req(base + "/inkframe/publishing", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        pubBr.setDoOutput(true);
-        try (OutputStream os = pubBr.getOutputStream()) {
-            os.write(("club=" + clubId + "&title=Dune+Buddy+Read&text=Read+together!&buddyBook=Dune&buddyTotalChapters=20&buddyTargetChapter=5&buddyMilestoneNote=Chapter+5+spoiler+discussion").getBytes(StandardCharsets.UTF_8));
-        }
+        HttpURLConnection pubBr = postAuth(base + "/inkframe/publishing", ownerTok, "club=" + clubId + "&title=Dune+Buddy+Read&text=Read+together!&buddyBook=Dune&buddyTotalChapters=20&buddyTargetChapter=5&buddyMilestoneNote=Chapter+5+spoiler+discussion");
         String brPostBody = readBody(pubBr);
         check(pubBr.getResponseCode() == 200 && brPostBody.contains("\"buddyRead\"") && brPostBody.contains("\"totalChapters\":20"), "POST /inkframe/publishing creates live user Buddy Read");
 
-        HttpURLConnection createCh = req(base + "/inkframe/challenges/create", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        createCh.setDoOutput(true);
-        try (OutputStream os = createCh.getOutputStream()) { os.write("title=Weekend+Essay+Sprint&unit=essays&myGoal=3&xpReward=120".getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection createCh = postAuth(base + "/inkframe/challenges/create", ownerTok, "title=Weekend+Essay+Sprint&unit=essays&myGoal=3&xpReward=120");
         check(createCh.getResponseCode() == 200 && readBody(createCh).contains("\"created\":true"), "POST /inkframe/challenges/create creates user challenge");
 
-        HttpURLConnection repVote = req(base + "/inkframe/reactions", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        repVote.setDoOutput(true);
-        try (OutputStream os = repVote.getOutputStream()) { os.write("id=35&reply=501&vote=1".getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection repVote = postAuth(base + "/inkframe/reactions", ownerTok, "id=35&reply=501&vote=1");
         check(repVote.getResponseCode() == 200 && readBody(repVote).contains("\"vote\":1"), "POST /inkframe/reactions supports reply upvoting");
 
-        HttpURLConnection repPost = req(base + "/inkframe/reports", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        repPost.setDoOutput(true);
-        try (OutputStream os = repPost.getOutputStream()) { os.write("id=35&reason=Unmarked+spoilers".getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection repPost = postAuth(base + "/inkframe/reports", ownerTok, "id=35&reason=Unmarked+spoilers");
         check(repPost.getResponseCode() == 200 && readBody(repPost).contains("\"reported\":true"), "POST /inkframe/reports records report cleanly");
 
-        HttpURLConnection delOther = req(base + "/inkframe/posts/delete", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        delOther.setDoOutput(true);
-        try (OutputStream os = delOther.getOutputStream()) { os.write("id=35".getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection delOther = postAuth(base + "/inkframe/posts/delete", ownerTok, "id=35");
         check(delOther.getResponseCode() == 403, "POST /inkframe/posts/delete blocks deleting another user's post (403)");
 
-        HttpURLConnection delOwn = req(base + "/inkframe/posts/delete", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        delOwn.setDoOutput(true);
-        try (OutputStream os = delOwn.getOutputStream()) { os.write(("id=" + pollPostId).getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection delOwn = postAuth(base + "/inkframe/posts/delete", ownerTok, "id=" + pollPostId);
         check(delOwn.getResponseCode() == 200 && readBody(delOwn).contains("\"deleted\":true"), "POST /inkframe/posts/delete deletes own post cleanly");
 
-        // 10. Indie Creator Marketplace, Coin Chapter Unlocks, Creator Tips & Viral Referral Ladder
+        // 10. Indie Creator Marketplace, Chapter Unlocks, Creator Tips & Viral Referral Ladder
         HttpURLConnection catGet = req(base + "/inkframe/creator/catalog", "GET", null, null);
         String catBody = readBody(catGet);
         check(catGet.getResponseCode() == 200 && catBody.contains("orig-101") && catBody.contains("\"creatorPct\":80") && catBody.contains("\"unlocked\":false"), "GET /inkframe/creator/catalog returns seeded Indie Originals with 80/20 split & locked Ch. 2");
 
-        HttpURLConnection unlockCh = req(base + "/inkframe/creator/unlock", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        unlockCh.setDoOutput(true);
-        try (OutputStream os = unlockCh.getOutputStream()) { os.write("workId=orig-101&chapterId=ch-2".getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection unlockCh = postAuth(base + "/inkframe/creator/unlock", ownerTok, "workId=orig-101&chapterId=ch-2");
         String unlockBody = readBody(unlockCh);
         check(unlockCh.getResponseCode() == 200 && unlockBody.contains("\"unlocked\":true") && unlockBody.contains("\"creatorShare\":8") && unlockBody.contains("filter kaapi"), "POST /inkframe/creator/unlock unlocks paid chapter & credits 80% creator share");
 
-        HttpURLConnection tipCreator = req(base + "/inkframe/creator/tip", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        tipCreator.setDoOutput(true);
-        try (OutputStream os = tipCreator.getOutputStream()) { os.write("workId=orig-101&coins=20&sender=Alex+Reader&message=Loved+this+chapter!".getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection tipCreator = postAuth(base + "/inkframe/creator/tip", ownerTok, "workId=orig-101&coins=20&sender=Likhith&message=Loved+this+chapter!");
         String tipBody = readBody(tipCreator);
         check(tipCreator.getResponseCode() == 200 && tipBody.contains("\"tipped\":true") && tipBody.contains("\"creatorShare\":18"), "POST /inkframe/creator/tip credits 90% tip share to creator");
 
-        HttpURLConnection pubWork = req(base + "/inkframe/creator/publish", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        pubWork.setDoOutput(true);
-        try (OutputStream os = pubWork.getOutputStream()) {
-            os.write("title=Starlight+Archivist&author=Alex+Reader&format=book&genre=Sci-Fi&ch1Title=Opening+Signal&ch1Content=Beyond+the+ring+station,+the+library+beacon+kept+pulsing+through+the+void.&ch2Title=The+Cipher&ch2Content=Inside+the+vault,+ten+thousand+forgotten+books+hummed+back+to+life.&ch2Coins=15".getBytes(StandardCharsets.UTF_8));
-        }
+        HttpURLConnection pubWork = postAuth(base + "/inkframe/creator/publish", ownerTok, "title=Starlight+Archivist&author=Likhith&format=book&genre=Sci-Fi&ch1Title=Opening+Signal&ch1Content=Beyond+the+ring+station,+the+library+beacon+kept+pulsing+through+the+void.&ch2Title=The+Cipher&ch2Content=Inside+the+vault,+ten+thousand+forgotten+books+hummed+back+to+life.&ch2Coins=15");
         String pubBody = readBody(pubWork);
         check(pubWork.getResponseCode() == 200 && pubBody.contains("\"created\":true") && pubBody.contains("Starlight Archivist"), "POST /inkframe/creator/publish creates live user Indie Original");
 
-        HttpURLConnection refGet = req(base + "/inkframe/referral/status?handle=alex_reader", "GET", null, null);
+        HttpURLConnection refGet = req(base + "/inkframe/referral/status?handle=likhith", "GET", null, null);
         String refBody = readBody(refGet);
-        check(refGet.getResponseCode() == 200 && refBody.contains("\"code\":\"REF-") && refBody.contains("Founding Luminary"), "GET /inkframe/referral/status returns personal referral code & 3-tier milestone ladder");
+        check(refGet.getResponseCode() == 200 && refBody.contains("\"code\":\"REF-") && refBody.contains("Founding Luminary") && !refBody.contains("Inkframe Coins"), "GET /inkframe/referral/status returns coin-free referral milestones");
 
-        HttpURLConnection refClaim = req(base + "/inkframe/referral/claim", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        refClaim.setDoOutput(true);
-        try (OutputStream os = refClaim.getOutputStream()) { os.write("code=REF-MAYA26&friendName=Maya+Lin".getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection refClaim = postAuth(base + "/inkframe/referral/claim", ownerTok, "code=REF-MAYA26&friendName=Maya+Lin");
         String claimBody = readBody(refClaim);
-        check(refClaim.getResponseCode() == 200 && claimBody.contains("\"claimed\":true") && claimBody.contains("\"bonusCoins\":25"), "POST /inkframe/referral/claim awards two-sided referral bonuses");
+        check(refClaim.getResponseCode() == 200 && claimBody.contains("\"claimed\":true") && claimBody.contains("\"bonusProDays\":7"), "POST /inkframe/referral/claim awards two-sided Pro days");
 
-        HttpURLConnection refDup = req(base + "/inkframe/referral/claim", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        refDup.setDoOutput(true);
-        try (OutputStream os = refDup.getOutputStream()) { os.write("code=REF-MAYA26&friendName=Maya+Lin".getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection refDup = postAuth(base + "/inkframe/referral/claim", ownerTok, "code=REF-MAYA26&friendName=Maya+Lin");
         check(refDup.getResponseCode() == 409, "POST /inkframe/referral/claim rejects duplicate referral code (409)");
 
         // 11. Universal eReader Auto-Delivery (Kobo Clara BW Sync API, OPDS 1.2, Wireless E-Ink Inbox, Upload & Indie Original EPUB3)
@@ -393,15 +404,11 @@ public class ServerSmokeTest {
         try (InputStream is = personPic.getInputStream()) { is.read(personPng); }
         check(personPic.getResponseCode() == 200 && String.valueOf(personPic.getContentType()).contains("image/png") && (personPng[0] & 0xFF) == 0x89 && personPng[1] == 'P', "GET /inkframe/avatar?kind=person&id=10 serves valid PNG person pic");
 
-        HttpURLConnection setAv = req(base + "/inkframe/profile/avatar", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        setAv.setDoOutput(true);
-        try (OutputStream os = setAv.getOutputStream()) { os.write("mode=studio&bg=aurora&style=astronaut&accessory=stars&ring=neon&initials=AR".getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection setAv = postAuth(base + "/inkframe/profile/avatar", ownerTok, "mode=studio&bg=aurora&style=astronaut&accessory=stars&ring=neon&initials=LK");
         String setAvBody = readBody(setAv);
         check(setAv.getResponseCode() == 200 && setAvBody.contains("\"saved\":true") && setAvBody.contains("/inkframe/avatar?kind=person&id=1&v="), "POST /inkframe/profile/avatar saves custom avatar & increments cache-busting version");
 
-        HttpURLConnection setClubAv = req(base + "/inkframe/clubs/avatar", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        setClubAv.setDoOutput(true);
-        try (OutputStream os = setClubAv.getOutputStream()) { os.write("clubId=1&mode=studio&bg=indigo&icon=planet&ring=gold".getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection setClubAv = postAuth(base + "/inkframe/clubs/avatar", ownerTok, "clubId=1&mode=studio&bg=indigo&icon=planet&ring=gold");
         String setClubAvBody = readBody(setClubAv);
         check(setClubAv.getResponseCode() == 200 && setClubAvBody.contains("\"saved\":true") && setClubAvBody.contains("/inkframe/avatar?kind=club&id=1&v="), "POST /inkframe/clubs/avatar customizes club pic");
 
@@ -414,77 +421,130 @@ public class ServerSmokeTest {
         check(chAv.getResponseCode() == 200 && chAvBody.contains("/inkframe/avatar?kind=person&id=1&v="), "GET /inkframe/challenges leaderboard includes user's updated avatarUrl");
 
         // 16. Instagram-Style Community Profile (/inkframe/profile/me) & Direct Messages (/inkframe/messages)
-        HttpURLConnection profMe = req(base + "/inkframe/profile/me", "GET", null, null);
+        HttpURLConnection profMe = req(base + "/inkframe/profile/me", "GET", "Authorization", "Bearer " + ownerTok);
         String profMeBody = readBody(profMe);
         check(profMe.getResponseCode() == 200 && profMeBody.contains("\"followersCount\":4") && profMeBody.contains("\"followingCount\"") && profMeBody.contains("\"likedPosts\"") && profMeBody.contains("\"savedPosts\"") && profMeBody.contains("\"posts\""), "GET /inkframe/profile/me returns Instagram-style followers, following, posts, liked & saved posts");
 
-        HttpURLConnection dmList = req(base + "/inkframe/messages", "GET", null, null);
+        HttpURLConnection dmList = req(base + "/inkframe/messages", "GET", "Authorization", "Bearer " + ownerTok);
         String dmListBody = readBody(dmList);
         check(dmList.getResponseCode() == 200 && dmListBody.contains("\"threads\"") && dmListBody.contains("Maya Lin"), "GET /inkframe/messages returns Direct Message conversations");
 
-        HttpURLConnection dmSend = req(base + "/inkframe/messages/send", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        dmSend.setDoOutput(true);
-        try (OutputStream os = dmSend.getOutputStream()) { os.write("peerId=10&text=Loved+Chapter+6!&author=Alex+Reader&handle=alex_reader".getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection dmSend = postAuth(base + "/inkframe/messages/send", ownerTok, "peerId=10&text=Loved+Chapter+6!");
         String dmSendBody = readBody(dmSend);
         check(dmSend.getResponseCode() == 200 && dmSendBody.contains("\"sent\":true") && dmSendBody.contains("Loved Chapter 6!"), "POST /inkframe/messages/send sends real 1-on-1 DM");
 
-        HttpURLConnection dmThread = req(base + "/inkframe/messages/thread?peerId=10", "GET", null, null);
+        HttpURLConnection dmThread = req(base + "/inkframe/messages/thread?peerId=10", "GET", "Authorization", "Bearer " + ownerTok);
         String dmThreadBody = readBody(dmThread);
         check(dmThread.getResponseCode() == 200 && dmThreadBody.contains("Loved Chapter 6!") && dmThreadBody.contains("\"isMe\":true"), "GET /inkframe/messages/thread returns conversation history & marks read");
 
-        // 17. Authentication: Sign Up, PBKDF2 Login, Magic Email Code, SSO (Google/Apple/GitHub) & Logout
+        // 17. Hardened Authentication, Weak-PW Policy, Fake-SSO Block, TOTP 2FA, Lockout & Recurring Billing
         HttpURLConnection prov = req(base + "/inkframe/auth/providers", "GET", null, null);
         String provBody = readBody(prov);
-        check(prov.getResponseCode() == 200 && provBody.contains("\"google\"") && provBody.contains("\"apple\"") && provBody.contains("\"github\"") && provBody.contains("\"magicCode\":true"), "GET /inkframe/auth/providers advertises Email, Magic Code & Google/Apple/GitHub SSO");
+        check(prov.getResponseCode() == 200 && provBody.contains("\"totp2fa\":true") && provBody.contains("\"minLength\":10") && provBody.contains("\"magicCode\":false"), "GET /inkframe/auth/providers advertises PBKDF2 policy, TOTP 2FA & hides unconfigured magic codes");
 
-        HttpURLConnection signup = req(base + "/inkframe/auth/signup", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        signup.setDoOutput(true);
-        try (OutputStream os = signup.getOutputStream()) { os.write("name=Priya+Sharma&handle=priya_reads&email=priya@example.com&password=SuperSecret123".getBytes(StandardCharsets.UTF_8)); }
+        HttpURLConnection fakeSso = postAuth(base + "/inkframe/auth/sso", null, "provider=google&email=spoof@gmail.com&name=Spoof");
+        check(fakeSso.getResponseCode() == 403, "POST /inkframe/auth/sso rejects unverified email-spoof SSO (403)");
+
+        HttpURLConnection weakSignup = postAuth(base + "/inkframe/auth/signup", null, "name=Weak+User&email=weak@example.com&password=password123");
+        check(weakSignup.getResponseCode() == 400, "POST /inkframe/auth/signup rejects weak/common password (400)");
+
+        String testUserEmail = "priya." + System.currentTimeMillis() + "@example.com";
+        String testHandle = "priya_" + (System.currentTimeMillis() % 100000);
+        HttpURLConnection signup = postAuth(base + "/inkframe/auth/signup", null, "name=Priya+Sharma&handle=" + testHandle + "&email=" + URLEncoder.encode(testUserEmail, "UTF-8") + "&password=" + URLEncoder.encode("StrongReader!2026", "UTF-8"));
         String signupBody = readBody(signup);
-        check(signup.getResponseCode() == 200 && signupBody.contains("\"authenticated\":true") && signupBody.contains("priya_reads"), "POST /inkframe/auth/signup creates PBKDF2-hashed account & issues session token");
+        check(signup.getResponseCode() == 200 && signupBody.contains("\"authenticated\":true") && signupBody.contains("\"plan\":\"free\""), "POST /inkframe/auth/signup creates PBKDF2-310k account on Free plan");
         java.util.regex.Matcher mTok = java.util.regex.Pattern.compile("\"token\":\"([^\"]+)\"").matcher(signupBody);
         check(mTok.find(), "Extracted session token from signup");
         String authToken = mTok.group(1);
 
         HttpURLConnection meReq = req(base + "/inkframe/auth/me", "GET", "Authorization", "Bearer " + authToken);
         String meBody = readBody(meReq);
-        check(meReq.getResponseCode() == 200 && meBody.contains("\"authenticated\":true") && meBody.contains("priya@example.com"), "GET /inkframe/auth/me authenticates Bearer token session");
+        check(meReq.getResponseCode() == 200 && meBody.contains("\"authenticated\":true") && meBody.contains(testUserEmail), "GET /inkframe/auth/me authenticates Bearer token session");
 
-        HttpURLConnection badLogin = req(base + "/inkframe/auth/login", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        badLogin.setDoOutput(true);
-        try (OutputStream os = badLogin.getOutputStream()) { os.write("identifier=priya@example.com&password=WrongPassword".getBytes(StandardCharsets.UTF_8)); }
-        check(badLogin.getResponseCode() == 401, "POST /inkframe/auth/login rejects wrong password with 401");
+        // TOTP 2FA setup -> enable -> challenge login -> verify
+        HttpURLConnection tfaSetup = postAuth(base + "/inkframe/auth/2fa/setup", authToken, "");
+        String tfaSetupBody = readBody(tfaSetup);
+        java.util.regex.Matcher mSec = java.util.regex.Pattern.compile("\"secret\":\"([A-Z2-7]+)\"").matcher(tfaSetupBody);
+        check(tfaSetup.getResponseCode() == 200 && mSec.find(), "POST /inkframe/auth/2fa/setup issues Base32 TOTP secret");
+        String secret = mSec.group(1);
+        long nowStep = System.currentTimeMillis() / 30_000L;
+        String codeNow = computeTotp(secret, nowStep);
+        HttpURLConnection tfaEnable = postAuth(base + "/inkframe/auth/2fa/enable", authToken, "code=" + codeNow);
+        String tfaEnableBody = readBody(tfaEnable);
+        check(tfaEnable.getResponseCode() == 200 && tfaEnableBody.contains("\"enabled\":true") && tfaEnableBody.contains("INKF-"), "POST /inkframe/auth/2fa/enable verifies RFC 6238 code & issues recovery codes");
 
-        HttpURLConnection okLogin = req(base + "/inkframe/auth/login", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        okLogin.setDoOutput(true);
-        try (OutputStream os = okLogin.getOutputStream()) { os.write("identifier=priya_reads&password=SuperSecret123".getBytes(StandardCharsets.UTF_8)); }
-        check(okLogin.getResponseCode() == 200 && readBody(okLogin).contains("\"authenticated\":true"), "POST /inkframe/auth/login verifies PBKDF2 password by handle");
+        HttpURLConnection login2fa = postAuth(base + "/inkframe/auth/login", null, "identifier=" + URLEncoder.encode(testUserEmail, "UTF-8") + "&password=" + URLEncoder.encode("StrongReader!2026", "UTF-8"));
+        String login2faBody = readBody(login2fa);
+        java.util.regex.Matcher mChal = java.util.regex.Pattern.compile("\"challengeToken\":\"([^\"]+)\"").matcher(login2faBody);
+        check(login2fa.getResponseCode() == 200 && login2faBody.contains("\"requires2fa\":true") && mChal.find(), "POST /inkframe/auth/login returns requires2fa challengeToken when 2FA enabled");
+        String chalTok = mChal.group(1);
 
-        HttpURLConnection magicReq = req(base + "/inkframe/auth/magic/request", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        magicReq.setDoOutput(true);
-        try (OutputStream os = magicReq.getOutputStream()) { os.write("email=magic.reader@example.com".getBytes(StandardCharsets.UTF_8)); }
-        String magicBody = readBody(magicReq);
-        java.util.regex.Matcher mMagicCode = java.util.regex.Pattern.compile("\"previewCode\":\"(\\d{6})\"").matcher(magicBody);
-        check(magicReq.getResponseCode() == 200 && mMagicCode.find(), "POST /inkframe/auth/magic/request issues 6-digit email sign-in code");
-        String magicCode = mMagicCode.group(1);
+        String codeNext = computeTotp(secret, nowStep + 1);
+        HttpURLConnection ver2fa = postAuth(base + "/inkframe/auth/2fa/verify", null, "challengeToken=" + chalTok + "&code=" + codeNext);
+        String ver2faBody = readBody(ver2fa);
+        check(ver2fa.getResponseCode() == 200 && ver2faBody.contains("\"authenticated\":true"), "POST /inkframe/auth/2fa/verify issues rotated session on valid TOTP code");
 
-        HttpURLConnection magicVer = req(base + "/inkframe/auth/magic/verify", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        magicVer.setDoOutput(true);
-        try (OutputStream os = magicVer.getOutputStream()) { os.write(("email=magic.reader@example.com&code=" + magicCode).getBytes(StandardCharsets.UTF_8)); }
-        check(magicVer.getResponseCode() == 200 && readBody(magicVer).contains("\"authenticated\":true"), "POST /inkframe/auth/magic/verify authenticates 6-digit email code");
+        // Billing Plans — NO lifetime offer, reject lifetime checkout
+        HttpURLConnection plansReq = req(base + "/inkframe/billing/plans?region=IN", "GET", null, null);
+        String plansBody = readBody(plansReq);
+        check(plansReq.getResponseCode() == 200 && plansBody.contains("\"plus\"") && plansBody.contains("\"atelier\"") && !plansBody.toLowerCase().contains("lifetime"), "GET /inkframe/billing/plans returns recurring Free/Plus/Atelier with zero lifetime offer");
 
-        HttpURLConnection ssoReq = req(base + "/inkframe/auth/sso", "POST", "Content-Type", "application/x-www-form-urlencoded");
-        ssoReq.setDoOutput(true);
-        try (OutputStream os = ssoReq.getOutputStream()) { os.write("provider=google&email=sam.sso@gmail.com&name=Sam+Patel".getBytes(StandardCharsets.UTF_8)); }
-        String ssoBody = readBody(ssoReq);
-        check(ssoReq.getResponseCode() == 200 && ssoBody.contains("\"provider\":\"google\"") && ssoBody.contains("Sam Patel"), "POST /inkframe/auth/sso signs in via Google SSO");
+        HttpURLConnection lifeRej = postAuth(base + "/inkframe/billing/checkout", authToken, "plan=plus&cycle=lifetime&region=IN");
+        check(lifeRej.getResponseCode() == 400, "POST /inkframe/billing/checkout rejects lifetime cycle (400)");
 
-        HttpURLConnection logoutReq = req(base + "/inkframe/auth/logout", "POST", "Authorization", "Bearer " + authToken);
-        logoutReq.setDoOutput(true);
-        check(logoutReq.getResponseCode() == 200 && readBody(logoutReq).contains("\"loggedOut\":true"), "POST /inkframe/auth/logout revokes session cleanly");
+        // Free user hits 402 SYNC_LIMIT_REACHED on sync #4
+        for (int i = 1; i <= 3; i++) {
+            HttpURLConnection sq = postAuth(base + "/inkframe/ereader/queue", authToken, "title=Quota+Book+" + i + "&sourceUrl=https%3A%2F%2Fwww.gutenberg.org%2Febooks%2F" + (1000 + i) + ".epub3.images");
+            check(sq.getResponseCode() == 200, "Free user wireless sync #" + i + " allowed (200)");
+            readBody(sq);
+        }
+        HttpURLConnection sq4 = postAuth(base + "/inkframe/ereader/queue", authToken, "title=Quota+Book+4&sourceUrl=https%3A%2F%2Fwww.gutenberg.org%2Febooks%2F1004.epub3.images");
+        check(sq4.getResponseCode() == 402 && readBody(sq4).contains("SYNC_LIMIT_REACHED"), "Free user wireless sync #4 blocked with 402 SYNC_LIMIT_REACHED");
 
-        HttpURLConnection meAfter = req(base + "/inkframe/auth/me", "GET", "Authorization", "Bearer " + authToken);
+        // Student verify + Checkout Plus Annual + Cancel + Resume
+        HttpURLConnection stuBad = postAuth(base + "/inkframe/billing/student-verify", authToken, "email=notstudent@gmail.com");
+        check(stuBad.getResponseCode() == 400, "Student verification rejects non-academic email (400)");
+        HttpURLConnection stuOk = postAuth(base + "/inkframe/billing/student-verify", authToken, "email=priya@iitb.ac.in");
+        check(stuOk.getResponseCode() == 200 && readBody(stuOk).contains("\"studentVerified\":true"), "Student verification accepts .ac.in academic email");
+
+        HttpURLConnection co = postAuth(base + "/inkframe/billing/checkout", authToken, "plan=plus&cycle=annual&region=IN");
+        String coBody = readBody(co);
+        check(co.getResponseCode() == 200 && coBody.contains("\"unlimitedSync\":true") && coBody.contains("INV-") && coBody.contains("599"), "Recurring Plus Annual checkout creates invoice with 50% student rate (₹599)");
+
+        HttpURLConnection can = postAuth(base + "/inkframe/billing/cancel", authToken, "");
+        check(can.getResponseCode() == 200 && readBody(can).contains("\"cancelAtPeriodEnd\":true"), "POST /inkframe/billing/cancel schedules end-of-period cancel");
+        HttpURLConnection resm = postAuth(base + "/inkframe/billing/resume", authToken, "");
+        check(resm.getResponseCode() == 200 && readBody(resm).contains("\"cancelAtPeriodEnd\":false"), "POST /inkframe/billing/resume restores renewal");
+
+        // Webhook HMAC rejection
+        HttpURLConnection badWh = postAuth(base + "/inkframe/webhooks/razorpay", null, "{}");
+        check(badWh.getResponseCode() == 401, "POST /inkframe/webhooks/razorpay rejects unsigned webhook (401)");
+
+        // Password change rotates session token & revokes old token
+        HttpURLConnection pwChg = postAuth(base + "/inkframe/auth/password", authToken, "currentPassword=" + URLEncoder.encode("StrongReader!2026", "UTF-8") + "&newPassword=" + URLEncoder.encode("EvenBetter!2027#", "UTF-8"));
+        String pwChgBody = readBody(pwChg);
+        java.util.regex.Matcher mNewTok = java.util.regex.Pattern.compile("\"token\":\"([^\"]+)\"").matcher(pwChgBody);
+        check(pwChg.getResponseCode() == 200 && mNewTok.find(), "POST /inkframe/auth/password updates password & rotates session token");
+        String rotatedTok = mNewTok.group(1);
+
+        HttpURLConnection oldAfter = req(base + "/inkframe/auth/me", "GET", "Authorization", "Bearer " + authToken);
+        check(oldAfter.getResponseCode() == 200 && readBody(oldAfter).contains("\"authenticated\":false"), "Old token revoked after password change");
+
+        // Logout & verify revoked
+        HttpURLConnection logoutReq = postAuth(base + "/inkframe/auth/logout", rotatedTok, "");
+        check(logoutReq.getResponseCode() == 200 && readBody(logoutReq).contains("\"loggedOut\":true"), "POST /inkframe/auth/logout revokes rotated session cleanly");
+
+        HttpURLConnection meAfter = req(base + "/inkframe/auth/me", "GET", "Authorization", "Bearer " + rotatedTok);
         check(meAfter.getResponseCode() == 200 && readBody(meAfter).contains("\"authenticated\":false"), "GET /inkframe/auth/me rejects revoked session token");
+
+        // Brute-force rate-limit lockout (5 failures -> 429)
+        String lockEmail = "lockout." + System.currentTimeMillis() + "@example.com";
+        for (int i = 0; i < 5; i++) {
+            HttpURLConnection bf = postAuth(base + "/inkframe/auth/login", null, "identifier=" + lockEmail + "&password=WrongPass123!");
+            check(bf.getResponseCode() == 401, "Failed login attempt #" + (i + 1) + " returns 401");
+        }
+        HttpURLConnection locked = postAuth(base + "/inkframe/auth/login", null, "identifier=" + lockEmail + "&password=WrongPass123!");
+        check(locked.getResponseCode() == 429 && locked.getHeaderField("Retry-After") != null, "6th login attempt triggers 429 brute-force lockout with Retry-After");
 
         System.out.println("ALL_SERVER_SMOKE_TESTS_PASSED=" + passed);
     }

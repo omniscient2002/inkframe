@@ -59,18 +59,19 @@ internal class ProfileView(
             return
         }
         clearContent()
-        val name = prefs.getString("profile-name", "").orEmpty()
+        val name = prefs.getString("profile-name", "").orEmpty().ifBlank { AuthSessionStore(context).load()?.name.orEmpty() }
         val bio = prefs.getString("profile-bio", "").orEmpty()
-        val handle = prefs.getString("profile-handle", "").orEmpty()
-        val authEmail = prefs.getString("auth-email", "").orEmpty()
-        val authProvider = prefs.getString("auth-provider", "").orEmpty()
+        val handle = prefs.getString("profile-handle", "").orEmpty().ifBlank { AuthSessionStore(context).load()?.handle.orEmpty() }
+        val activeSession = AuthSessionStore(context).load()
+        val authEmail = activeSession?.email.orEmpty()
+        val authProvider = if (activeSession != null) "email" else ""
         if (!socialLoadedOnce) {
             socialLoadedOnce = true
             refreshSocialSnapshotAsync()
         }
 
         val topBar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        topBar.addView(context.homeText("@${handle.ifBlank { "alex_reader" }}", 24f, face = "serif").apply {
+        topBar.addView(context.homeText("@${handle.ifBlank { "reader" }}", 24f, face = "serif").apply {
             isAccessibilityHeading = true
         }, LinearLayout.LayoutParams(0, -2, 1f))
         val unreadDm = socialSnapshot?.optInt("unreadMessagesCount", 0) ?: 0
@@ -112,7 +113,7 @@ internal class ProfileView(
         content.addView(header, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(12) })
 
         val bioBlock = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        bioBlock.addView(context.homeText(name.ifBlank { "Alex Reader" }, 17f, HomeStyle.ink, "sans-serif-medium"))
+        bioBlock.addView(context.homeText(name.ifBlank { "Reader" }, 17f, HomeStyle.ink, "sans-serif-medium"))
         if (bio.isNotBlank()) bioBlock.addView(context.homeText(bio, 13.5f, HomeStyle.muted))
         if (authEmail.isNotBlank()) {
             bioBlock.addView(context.homeText("Signed in: $authEmail${if (authProvider.isNotBlank()) " ($authProvider)" else ""}", 12f, HomeStyle.accent))
@@ -151,31 +152,26 @@ internal class ProfileView(
             addView(context.homeText("${rank.xp} XP · $shields shields", 12f, HomeStyle.accent, "sans-serif-medium"))
         }
         content.addView(rankStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(10) })
-        val proActive = InkGrowthEngine.isProActive(context)
+        val tier = InkGrowthEngine.currentTier(context)
+        val proActive = tier == MembershipTier.PLUS || tier == MembershipTier.ATELIER
         val refCode = InkGrowthEngine.deriveReferralCode(handle.ifBlank { name })
         val growthStrip = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(context.dp(12), context.dp(9), context.dp(12), context.dp(9))
             background = context.surface(HomeStyle.surface, 10)
-            addView(context.homeText(if (proActive) "Inkframe Pro" else "Try Pro (14d)", 13f, HomeStyle.accent, "sans-serif-medium").apply {
+            addView(context.homeText(tier.displayName, 13f, HomeStyle.accent, "sans-serif-medium").apply {
                 setOnClickListener {
-                    if (InkGrowthEngine.isProActive(context)) {
-                        AlertDialog.Builder(context)
-                            .setTitle("Inkframe Pro Active")
-                            .setMessage("Your 14-day Pro trial is active with unlimited Cloud Sync, full Indie Originals access, 3 Streak Shields, and all 5 studio themes.")
-                            .setPositiveButton("OK", null)
-                            .show()
-                    } else {
-                        AlertDialog.Builder(context)
-                            .setTitle("Inkframe Pro (14-Day Free Trial)")
-                            .setMessage("Unlock Cloud Sync, full Indie Originals access, 3 Streak Shields & all 5 studio themes.\n\nDirect web pricing: ₹99/mo (₹799/yr) · \$4.99/mo (\$39.99/yr).")
-                            .setPositiveButton("Start 14-Day Trial") { _, _ ->
-                                InkGrowthEngine.activateProTrial(context)
-                                render(entries)
-                            }
-                            .setNegativeButton("Later", null)
-                            .show()
-                    }
+                    AlertDialog.Builder(context)
+                        .setTitle("Recurring Membership Plans")
+                        .setMessage(
+                            "Current plan: ${tier.displayName}\n\n" +
+                                "• Free Reader: ₹0 / \$0 · 3 wireless eReader syncs/mo\n" +
+                                "• Inkframe Plus: ₹149/mo (₹1,199/yr) · \$5.99/mo (\$49/yr)\n" +
+                                "• Inkframe Atelier: ₹299/mo (₹2,499/yr) · \$11.99/mo (\$99/yr)\n\n" +
+                                "Manage billing, student discounts, and invoices in Inkframe Web → Membership. Recurring plans only (no lifetime offer)."
+                        )
+                        .setPositiveButton("OK", null)
+                        .show()
                 }
             }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(context.homeText("Invite Friends", 12.5f, HomeStyle.ink, "sans-serif-medium").apply {
@@ -493,7 +489,7 @@ internal class ProfileView(
                 val conn = (java.net.URI(endpoint).toURL().openConnection() as java.net.HttpURLConnection).apply {
                     connectTimeout = 6_000
                     readTimeout = 6_000
-                    val tok = prefs.getString("auth-token", "").orEmpty()
+                    val tok = AuthSessionStore(context).load()?.token.orEmpty()
                     if (tok.isNotBlank()) setRequestProperty("Authorization", "Bearer $tok")
                 }
                 try {
@@ -595,41 +591,32 @@ internal class ProfileView(
 
     private fun openAuthDialog() {
         val site = context.connectedCommunity() ?: return
-        val signedEmail = prefs.getString("auth-email", "").orEmpty()
-        if (signedEmail.isNotBlank()) {
-            AlertDialog.Builder(context)
-                .setTitle("Signed In")
-                .setMessage("Account: $signedEmail")
-                .setNegativeButton("Close", null)
-                .setPositiveButton("Sign Out") { _, _ ->
-                    val tok = prefs.getString("auth-token", "").orEmpty()
-                    prefs.edit().remove("auth-token").remove("auth-email").remove("auth-provider").apply()
-                    Thread {
-                        runCatching {
-                            val conn = (CommunityLinks.authLogout(site).toURL().openConnection() as java.net.HttpURLConnection).apply {
-                                requestMethod = "POST"; doOutput = true
-                                if (tok.isNotBlank()) setRequestProperty("Authorization", "Bearer $tok")
-                            }
-                            conn.responseCode; conn.disconnect()
-                        }
-                    }.start()
-                    render(entries)
-                }.inkShow(DialogPalette.Home)
+        val session = AuthSessionStore(context).load()
+        if (session == null) {
+            (context as? ReaderActivity)?.showAuthGate()
             return
         }
-        val choices = arrayOf("Log In (Email & Password)", "Create Account (Sign Up)", "Continue with Google SSO", "Continue with Apple SSO", "Continue with GitHub SSO")
+        val choices = arrayOf("Sign Out (This Device)", "Sign Out All Devices")
         AlertDialog.Builder(context)
-            .setTitle("Sign In / Create Account")
+            .setTitle("Account · ${session.email}")
             .setItems(choices) { _, idx ->
-                when (idx) {
-                    0 -> showEmailAuthForm(site, isSignup = false)
-                    1 -> showEmailAuthForm(site, isSignup = true)
-                    2 -> showSsoAuthForm(site, "google", "Google")
-                    3 -> showSsoAuthForm(site, "apple", "Apple")
-                    4 -> showSsoAuthForm(site, "github", "GitHub")
-                }
+                val all = idx == 1
+                val tok = session.token
+                AuthSessionStore(context).clear()
+                prefs.edit().remove("auth-token").remove("auth-email").remove("auth-provider").apply()
+                Thread {
+                    runCatching {
+                        val ep = if (all) CommunityLinks.route(site, "inkframe/auth/logout-all") else CommunityLinks.authLogout(site)
+                        val conn = (ep.toURL().openConnection() as java.net.HttpURLConnection).apply {
+                            requestMethod = "POST"; doOutput = true
+                            if (tok.isNotBlank()) setRequestProperty("Authorization", "Bearer $tok")
+                        }
+                        conn.responseCode; conn.disconnect()
+                    }
+                }.start()
+                (context as? ReaderActivity)?.showAuthGate()
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Close", null)
             .inkShow(DialogPalette.Home)
     }
 

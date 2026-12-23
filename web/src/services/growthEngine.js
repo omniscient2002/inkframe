@@ -1,38 +1,32 @@
-// Inkframe Growth & Membership Engine — transparent editorial monetization (zero virtual coins).
-// - Free Library, Community & Daily Reading always free
-// - Inkframe Pro (Monthly / Annual / Lifetime + Gift Pass) includes all Indie Originals & Auto Kobo KEPUB Sync
-// - Substack/Bandcamp-style direct creator patronage (85% creator payout / 90% direct tips)
-import { getState, setAppearance, updateState } from '../state.js?v=3';
+// Inkframe Membership & Growth Engine — server-backed recurring plans only.
+// Zero virtual coins, zero wallets, zero lifetime offers.
+// Tiers: Free Reader | Inkframe Plus (Monthly/Annual) | Inkframe Atelier (Monthly/Annual)
+import { getState, setAppearance, updateState } from '../state.js?v=26';
+import { billingRequest } from './api.js?v=26';
 import { recordRewardEvent, showRewardToast } from './rewardsEngine.js';
 
 export const PRO_PLANS = {
   IN: {
-    currency: '₹',
-    monthly: '₹99/mo',
-    annual: '₹799/yr',
-    annualMonthlyEquiv: '₹66/mo',
-    lifetime: '₹1,999 once',
-    savingsBadge: 'Save 33% on Annual · Direct web checkout',
-    coinPacks: [
-      { id: 'pack-50', coins: 50, bonus: 0, price: '₹19', label: 'Starter Pouch', note: 'Unlock 5 indie chapters' },
-      { id: 'pack-150', coins: 150, bonus: 20, price: '₹49', label: 'Reader Bundle', note: 'Best value · +20 bonus coins', popular: true },
-      { id: 'pack-350', coins: 350, bonus: 60, price: '₹99', label: 'Patron Chest', note: 'Support indie creators · +60 bonus' },
-    ],
+    currency: 'INR',
+    symbol: '₹',
+    plus: { monthly: '₹149/mo', annual: '₹1,199/yr', annualMonthlyEquiv: '₹99/mo', studentAnnual: '₹599/yr' },
+    atelier: { monthly: '₹299/mo', annual: '₹2,499/yr', annualMonthlyEquiv: '₹208/mo', studentAnnual: '₹1,249/yr' },
+    savingsBadge: 'Save 32% on Annual · Rate locked',
   },
   US: {
-    currency: '$',
-    monthly: '$4.99/mo',
-    annual: '$39.99/yr',
-    annualMonthlyEquiv: '$3.33/mo',
-    lifetime: '$89.99 once',
-    savingsBadge: 'Save 33% on Annual · Direct web checkout',
-    coinPacks: [
-      { id: 'pack-50', coins: 50, bonus: 0, price: '$0.99', label: 'Starter Pouch', note: 'Unlock 5 indie chapters' },
-      { id: 'pack-150', coins: 150, bonus: 20, price: '$2.49', label: 'Reader Bundle', note: 'Best value · +20 bonus coins', popular: true },
-      { id: 'pack-350', coins: 350, bonus: 60, price: '$4.99', label: 'Patron Chest', note: 'Support indie creators · +60 bonus' },
-    ],
+    currency: 'USD',
+    symbol: '$',
+    plus: { monthly: '$5.99/mo', annual: '$49.00/yr', annualMonthlyEquiv: '$4.08/mo', studentAnnual: '$24.50/yr' },
+    atelier: { monthly: '$11.99/mo', annual: '$99.00/yr', annualMonthlyEquiv: '$8.25/mo', studentAnnual: '$49.50/yr' },
+    savingsBadge: 'Save 32% on Annual · Rate locked',
   },
 };
+
+export const REFERRAL_MILESTONES = [
+  { target: 1, title: 'Reader Ambassador', reward: '+7 Days Inkframe Plus & +1 Streak Shield' },
+  { target: 3, title: 'Patron Circle', reward: '+14 Days Inkframe Plus & Priority Sync' },
+  { target: 5, title: 'Founding Luminary', reward: '30-Day Inkframe Plus Pass' },
+];
 
 export function createGiftPassCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -41,27 +35,18 @@ export function createGiftPassCode() {
   return `GIFT-INK-${tail}`;
 }
 
-export const REFERRAL_MILESTONES = [
-  { target: 1, title: 'Reader Ambassador', reward: '+7 Days Inkframe Pro & +1 Streak Shield' },
-  { target: 3, title: 'Patron Circle', reward: '+14 Days Inkframe Pro & Priority Sync' },
-  { target: 5, title: 'Founding Luminary', reward: '30-Day Inkframe Pro Pass' },
-];
-
 export function ensureGrowth(state) {
   const g = (state.growth ??= {});
-  if (typeof g.coins !== 'number' || Number.isNaN(g.coins)) g.coins = 50; // Welcome Coins
-  if (!Array.isArray(g.coinHistory)) {
-    g.coinHistory = [{ delta: 50, reason: 'Welcome Reader Bonus', at: new Date().toLocaleDateString() }];
-  }
-  g.pro ??= { active: false, plan: 'free', trialStartedAt: 0, expiresAt: 0, bonusClaimed: false };
   g.onboarding ??= { completed: false, formats: [], goalMinutes: 15, vibe: '' };
   g.referrals ??= { referredCount: 0, claimedCodes: [] };
   g.unlockedChapters ??= {};
+  delete g.coins;
+  delete g.coinHistory;
   return g;
 }
 
 export function deriveReferralCode(handle) {
-  const raw = String(handle || getState().profile?.handle || getState().profile?.name || 'ALEX')
+  const raw = String(handle || getState().profile?.handle || getState().profile?.name || 'INK')
     .replace(/[^A-Za-z0-9]/g, '')
     .toUpperCase();
   const base = (raw.length >= 3 ? raw.slice(0, 6) : (raw + 'INK').slice(0, 3));
@@ -73,56 +58,86 @@ export function getGrowthSnapshot() {
   const g = ensureGrowth(s);
   const region = (s.region || 'US').toUpperCase() === 'IN' ? 'IN' : 'US';
   const pricing = PRO_PLANS[region];
-  const now = Date.now();
-  const proActive = Boolean(g.pro.active && (!g.pro.expiresAt || g.pro.expiresAt > now));
-  const proDaysLeft = proActive && g.pro.expiresAt
-    ? Math.max(1, Math.ceil((g.pro.expiresAt - now) / 86_400_000))
-    : 0;
+  const m = s.membership || { plan: 'free', cycle: 'none', status: 'active', active: false, daysLeft: 0 };
+  const ent = s.entitlements || {
+    unlimitedSync: false,
+    monthlySyncUsed: 0,
+    monthlySyncLimit: 3,
+    storageLimitMb: 100,
+    feedLimit: 15,
+    streakShieldLimit: 1,
+    allThemes: false,
+    indieOriginalsFull: false,
+    watermarkFreeQuotes: false,
+    neuralAudio: false,
+    patronCrest: false,
+  };
+  const planId = m.plan || 'free';
+  const proActive = planId === 'plus' || planId === 'atelier';
   const referredCount = Number(g.referrals.referredCount) || 0;
   return {
     region,
     pricing,
-    coins: Math.max(0, Math.floor(g.coins)),
-    coinHistory: g.coinHistory.slice(0, 20),
     proActive,
-    proPlan: g.pro.plan || 'free',
-    proDaysLeft,
+    proPlan: planId,
+    proDaysLeft: Number(m.daysLeft) || 0,
+    membership: m,
+    entitlements: ent,
     onboarding: g.onboarding,
     referralCode: deriveReferralCode(s.profile?.handle || s.profile?.name),
     referredCount,
     claimedCodes: g.referrals.claimedCodes || [],
-    milestones: REFERRAL_MILESTONES.map((m) => ({ ...m, reached: referredCount >= m.target })),
+    milestones: REFERRAL_MILESTONES.map((ms) => ({ ...ms, reached: referredCount >= ms.target })),
     unlockedChapters: g.unlockedChapters || {},
   };
 }
 
-export function addCoins(delta, reason = 'Reward') {
-  const amt = Math.max(1, Math.floor(Number(delta) || 0));
+export function applyBillingSnapshot(data) {
+  if (!data) return null;
   updateState((s) => {
-    const g = ensureGrowth(s);
-    g.coins += amt;
-    g.coinHistory.unshift({ delta: amt, reason, at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
-    if (g.coinHistory.length > 30) g.coinHistory.length = 30;
+    if (data.membership) s.membership = data.membership;
+    if (data.entitlements) s.entitlements = data.entitlements;
+    if (data.membership?.region) s.region = data.membership.region;
+    if (s.rewards && data.entitlements?.streakShieldLimit) {
+      s.rewards.streakShields = Math.max(s.rewards.streakShields || 1, data.entitlements.streakShieldLimit);
+    }
   });
-  return getGrowthSnapshot().coins;
+  return data;
 }
 
-export function spendCoins(amount, reason = 'Chapter unlock') {
-  const cost = Math.max(0, Math.floor(Number(amount) || 0));
-  if (cost === 0) return { ok: true, balance: getGrowthSnapshot().coins };
-  let ok = false;
-  let balance = 0;
-  updateState((s) => {
-    const g = ensureGrowth(s);
-    if (g.coins >= cost) {
-      g.coins -= cost;
-      g.coinHistory.unshift({ delta: -cost, reason, at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
-      if (g.coinHistory.length > 30) g.coinHistory.length = 30;
-      ok = true;
-    }
-    balance = g.coins;
+export async function refreshBillingStatus() {
+  const data = await billingRequest('status');
+  return applyBillingSnapshot(data);
+}
+
+export async function startSubscriptionCheckout({ plan, cycle, region, trial = false }) {
+  const data = await billingRequest('checkout', {
+    form: { plan, cycle, region, trial: trial ? '1' : '0' },
   });
-  return { ok, balance };
+  applyBillingSnapshot(data);
+  const label = plan === 'atelier' ? 'Inkframe Atelier' : plan === 'plus' ? 'Inkframe Plus' : 'Free Reader';
+  showRewardToast({
+    badge: plan === 'atelier' ? 'Atelier' : 'Plus',
+    title: data.membership?.status === 'trialing' ? `${label} 14-Day Trial Active` : `${label} Active`,
+    detail: plan === 'free' ? 'Switched to Free Reader.' : 'Unlimited wireless Kobo/Kindle sync & cloud shelf unlocked.',
+    celebration: plan !== 'free',
+  });
+  return data;
+}
+
+export async function cancelSubscriptionRenewal() {
+  const data = await billingRequest('cancel', { form: {} });
+  return applyBillingSnapshot(data);
+}
+
+export async function resumeSubscriptionRenewal() {
+  const data = await billingRequest('resume', { form: {} });
+  return applyBillingSnapshot(data);
+}
+
+export async function verifyStudentDiscountEmail(email) {
+  const data = await billingRequest('student-verify', { form: { email } });
+  return applyBillingSnapshot(data);
 }
 
 export function markChapterUnlockedLocal(workId, chapterId) {
@@ -130,34 +145,6 @@ export function markChapterUnlockedLocal(workId, chapterId) {
     const g = ensureGrowth(s);
     g.unlockedChapters[`${workId}:${chapterId}`] = Date.now();
   });
-}
-
-export function activateProTrial(plan = 'annual') {
-  updateState((s) => {
-    const g = ensureGrowth(s);
-    g.pro.active = true;
-    g.pro.plan = plan;
-    g.pro.trialStartedAt = Date.now();
-    g.pro.expiresAt = plan === 'lifetime' ? Date.now() + 36500 * 86_400_000 : Date.now() + 14 * 86_400_000;
-    if (s.rewards) s.rewards.streakShields = Math.max(3, s.rewards.streakShields || 1);
-  });
-  showRewardToast({
-    badge: 'Pro',
-    title: plan === 'lifetime' ? 'Inkframe Pro Lifetime Active' : 'Inkframe Pro Trial Active (14 Days)',
-    detail: 'Full Indie Originals access, Auto Kobo KEPUB Sync & 3 Streak Shields unlocked.',
-    celebration: true,
-  });
-  return getGrowthSnapshot();
-}
-
-export function cancelProTrial() {
-  updateState((s) => {
-    const g = ensureGrowth(s);
-    g.pro.active = false;
-    g.pro.plan = 'free';
-    g.pro.expiresAt = 0;
-  });
-  return getGrowthSnapshot();
 }
 
 export function saveOnboardingPlan({ formats = [], goalMinutes = 15, vibe = '' }) {
@@ -187,36 +174,18 @@ export function saveOnboardingPlan({ formats = [], goalMinutes = 15, vibe = '' }
 export function applyReferralRewardsLocal({ code, bonusXp = 200, bonusShields = 1, referredCount = 1 }) {
   updateState((s) => {
     const g = ensureGrowth(s);
-    if (code && !g.referrals.claimedCodes.includes(code)) {
-      g.referrals.claimedCodes.push(code);
-    }
+    if (code && !g.referrals.claimedCodes.includes(code)) g.referrals.claimedCodes.push(code);
     g.referrals.referredCount = Math.max(g.referrals.referredCount || 0, Number(referredCount) || 1);
     if (s.rewards && bonusShields > 0) {
       s.rewards.streakShields = Math.min(5, (s.rewards.streakShields || 1) + bonusShields);
     }
-    const now = Date.now();
-    const baseExp = g.pro.active && g.pro.expiresAt > now ? g.pro.expiresAt : now;
-    const bonusDays = g.referrals.referredCount >= 5 ? 30 : 7;
-    g.pro.active = true;
-    g.pro.plan = 'referral-pass';
-    g.pro.expiresAt = Math.max(g.pro.expiresAt || 0, baseExp + bonusDays * 86_400_000);
   });
-  if (bonusXp > 0) {
-    recordRewardEvent('referral_claim', { xpOverride: bonusXp, silent: true });
-  }
+  if (bonusXp > 0) recordRewardEvent('referral_claim', { xpOverride: bonusXp, silent: true });
   showRewardToast({
-    badge: 'Pro',
+    badge: 'Plus',
     title: 'Referral Reward Unlocked',
-    detail: `+7 Days Inkframe Pro & +${bonusShields} Streak Shield added.`,
+    detail: `+7 Days Inkframe Plus & +${bonusShields} Streak Shield added.`,
     xp: bonusXp,
     celebration: true,
-  });
-}
-
-// Listen for Daily Sweep Chest unwraps to award +15 Free Coins automatically!
-if (typeof window !== 'undefined' && !window.__inkframeCoinChestHooked) {
-  window.__inkframeCoinChestHooked = true;
-  window.addEventListener('inkframe-chest-unwrapped', () => {
-    addCoins(15, 'Daily Sweep Chest Bonus');
   });
 }

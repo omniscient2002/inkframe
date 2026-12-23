@@ -71,13 +71,22 @@ class InkRewardsEngineTest {
     }
 
     @Test
-    fun growthEngineComputesReferralCodesCreatorSplitsAndMilestones() {
-        assertEquals("REF-ALEXRE26", InkGrowthEngine.deriveReferralCode("alex_reader"))
+    fun growthEngineEnforcesStrongPasswordsAndRecurringPlansOnly() {
+        assertEquals("REF-LIKHIT26", InkGrowthEngine.deriveReferralCode("likhith"))
         assertEquals("REF-MAYA26", InkGrowthEngine.deriveReferralCode("maya"))
         assertEquals("REF-INK26", InkGrowthEngine.deriveReferralCode(""))
-        assertEquals(8 to 2, InkGrowthEngine.creatorUnlockSplit(10))
-        assertEquals(12 to 3, InkGrowthEngine.creatorUnlockSplit(15))
-        assertEquals(18 to 2, InkGrowthEngine.creatorTipSplit(20))
+
+        // Password policy
+        assertTrue(InkGrowthEngine.validatePasswordStrength("short1!") != null)
+        assertTrue(InkGrowthEngine.validatePasswordStrength("inkframe123") != null)
+        assertTrue(InkGrowthEngine.validatePasswordStrength("likhith@2026!", "likhith@inkframe.app") != null)
+        assertNull(InkGrowthEngine.validatePasswordStrength("Inkframe@2026!", "likhith@inkframe.app", "likhith"))
+        assertNull(InkGrowthEngine.validatePasswordStrength("quiet reading afternoon lamp"))
+
+        // Recurring-only tiers — strictly NO lifetime offer
+        assertEquals(listOf("monthly", "annual"), InkGrowthEngine.supportedBillingCycles)
+        assertFalse(InkGrowthEngine.supportedBillingCycles.contains("lifetime"))
+        assertEquals(listOf("free", "plus", "atelier"), InkGrowthEngine.availableTiers.map { it.id })
 
         val m0 = InkGrowthEngine.referralMilestones(0)
         assertEquals(3, m0.size)

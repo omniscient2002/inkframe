@@ -10,9 +10,9 @@ import {
   removeEreaderBook,
   syncAllOfflineBooksToEreaders,
   uploadLocalBookToEreaders,
-} from '../services/ereaderSync.js?v=17';
+} from '../services/ereaderSync.js?v=26';
 import { setTopbarAddAction } from '../services/navigation.js';
-import { deleteLocalFile, getState, localShelfFiles, registerLocalFile, updateState } from '../state.js?v=3';
+import { deleteLocalFile, getState, localShelfFiles, registerLocalFile, updateState } from '../state.js?v=26';
 import { editReadingLog } from './activityView.js?v=23';
 
 const SORTS = [['recent','Recently opened'],['added','Recently added'],['progress','Most progress'],

@@ -1,5 +1,5 @@
 import { esc, toast } from '../config.js';
-import { getState, updateState } from '../state.js?v=3';
+import { getState, updateState } from '../state.js?v=26';
 
 const TONES = [['amber', 'Amber'], ['mint', 'Mint'], ['ocean', 'Ocean'], ['rose', 'Rose']];
 

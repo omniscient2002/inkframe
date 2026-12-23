@@ -1,4 +1,4 @@
-import { getState, updateState } from '../state.js?v=3';
+import { getState, updateState } from '../state.js?v=26';
 import { findMusicLyrics, maxLyricsBytes, parseMusicLyrics } from '../services/musicLyrics.js';
 import { esc, formatClock, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=23';

@@ -1,7 +1,7 @@
 import { mountComicPanelEditor } from './comicPanelEditor.js';
 import { findComicPanels } from './comicPanels.js';
 import { esc, toast } from '../config.js';
-import { getState, updateState } from '../state.js?v=3';
+import { getState, updateState } from '../state.js?v=26';
 
 const pageTypes = { jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', webp:'image/webp', gif:'image/gif' };
 

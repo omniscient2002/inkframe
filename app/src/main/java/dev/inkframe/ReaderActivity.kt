@@ -37,6 +37,7 @@ import dev.inkframe.ReaderStyle.surface
 import dev.inkframe.ReaderStyle.text
 import android.widget.TextView
 import java.io.File
+import java.net.URI
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -65,6 +66,7 @@ class ReaderActivity : Activity() {
     private lateinit var communityView: CommunityView
     private val communityAttachments = CommunityAttachmentSaver(this)
     private lateinit var profileView: ProfileView
+    private var authGateView: AuthGateView? = null
     private var welcome: ScrollView? = null
     private var librarySearch: LibrarySearchView? = null
     private lateinit var destinationDivider: View
@@ -273,6 +275,7 @@ class ReaderActivity : Activity() {
         showStatus(null)
         shelf.migrate()
         refreshShelf()
+        if (AuthSessionStore(this).load() == null) showAuthGate()
         EreaderSync.syncAllOfflineShelfBooks(applicationContext)
         if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             handleSharedArticleIntent(intent)
@@ -521,6 +524,23 @@ class ReaderActivity : Activity() {
         collection.addView(shelfRows, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         library.isFocusableInTouchMode = true
         library.requestFocus()
+    }
+
+    internal fun showAuthGate() {
+        val origin = runCatching { URI(getString(R.string.inkframe_community_origin)) }.getOrNull() ?: return
+        authGateView?.let { root.removeView(it) }
+        val gate = AuthGateView(this, origin) { session ->
+            prefs.edit()
+                .putString("profile-name", session.name)
+                .putString("profile-handle", session.handle)
+                .putString("profile-bio", session.bio)
+                .apply()
+            authGateView?.let { root.removeView(it) }
+            authGateView = null
+            if (profileVisible) profileView.render(shelf.entries())
+        }
+        authGateView = gate
+        root.addView(gate, FrameLayout.LayoutParams(-1, -1))
     }
 
     private fun openLibrarySearch(query: String = "", filter: String? = null, focus: Boolean = true) {

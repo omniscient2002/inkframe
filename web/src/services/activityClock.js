@@ -1,4 +1,4 @@
-import { getState, updateState } from '../state.js?v=3';
+import { getState, updateState } from '../state.js?v=26';
 
 const DAY = 86400000;
 const KINDS = ['reading', 'listening', 'watching'];

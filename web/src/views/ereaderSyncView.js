@@ -2,7 +2,7 @@
 // Manage synced books individually (Remove from Queue without wiping Kobo, Clear Queue, Delete from Device,
 // Sync Mode: New Books Only / All Offline / Manual Only — zero unnecessary double-sync!).
 import { esc, formatBytes, getApiBaseUrl, openModal, toast } from '../config.js';
-import { fetchSyncProgress, pushSyncProgress } from '../services/api.js?v=3';
+import { fetchSyncProgress, pushSyncProgress } from '../services/api.js?v=26';
 import {
   clearEreaderQueue,
   EREADER_ACCEPT_ATTR,
@@ -15,10 +15,10 @@ import {
   setOfflineEntrySkipped,
   syncAllOfflineBooksToEreaders,
   uploadLocalBookToEreaders,
-} from '../services/ereaderSync.js?v=17';
+} from '../services/ereaderSync.js?v=26';
 import { setTopbarAddAction } from '../services/navigation.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
-import { deleteLocalFile, registerLocalFile } from '../state.js?v=3';
+import { deleteLocalFile, registerLocalFile } from '../state.js?v=26';
 
 const DEVICE_GUIDES = [
   { id: 'kobo-clara-bw', label: 'Kobo' },

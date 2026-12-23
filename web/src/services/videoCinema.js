@@ -1,5 +1,5 @@
 import { esc, formatClock, openModal, toast } from '../config.js';
-import { getState, recordRecentItem, updateState } from '../state.js?v=3';
+import { getState, recordRecentItem, updateState } from '../state.js?v=26';
 import { observePlayback } from './activityClock.js';
 
 export const videoTitle = (entry) => entry.name.replace(/\.[^.]+$/, '');

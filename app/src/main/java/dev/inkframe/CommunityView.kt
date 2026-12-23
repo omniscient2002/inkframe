@@ -124,7 +124,7 @@ internal object CommunityLinks {
         return URI(endpoint + (if ('?' in endpoint) "&" else "?") + "id=$postId&file=$fileId")
     }
 
-    private fun route(server: URI, route: String): URI {
+    internal fun route(server: URI, route: String): URI {
         val base = server.toASCIIString().trimEnd('/')
         return URI(if (server.path.trimEnd('/').endsWith("/index.php")) {
             "$base?r=${route.replace("/", "%2F")}"

@@ -45,7 +45,12 @@ export function formatClock(sec) {
 export function withViewTransition(fn) {
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   if (!reduced && typeof document.startViewTransition === 'function') {
-    try { return document.startViewTransition(() => { fn(); }); } catch { /* fallback */ }
+    try {
+      const vt = document.startViewTransition(() => { fn(); });
+      vt?.ready?.catch(() => {});
+      vt?.finished?.catch(() => {});
+      return vt;
+    } catch { /* fallback */ }
   }
   fn();
   return null;

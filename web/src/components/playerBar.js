@@ -1,7 +1,7 @@
 // Floating Liquid Glass Mini-Player Capsule (Apple Music / Spotify-inspired).
 import { openMusicNowPlaying } from './musicNowPlaying.js';
 import { openAudioNowPlaying } from './audioNowPlaying.js';
-import { subscribe } from '../state.js?v=3';
+import { subscribe } from '../state.js?v=26';
 import { fetchStationTrackTitle, isStationSaved, stationTrackFeed, toggleSavedStation } from '../services/radioStations.js';
 import { esc, formatClock, initialsOf, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=23';

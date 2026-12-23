@@ -1,6 +1,6 @@
 // Unified API & Live Discovery Client with in-memory TTL caching, timeout protection, and RSS/Atom parser.
 import { getApiBaseUrl } from '../config.js';
-import { getState, updateState } from '../state.js?v=3';
+import { getState, updateState } from '../state.js?v=26';
 
 const memCache = new Map(); // key -> { data, exp }
 
@@ -218,8 +218,30 @@ export async function searchFreeMoviesLive(query) {
   });
 }
 
+function authHeaders(extra = {}) {
+  const auth = getState().auth || {};
+  const h = { ...extra };
+  if (auth.token) h.Authorization = `Bearer ${auth.token}`;
+  if (auth.csrf) h['X-CSRF-Token'] = auth.csrf;
+  return h;
+}
+
+function notifyUnauthorized(response) {
+  if (response?.status === 401) {
+    const cur = getState().auth;
+    if (cur?.authenticated) {
+      updateState((s) => {
+        s.auth = { authenticated: false, token: '', csrf: '', sessionId: '', user: null };
+        s.membership = null;
+        s.entitlements = null;
+      });
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('inkframe-auth-required'));
+    }
+  }
+}
+
 export async function fetchSyncProgress() {
-  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/sync/progress`, {}, 8000);
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/sync/progress`, { credentials: 'same-origin', headers: authHeaders() }, 8000);
   if (!res.ok) throw new Error(`Sync server returned ${res.status}`);
   return await res.json();
 }
@@ -227,7 +249,8 @@ export async function fetchSyncProgress() {
 export async function pushSyncProgress({ document: doc, title, percentage, locator = '', device = 'Inkframe Web' }) {
   const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/sync/progress`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    credentials: 'same-origin',
+    headers: authHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
     body: new URLSearchParams({
       document: doc,
       title,
@@ -240,9 +263,34 @@ export async function pushSyncProgress({ document: doc, title, percentage, locat
   return await res.json();
 }
 
+export async function billingRequest(subroute, { query = {}, form } = {}) {
+  const url = new URL(`${getApiBaseUrl()}/inkframe/billing/${subroute}`);
+  Object.entries(query).forEach(([k, v]) => { if (v != null) url.searchParams.set(k, v); });
+  const options = form ? {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: authHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
+    body: new URLSearchParams(form),
+  } : {
+    credentials: 'same-origin',
+    headers: authHeaders(),
+  };
+  const res = await fetchWithTimeout(url.toString(), options, 10000);
+  let data = null;
+  try { data = await res.json(); } catch { /* ignore */ }
+  if (!res.ok) {
+    if (res.status === 401) notifyUnauthorized(res);
+    const err = new Error(data?.error || `Billing request failed (${res.status}).`);
+    err.status = res.status;
+    err.code = data?.code || '';
+    throw err;
+  }
+  return data;
+}
+
 // === Indie Creator Marketplace & Viral Referral APIs ===
 export async function fetchCreatorCatalog() {
-  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/creator/catalog`, {}, 8000);
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/creator/catalog`, { credentials: 'same-origin', headers: authHeaders() }, 8000);
   if (!res.ok) throw new Error(`Creator catalog returned ${res.status}`);
   return await res.json();
 }
@@ -250,50 +298,54 @@ export async function fetchCreatorCatalog() {
 export async function publishCreatorWork(payload) {
   const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/creator/publish`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    credentials: 'same-origin',
+    headers: authHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
     body: new URLSearchParams(payload),
   }, 9000);
   const data = await res.json();
-  if (!res.ok || data.error) throw new Error(data.error || `Publish returned ${res.status}`);
+  if (!res.ok || data.error) { notifyUnauthorized(res); throw new Error(data.error || `Publish returned ${res.status}`); }
   return data;
 }
 
 export async function unlockCreatorChapter({ workId, chapterId }) {
   const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/creator/unlock`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    credentials: 'same-origin',
+    headers: authHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
     body: new URLSearchParams({ workId, chapterId }),
   }, 8000);
   const data = await res.json();
-  if (!res.ok || data.error) throw new Error(data.error || `Unlock returned ${res.status}`);
+  if (!res.ok || data.error) { notifyUnauthorized(res); throw new Error(data.error || `Unlock returned ${res.status}`); }
   return data;
 }
 
-export async function tipCreatorWork({ workId, coins, sender, message = '' }) {
+export async function tipCreatorWork({ workId, amount, sender, message = '' }) {
   const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/creator/tip`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ workId, coins: String(coins), sender, message }),
+    credentials: 'same-origin',
+    headers: authHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
+    body: new URLSearchParams({ workId, coins: String(amount || 10), sender, message }),
   }, 8000);
   const data = await res.json();
-  if (!res.ok || data.error) throw new Error(data.error || `Tip returned ${res.status}`);
+  if (!res.ok || data.error) { notifyUnauthorized(res); throw new Error(data.error || `Support request returned ${res.status}`); }
   return data;
 }
 
-export async function fetchReferralStatus(handle = 'alex_reader') {
-  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/referral/status?handle=${encodeURIComponent(handle)}`, {}, 8000);
+export async function fetchReferralStatus(handle = '') {
+  const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/referral/status?handle=${encodeURIComponent(handle)}`, { credentials: 'same-origin', headers: authHeaders() }, 8000);
   if (!res.ok) throw new Error(`Referral server returned ${res.status}`);
   return await res.json();
 }
 
-export async function claimReferralCode({ code, friendName = 'Alex Reader', handle = 'alex_reader' }) {
+export async function claimReferralCode({ code, friendName = '', handle = '' }) {
   const res = await fetchWithTimeout(`${getApiBaseUrl()}/inkframe/referral/claim`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    credentials: 'same-origin',
+    headers: authHeaders({ 'Content-Type': 'application/x-www-form-urlencoded' }),
     body: new URLSearchParams({ code, friendName, handle }),
   }, 8000);
   const data = await res.json();
-  if (!res.ok || data.error) throw new Error(data.error || `Referral claim returned ${res.status}`);
+  if (!res.ok || data.error) { notifyUnauthorized(res); throw new Error(data.error || `Referral claim returned ${res.status}`); }
   return data;
 }
 
@@ -449,10 +501,10 @@ export async function communityRequest(route, { query = {}, form, csrf } = {}) {
   Object.entries(query).forEach(([key, value]) => {
     if (value != null) url.searchParams.set(key, value);
   });
+  const auth = getState().auth || {};
   const headers = {};
-  if (csrf) headers['X-CSRF-Token'] = csrf;
-  const authToken = getState().auth?.token;
-  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+  if (csrf || auth.csrf) headers['X-CSRF-Token'] = csrf || auth.csrf;
+  if (auth.token) headers.Authorization = `Bearer ${auth.token}`;
   const options = form ? {
     method: 'POST',
     credentials: 'same-origin',
@@ -471,7 +523,11 @@ export async function communityRequest(route, { query = {}, form, csrf } = {}) {
   let data = null;
   try { data = await response.json(); } catch { /* non-json */ }
   if (!response.ok) {
-    throw new Error(typeof data?.error === 'string' ? data.error : `Request failed (${response.status}).`);
+    if (response.status === 401 && !route.startsWith('auth/')) notifyUnauthorized(response);
+    const err = new Error(typeof data?.error === 'string' ? data.error : `Request failed (${response.status}).`);
+    err.status = response.status;
+    err.code = data?.code || '';
+    throw err;
   }
   if (data?.error) throw new Error(typeof data.error === 'string' ? data.error : 'Request failed.');
   return data;

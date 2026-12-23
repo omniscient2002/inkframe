@@ -1,8 +1,8 @@
 // Instagram-Inspired 1-on-1 Direct Messages (Inbox + Live Chat Bubbles + New Chat Picker).
 import { esc, getApiBaseUrl, openModal, toast } from '../config.js';
-import { communityRequest as request } from '../services/api.js?v=3';
+import { communityRequest as request } from '../services/api.js?v=26';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
-import { getState } from '../state.js?v=3';
+import { getState } from '../state.js?v=26';
 
 function avatarSrc(url, id, isMe = false) {
   if (isMe) {
@@ -17,8 +17,8 @@ function avatarSrc(url, id, isMe = false) {
 
 function myIdentity() {
   const p = getState().profile || {};
-  const author = (p.name || 'Alex Reader').trim() || 'Alex Reader';
-  const handle = (p.handle || author.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_|_$/g, '') || 'alex_reader');
+  const author = (p.name || 'Reader').trim() || 'Reader';
+  const handle = (p.handle || author.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_|_$/g, '') || 'reader');
   return { author, handle };
 }
 

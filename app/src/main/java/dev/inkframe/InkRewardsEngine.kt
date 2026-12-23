@@ -277,13 +277,12 @@ internal object InkRewardsEngine {
             .putInt("xp", prefs.getInt("xp", 0) + bonusXp)
         val perk = if (shields < 3 && (seed % 2 == 0 || shields == 0)) {
             ed.putInt("shields", shields + 1)
-            "+1 Streak Shield · +15 Coins"
+            "+1 Streak Shield"
         } else {
             ed.putLong("boost_until_ms", System.currentTimeMillis() + 30L * 60_000L)
-            "2× Reading XP Boost (30 min) · +15 Coins"
+            "2× Reading XP Boost (30 min)"
         }
         ed.apply()
-        InkGrowthEngine.addCoins(context, 15)
         return bonusXp to perk
     }
 

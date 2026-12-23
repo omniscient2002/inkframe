@@ -1,6 +1,6 @@
 // Global Persistent HTML5 Audio Engine (Live Radio, Podcasts, Free Audiobooks, Local MP3s).
 import { formatClock } from '../config.js';
-import { getState, recordRecentItem, updateState } from '../state.js?v=3';
+import { getState, recordRecentItem, updateState } from '../state.js?v=26';
 
 import { observePlayback } from './activityClock.js';
 

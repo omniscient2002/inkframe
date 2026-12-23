@@ -14,7 +14,17 @@ const defaultState = {
     name: '',
     handle: '',
     bio: '',
+    email: '',
   },
+  auth: {
+    authenticated: false,
+    token: '',
+    csrf: '',
+    sessionId: '',
+    user: null,
+  },
+  membership: null,
+  entitlements: null,
   activity: {
     streakDays: 0,
     dailyGoalMinutes: 30,

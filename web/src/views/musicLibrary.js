@@ -3,7 +3,7 @@ import { esc, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=23';
 import { updateMusicQueueDetails } from '../services/audioPlayer.js?v=3';
 import { setTopbarAddAction } from '../services/navigation.js';
-import { getState, localShelfFiles, registerLocalFile, saveMusicStream, updateState } from '../state.js?v=3';
+import { getState, localShelfFiles, registerLocalFile, saveMusicStream, updateState } from '../state.js?v=26';
 import { fallback, loadMusicDetails, startMusic } from '../services/musicTracks.js';
 import { openMusicNowPlaying } from '../components/musicNowPlaying.js';
 

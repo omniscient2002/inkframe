@@ -14,22 +14,23 @@ import {
   publishCreatorWork,
   tipCreatorWork,
   unlockCreatorChapter,
-} from '../services/api.js?v=3';
-import { queueCreatorWorkToEreaders } from '../services/ereaderSync.js?v=17';
+} from '../services/api.js?v=26';
+import { queueCreatorWorkToEreaders } from '../services/ereaderSync.js?v=26';
 import {
-  activateProTrial,
-  addCoins,
   applyReferralRewardsLocal,
-  cancelProTrial,
+  cancelSubscriptionRenewal,
   createGiftPassCode,
   getGrowthSnapshot,
   markChapterUnlockedLocal,
+  refreshBillingStatus,
+  resumeSubscriptionRenewal,
   saveOnboardingPlan,
-  spendCoins,
-} from '../services/growthEngine.js';
+  startSubscriptionCheckout,
+  verifyStudentDiscountEmail,
+} from '../services/growthEngine.js?v=26';
 import { goBack } from '../services/navigation.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
-import { getState, updateState } from '../state.js?v=3';
+import { getState, updateState } from '../state.js?v=26';
 
 const FORMAT_CHOICES = [
   { id: 'books', label: '📚 Books & EPUBs' },
@@ -165,7 +166,7 @@ export function openReferralModal() {
 
 export function renderReferralsView(root) {
   const profile = getState().profile || {};
-  const handle = profile.handle || 'alex_reader';
+  const handle = profile.handle || 'reader';
   let serverData = null;
 
   function paint() {
@@ -230,12 +231,11 @@ export function renderReferralsView(root) {
       if (!inputCode) return;
       btn.disabled = true;
       try {
-        const res = await claimReferralCode({ code: inputCode, friendName: profile.name || 'Alex Reader', handle });
+        const res = await claimReferralCode({ code: inputCode, friendName: profile.name || 'Reader', handle });
         serverData = res;
         applyReferralRewardsLocal({
           code: inputCode,
           bonusXp: res.bonusXp || 200,
-          bonusCoins: res.bonusCoins || 25,
           bonusShields: res.bonusShields || 1,
           referredCount: res.referredCount || (count + 1),
         });
@@ -255,77 +255,208 @@ export function renderReferralsView(root) {
 }
 
 export function renderProView(root) {
-  let billing = 'annual';
+  let billing = 'annual'; // 'monthly' | 'annual' (NO lifetime offer)
+  let serverBilling = null;
+  let busy = false;
+
+  async function syncBilling() {
+    try {
+      serverBilling = await refreshBillingStatus();
+    } catch { /* fallback to snapshot */ }
+    if (root.isConnected) paint();
+  }
+
+  function openReceiptModal(inv) {
+    openModal({
+      title: `Receipt · ${inv.id}`,
+      bodyHtml: `
+        <div class="sec-card" style="margin:0">
+          <div class="sec-meta-row"><strong>Plan</strong><span>${esc(inv.description)}</span></div>
+          <div class="sec-meta-row"><strong>Amount</strong><span class="tabular"><strong>${esc(inv.amountLabel)}</strong></span></div>
+          <div class="sec-meta-row"><strong>Status</strong><span class="sec-badge ok">${esc(inv.status)}</span></div>
+          <div class="sec-meta-row"><strong>Payment Rail</strong><span>${esc(inv.rail)}</span></div>
+          <div class="sec-meta-row"><strong>Issued</strong><span class="tabular">${esc(inv.issuedAt)}</span></div>
+        </div>
+      `,
+    });
+  }
+
+  function openStudentModal() {
+    openModal({
+      title: '50% Student & Educator Discount',
+      bodyHtml: `
+        <p class="sec-sub" style="margin:0 0 10px">Verify an academic email (<code>.edu</code>, <code>.ac.in</code>, <code>.edu.in</code>, <code>.ac.uk</code>, <code>.edu.au</code>) to unlock 50% off annual Inkframe Plus &amp; Atelier plans.</p>
+        <form class="cm-form" id="stu-form">
+          <label>Academic Email<input class="input" name="email" type="email" required placeholder="you@university.edu" /></label>
+          <div style="display:flex;justify-content:flex-end;gap:8px">
+            <button type="button" class="btn btn-secondary btn-sm" id="stu-cancel">Cancel</button>
+            <button type="submit" class="btn btn-primary btn-sm">Verify &amp; Apply 50% Off</button>
+          </div>
+        </form>
+      `,
+      onMount(slot, close) {
+        slot.querySelector('#stu-cancel').onclick = close;
+        slot.querySelector('#stu-form').onsubmit = async (e) => {
+          e.preventDefault();
+          try {
+            serverBilling = await verifyStudentDiscountEmail(e.target.elements.email.value.trim());
+            toast('Student discount verified! 50% off applied to annual plans.');
+            close();
+            paint();
+          } catch (err) { toast(err.message || 'Could not verify academic email.'); }
+        };
+      },
+    });
+  }
 
   function paint() {
     const snap = getGrowthSnapshot();
+    const m = serverBilling?.membership || snap.membership;
+    const ent = serverBilling?.entitlements || snap.entitlements;
+    const plans = serverBilling?.plans || [];
+    const invoices = serverBilling?.invoices || [];
+    const student = Boolean(serverBilling?.studentVerified || m.studentVerified);
+    const region = m.region || snap.region;
     const p = snap.pricing;
-    const priceLine = billing === 'lifetime' ? p.lifetime : billing === 'annual' ? `${p.annual} (${p.annualMonthlyEquiv})` : p.monthly;
+    const rails = serverBilling?.rails || { mode: 'sandbox' };
+    const activePlan = m.plan || 'free';
+    const syncUsed = Number(ent.monthlySyncUsed) || 0;
+    const syncLimit = Number(ent.monthlySyncLimit);
+    const syncPct = syncLimit > 0 ? Math.min(100, Math.round((syncUsed / syncLimit) * 100)) : 12;
+    const storageGb = ent.storageLimitMb >= 1024 ? `${Math.round(ent.storageLimitMb / 1024)} GB` : `${ent.storageLimitMb} MB`;
+
+    const cardSpecs = [
+      {
+        id: 'free', name: 'Free Reader', tagline: 'Offline reading & community forever.',
+        price: region === 'IN' ? '₹0' : '$0', sub: 'Forever free',
+        feats: ['Unlimited local EPUB, PDF, CBZ & audio', '3 wireless Kobo/Kindle syncs / month', '100 MB cloud shelf · 15 RSS feeds', '1 Streak Shield & Community clubs'],
+      },
+      {
+        id: 'plus', name: 'Inkframe Plus', tagline: 'Unlimited wireless sync & cloud shelf.', recommended: true,
+        price: billing === 'annual' ? (student ? p.plus.studentAnnual : p.plus.annual) : p.plus.monthly,
+        sub: billing === 'annual' ? (student ? '50% Student verified' : `${p.plus.annualMonthlyEquiv} · Rate locked`) : 'Billed monthly · Cancel anytime',
+        feats: ['Unlimited Kobo KEPUB & Kindle Auto-Sync', '1-tap PDF/CBZ → KEPUB conversion', '10 GB encrypted cloud shelf', 'Unlimited RSS, Flashcards & Obsidian export', 'All 5 Studio Themes + OLED + Full Originals'],
+      },
+      {
+        id: 'atelier', name: 'Inkframe Atelier', tagline: '100 GB vault, Neural Audio & Inkwell AI.',
+        price: billing === 'annual' ? (student ? p.atelier.studentAnnual : p.atelier.annual) : p.atelier.monthly,
+        sub: billing === 'annual' ? (student ? '50% Student verified' : `${p.atelier.annualMonthlyEquiv} · Rate locked`) : 'Billed monthly · Cancel anytime',
+        feats: ['Everything in Inkframe Plus', '100 GB media vault (manga & PDFs)', 'Neural Read-Aloud Studio', 'Inkwell AI Companion & PDF-to-flashcards', 'Atelier Patron Crest & priority voting'],
+      },
+    ];
+
     root.innerHTML = `
       <div class="pro-screen">
         <div class="pro-hero-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <span class="pro-eyebrow" style="display:inline-flex;align-items:center;gap:5px">${iconSvg('crown', 13)} INKFRAME PRO</span>
-            <button type="button" class="btn btn-secondary btn-sm" id="pro-region-btn">${snap.region === 'IN' ? 'India (₹)' : 'Global ($)'}</button>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <span class="pro-eyebrow" style="display:inline-flex;align-items:center;gap:5px">${iconSvg('crown', 13)} MEMBERSHIP &amp; BILLING</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn btn-secondary btn-sm" id="pro-region-btn">${region === 'IN' ? 'India (₹)' : 'Global ($)'}</button>
+              <span class="sec-badge ${rails.mode === 'live' ? 'ok' : ''}">${rails.mode === 'live' ? 'Live Billing' : 'Sandbox Mode'}</span>
+            </div>
           </div>
-          <h1 style="margin:8px 0 6px;font-size:26px;font-family:var(--font-heading);letter-spacing:-0.025em">Read deeper. Sync everywhere.</h1>
-          <p style="margin:0 0 14px;font-size:13.5px;color:var(--muted)">
-            Your library, Free Classics, Daily Reading &amp; Community are always free. Pro unlocks automatic Kobo KEPUB sync, full Indie Originals access, cloud shelves, and studio craft.
-          </p>
-          ${snap.proActive ? `
-            <div class="pro-active-banner">
-              <strong style="display:inline-flex;align-items:center;gap:6px">${iconSvg('crown', 15)} Inkframe Pro Active (${snap.proDaysLeft} days remaining)</strong>
-              <button type="button" class="btn btn-secondary btn-sm" id="pro-cancel-btn">Switch to Free</button>
+          <h1 style="margin:8px 0 4px;font-size:24px;font-family:var(--font-heading)">${activePlan === 'atelier' ? 'Inkframe Atelier' : activePlan === 'plus' ? 'Inkframe Plus' : 'Free Reader'}</h1>
+          <div class="sec-sub" style="margin-bottom:12px">
+            ${activePlan === 'free'
+              ? 'Upgrade to recurring Monthly or Annual billing for unlimited wireless Kobo/Kindle sync and cloud storage.'
+              : m.cancelAtPeriodEnd
+                ? `Canceling at period end · Access through ${esc(m.renewsAt || 'end of cycle')} (${m.daysLeft}d left)`
+                : `${m.status === 'trialing' ? '14-Day Free Trial' : 'Active'} · ${esc(m.cycle)} · Renews ${esc(m.renewsAt || '')}`}
+          </div>
+          <div class="entitlement-grid">
+            <div class="entitlement-tile">
+              <div class="ent-label">Wireless eReader Syncs</div>
+              <div class="ent-val tabular">${syncLimit < 0 ? 'Unlimited' : `${syncUsed} / ${syncLimit} mo`}</div>
+              <div class="ent-bar"><span style="width:${syncLimit < 0 ? 100 : syncPct}%"></span></div>
             </div>
-          ` : `
-            <div class="pro-tier-track" role="tablist" aria-label="Billing cycle">
-              <button type="button" class="pro-tier-btn ${billing === 'monthly' ? 'active' : ''}" data-bill="monthly">Monthly</button>
-              <button type="button" class="pro-tier-btn ${billing === 'annual' ? 'active' : ''}" data-bill="annual">Annual · -33%</button>
-              <button type="button" class="pro-tier-btn ${billing === 'lifetime' ? 'active' : ''}" data-bill="lifetime">Lifetime</button>
+            <div class="entitlement-tile">
+              <div class="ent-label">Cloud Shelf Storage</div>
+              <div class="ent-val tabular">${storageGb}</div>
+              <div class="ent-bar"><span style="width:${activePlan === 'atelier' ? 100 : activePlan === 'plus' ? 45 : 15}%"></span></div>
             </div>
-            <div style="text-align:center;margin:10px 0 12px">
-              <div class="tabular" style="font-size:28px;font-family:var(--font-heading);font-weight:var(--weight-heading)">${esc(priceLine)}</div>
-              <div style="font-size:12px;color:var(--accent);font-weight:600;margin-top:2px">${billing === 'lifetime' ? 'Pay once · Keep Inkframe Pro forever' : esc(p.savingsBadge)}</div>
+            <div class="entitlement-tile">
+              <div class="ent-label">Streak Shields</div>
+              <div class="ent-val tabular">${ent.streakShieldLimit} Included</div>
+              <div class="ent-bar"><span style="width:${activePlan === 'free' ? 33 : 100}%"></span></div>
             </div>
-            <button type="button" class="btn btn-primary" id="pro-start-trial" style="width:100%">${billing === 'lifetime' ? 'Activate Lifetime Studio' : 'Start 14-Day Free Trial'}</button>
-          `}
+          </div>
+          ${activePlan !== 'free' ? `
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+              ${m.cancelAtPeriodEnd
+                ? `<button type="button" class="btn btn-primary btn-sm" id="pro-resume-btn" ${busy ? 'disabled' : ''}>Resume Renewal</button>`
+                : `<button type="button" class="btn btn-secondary btn-sm" id="pro-cancel-btn" ${busy ? 'disabled' : ''}>Cancel Renewal</button>`}
+              <a class="btn btn-secondary btn-sm" href="#/security">Account Security</a>
+            </div>
+          ` : ''}
         </div>
 
-        <h2 style="margin:18px 0 8px;font-size:17px">Free vs Pro</h2>
-        <div class="pro-compare-grid">
-          <div class="pro-compare-head">Feature</div>
-          <div class="pro-compare-head" style="text-align:center">Free</div>
-          <div class="pro-compare-head" style="text-align:center;color:var(--accent)">Pro</div>
-          ${[
-            ['Library, Free Classics & Community', 'Included', 'Included'],
-            ['All Indie Originals Included', 'Ch. 1 Free', 'Full Access'],
-            ['Automatic Kobo KEPUB & Kindle Sync', 'Manual', 'Auto'],
-            ['Streak Shields', '1', '3'],
-            ['Studio Themes & Pure Black OLED', 'All 5', 'All 5 + Custom'],
-            ['Priority Cloud Sync & Archive', '—', 'Included'],
-          ].map(([feat, freeVal, proVal]) => `
-            <div>${feat}</div>
-            <div class="pro-compare-free">${freeVal}</div>
-            <div class="pro-compare-pro">${proVal === 'Included' ? iconSvg('check', 15) : proVal}</div>
-          `).join('')}
+        <div class="pro-controls-row">
+          <div class="pro-tier-track" role="tablist" aria-label="Billing cycle" style="grid-template-columns:1fr 1fr;margin:0;flex:1">
+            <button type="button" class="pro-tier-btn ${billing === 'monthly' ? 'active' : ''}" data-bill="monthly">Monthly</button>
+            <button type="button" class="pro-tier-btn ${billing === 'annual' ? 'active' : ''}" data-bill="annual">Annual · Save 32%</button>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="pro-student-btn">${student ? '✓ Student 50%' : 'Student 50% Off'}</button>
+        </div>
+
+        <div class="tier-grid-3">
+          ${cardSpecs.map((spec) => {
+            const isCurrent = activePlan === spec.id && (spec.id === 'free' || m.cycle === billing);
+            const btnLabel = isCurrent
+              ? 'Current Plan'
+              : spec.id === 'free'
+                ? 'Switch to Free'
+                : (activePlan === 'free' && !m.trialUsed ? `Start 14-Day Trial` : `Choose ${spec.name.replace('Inkframe ', '')}`);
+            return `
+              <article class="tier-card ${spec.recommended ? 'recommended' : ''} ${activePlan === spec.id ? 'current' : ''}">
+                <div class="tier-head">
+                  <strong>${esc(spec.name)}</strong>
+                  ${spec.recommended ? '<span class="sec-badge ok">Most Popular</span>' : ''}
+                </div>
+                <div class="tier-tagline">${esc(spec.tagline)}</div>
+                <div class="tier-price tabular">${esc(spec.price)}</div>
+                <div class="tier-price-sub">${esc(spec.sub)}</div>
+                <ul class="tier-feats">${spec.feats.map((f) => `<li>${iconSvg('check', 13)}<span>${esc(f)}</span></li>`).join('')}</ul>
+                <button type="button" class="btn ${spec.recommended && !isCurrent ? 'btn-primary' : 'btn-secondary'} btn-sm" data-choose-plan="${spec.id}" ${isCurrent || busy ? 'disabled' : ''}>${esc(btnLabel)}</button>
+              </article>
+            `;
+          }).join('')}
+        </div>
+
+        <p class="sec-sub" style="text-align:center;margin:8px 0 18px">
+          Recurring billing only (cancel anytime). ${region === 'IN' ? 'India checkout via Razorpay UPI Autopay' : 'Global checkout via Paddle / Polar MoR'} · Price-lock guarantee.
+        </p>
+
+        <h2 style="margin:12px 0 8px;font-size:17px">Billing &amp; Invoice History</h2>
+        <div class="cards-stack" style="margin-bottom:14px">
+          ${invoices.length ? invoices.map((inv, idx) => `
+            <div class="invoice-row">
+              <div>
+                <div class="settings-row-title">${esc(inv.description)}</div>
+                <div class="settings-row-sub tabular">${esc(inv.id)} · ${esc(inv.issuedAt)} · ${esc(inv.status)}</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px">
+                <strong class="tabular">${esc(inv.amountLabel)}</strong>
+                <button type="button" class="btn btn-secondary btn-sm" data-inv-idx="${idx}">Receipt</button>
+              </div>
+            </div>
+          `).join('') : '<div class="settings-row"><div class="settings-row-sub">No invoices yet.</div></div>'}
         </div>
 
         <div class="settings-row" style="margin-bottom:14px">
           <div>
-            <div class="settings-row-title" style="display:inline-flex;align-items:center;gap:6px">${iconSvg('gift', 15)} Gift an Inkframe Pro Pass</div>
-            <div class="settings-row-sub">Generate a shareable 30-day Pro gift code for a friend or book club.</div>
+            <div class="settings-row-title" style="display:inline-flex;align-items:center;gap:6px">${iconSvg('gift', 15)} Gift a 30-Day Plus Pass</div>
+            <div class="settings-row-sub">Generate a shareable gift code for a friend or book club.</div>
           </div>
           <button type="button" class="btn btn-secondary btn-sm" id="pro-gift-btn">Create Gift</button>
         </div>
 
-        <h2 style="margin:16px 0 8px;font-size:17px">Creator &amp; Growth</h2>
         <div class="cards-stack">
           <a class="settings-row" href="#/referrals" style="text-decoration:none;color:inherit">
-            <div><div class="settings-row-title">Invite Friends (Earn Free Pro Days)</div><div class="settings-row-sub">Your code: ${esc(snap.referralCode)} · ${snap.referredCount}/5 invited</div></div>
+            <div><div class="settings-row-title">Invite Friends (Earn Free Plus Days)</div><div class="settings-row-sub">Your code: ${esc(snap.referralCode)} · ${snap.referredCount}/5 invited</div></div>
             <span style="color:var(--accent);display:grid;place-items:center">${iconSvg('chevron', 16)}</span>
           </a>
           <a class="settings-row" href="#/bookstore?tab=originals" style="text-decoration:none;color:inherit">
-            <div><div class="settings-row-title">Indie Originals &amp; Creator Studio</div><div class="settings-row-sub">Read indie series or publish your own (85% creator payout)</div></div>
+            <div><div class="settings-row-title">Indie Originals &amp; Creator Studio</div><div class="settings-row-sub">85% member payout · 90% direct patronage</div></div>
             <span style="color:var(--accent);display:grid;place-items:center">${iconSvg('chevron', 16)}</span>
           </a>
         </div>
@@ -336,26 +467,49 @@ export function renderProView(root) {
       updateState((st) => { st.region = st.region === 'IN' ? 'US' : 'IN'; });
       paint();
     };
+    root.querySelector('#pro-student-btn').onclick = openStudentModal;
     root.querySelectorAll('[data-bill]').forEach((b) => {
       b.onclick = () => { billing = b.getAttribute('data-bill'); paint(); };
     });
-    root.querySelector('#pro-start-trial')?.addEventListener('click', () => {
-      activateProTrial(billing);
-      paint();
+    root.querySelectorAll('[data-choose-plan]').forEach((btn) => {
+      btn.onclick = async () => {
+        const plan = btn.dataset.choosePlan;
+        busy = true; paint();
+        try {
+          const wantTrial = plan !== 'free' && activePlan === 'free' && !m.trialUsed;
+          serverBilling = await startSubscriptionCheckout({ plan, cycle: plan === 'free' ? 'none' : billing, region, trial: wantTrial });
+        } catch (err) {
+          toast(err.message || 'Could not update membership.');
+        } finally {
+          busy = false;
+          if (root.isConnected) paint();
+        }
+      };
+    });
+    root.querySelector('#pro-cancel-btn')?.addEventListener('click', async () => {
+      busy = true; paint();
+      try { serverBilling = await cancelSubscriptionRenewal(); toast('Renewal canceled. Access stays active until period end.'); }
+      catch (err) { toast(err.message || 'Could not cancel.'); }
+      finally { busy = false; if (root.isConnected) paint(); }
+    });
+    root.querySelector('#pro-resume-btn')?.addEventListener('click', async () => {
+      busy = true; paint();
+      try { serverBilling = await resumeSubscriptionRenewal(); toast('Subscription renewal resumed.'); }
+      catch (err) { toast(err.message || 'Could not resume.'); }
+      finally { busy = false; if (root.isConnected) paint(); }
+    });
+    root.querySelectorAll('[data-inv-idx]').forEach((btn) => {
+      btn.onclick = () => openReceiptModal(invoices[Number(btn.dataset.invIdx)]);
     });
     root.querySelector('#pro-gift-btn')?.addEventListener('click', () => {
       const code = createGiftPassCode();
       navigator.clipboard?.writeText(code).catch(() => {});
       toast(`Gift pass created & copied: ${code}`);
     });
-    root.querySelector('#pro-cancel-btn')?.addEventListener('click', () => {
-      cancelProTrial();
-      toast('Switched back to Inkframe Free.');
-      paint();
-    });
   }
 
   paint();
+  syncBilling();
 }
 
 export function openIndieWorkReaderModal(work) {
@@ -471,7 +625,7 @@ export function renderIndieOriginalView(root, params) {
           <p style="margin:0 0 12px;font-size:13px;color:var(--muted)">Direct creator patronage: <strong>90% goes straight to ${esc(work.author)}</strong> with zero virtual tokens.</p>
           <form class="cm-form" id="tip-form" style="margin:0">
             <label>Support Amount (preview checkout)
-              <select name="coins">
+              <select name="amount">
                 <option value="5">${isIN ? '₹49 — Coffee Patron' : '$2 — Coffee Patron'}</option>
                 <option value="10" selected>${isIN ? '₹99 — Reader Patron' : '$5 — Reader Patron'}</option>
                 <option value="25">${isIN ? '₹249 — Founding Patron' : '$10 — Founding Patron'}</option>
@@ -489,11 +643,11 @@ export function renderIndieOriginalView(root, params) {
           tSlot.querySelector('#tip-form').onsubmit = async (ev) => {
             ev.preventDefault();
             const sendBtn = tSlot.querySelector('#tip-send');
-            const amt = Number(ev.target.elements.coins.value) || 10;
+            const amt = Number(ev.target.elements.amount.value) || 10;
             const msg = ev.target.elements.message.value.trim();
             sendBtn.disabled = true;
             try {
-              const res = await tipCreatorWork({ workId: work.id, coins: amt, sender: profile.name || 'Alex Reader', message: msg });
+              const res = await tipCreatorWork({ workId: work.id, amount: amt, sender: profile.name || 'Reader', message: msg });
               work.tipsCoins = res.totalTips;
               work.creatorEarnedCoins = res.creatorEarnedCoins;
               recordRewardEvent('creator_tip', { xpOverride: 30 });
@@ -597,8 +751,8 @@ export function renderCreatorStudioView(root) {
       try {
         const res = await publishCreatorWork({
           title: fd.get('title'),
-          author: profile.name || 'Alex Reader',
-          handle: profile.handle || 'alex_reader',
+          author: profile.name || 'Reader',
+          handle: profile.handle || 'reader',
           format: fd.get('format'),
           genre: fd.get('genre'),
           synopsis: fd.get('synopsis'),

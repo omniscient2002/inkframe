@@ -1,7 +1,7 @@
 // Customizable Avatar Studio & Club Picture Studio — crisp vector illustrations,
 // studio palettes, accessories, frames, photo cropping, and live backend sync.
 import { esc, openModal, toast } from '../config.js';
-import { communityRequest as request } from '../services/api.js?v=3';
+import { communityRequest as request } from '../services/api.js?v=26';
 
 export const AVATAR_PALETTES = [
   { id: 'amber', label: 'Amber', c1: '#78350F', c2: '#D97706', c3: '#FDE68A' },

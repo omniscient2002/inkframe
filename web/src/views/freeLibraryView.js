@@ -12,11 +12,11 @@ import {
   searchFreeComicsLive,
   searchFreeMoviesLive,
   searchFreeMusicLive,
-} from '../services/api.js?v=3';
+} from '../services/api.js?v=26';
 import { playTrack } from '../services/audioPlayer.js?v=3';
-import { autoSyncRemoteBookIfEnabled, queueRemoteBookToEreaders } from '../services/ereaderSync.js?v=17';
+import { autoSyncRemoteBookIfEnabled, queueRemoteBookToEreaders } from '../services/ereaderSync.js?v=26';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
-import { saveMusicStream } from '../state.js?v=3';
+import { saveMusicStream } from '../state.js?v=26';
 
 const CURATED_FREE_MUSIC = [
   { id: 'cur-goldberg', identifier: 'OpenGoldbergVariations-BWV988', title: 'Goldberg Variations (CC0 Piano)', artist: 'Kimiko Ishizaka · J.S. Bach', genre: 'Classical', year: '2012', color: '#0F766E' },

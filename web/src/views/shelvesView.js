@@ -7,7 +7,7 @@ import { openQuoteCardStudio } from '../components/quoteCardStudio.js';
 import { openShelfEntry } from '../services/localReader.js?v=3';
 import { goBack, setTopbarAddAction } from '../services/navigation.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
-import { addQuickNote, deleteQuickNote, getState, localShelfFiles, updateState } from '../state.js?v=3';
+import { addQuickNote, deleteQuickNote, getState, localShelfFiles, updateState } from '../state.js?v=26';
 import { renderEreaderSyncView } from './ereaderSyncView.js?v=23';
 import { renderReadingShelf, shelfTitle } from './readingShelf.js?v=23';
 

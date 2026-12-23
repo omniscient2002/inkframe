@@ -3,7 +3,7 @@
 // Mirrors Android InkRewardsEngine.kt 1:1.
 import { CATALOGS } from '../../data/catalogs.js';
 import { getApiBaseUrl } from '../config.js';
-import { getState, localShelfFiles, updateState } from '../state.js?v=3';
+import { getState, localShelfFiles, updateState } from '../state.js?v=26';
 import { activitySummary, dayKey, shiftDay } from './activityClock.js';
 import { getFeedsSummary } from './feedsEngine.js';
 
@@ -385,8 +385,8 @@ export function syncLeaderboardQuietly() {
     const snap = getRewardsSnapshot();
     const profile = getState().profile || {};
     const body = new URLSearchParams({
-      name: profile.name || 'Alex Reader',
-      handle: profile.handle || 'alex_reader',
+      name: profile.name || 'Reader',
+      handle: profile.handle || 'reader',
       rankTitle: snap.rank.title,
       level: String(snap.rank.level),
       xp: String(snap.rank.xp),
@@ -581,7 +581,7 @@ export function claimDailySweepChest(now = new Date()) {
   // Check if Quest Streaker unlocked
   recordRewardEvent('chest_eval', { xpOverride: 0, silent: true });
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('inkframe-chest-unwrapped', { detail: { bonusXp, coins: 15 } }));
+    window.dispatchEvent(new CustomEvent('inkframe-chest-unwrapped', { detail: { bonusXp } }));
   }
   showRewardToast({
     badge: 'Reward',

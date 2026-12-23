@@ -3,7 +3,7 @@
 import { esc, openModal, toast } from '../config.js';
 import { openQuoteCardStudio } from '../components/quoteCardStudio.js';
 import { iconSvg } from '../icons.js?v=23';
-import { communityRequest } from '../services/api.js?v=3';
+import { communityRequest } from '../services/api.js?v=26';
 import { activitySummary, dayKey, shiftDay } from '../services/activityClock.js';
 import {
   claimDailySweepChest,
@@ -12,7 +12,7 @@ import {
   getRewardsSnapshot,
   recordRewardEvent,
 } from '../services/rewardsEngine.js';
-import { getState, localShelfFiles, updateState } from '../state.js?v=3';
+import { getState, localShelfFiles, updateState } from '../state.js?v=26';
 
 let selected = 'overview';
 let achCategory = 'All';
@@ -109,7 +109,7 @@ export function shareToCommunityModal({ defaultTitle, defaultText, flair = 'Achi
               title: fd.get('title'),
               text: fd.get('text'),
               flair,
-              author: profile.name || 'Alex Reader',
+              author: profile.name || 'Reader',
               audience: 'public',
             },
           });

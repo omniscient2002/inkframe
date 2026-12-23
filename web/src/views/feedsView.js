@@ -37,7 +37,7 @@ import {
   unsubscribeSource,
   updateFeedsPrefs,
 } from '../services/feedsEngine.js';
-import { addQuickNote } from '../state.js?v=3';
+import { addQuickNote } from '../state.js?v=26';
 import { goBack } from '../services/navigation.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
 

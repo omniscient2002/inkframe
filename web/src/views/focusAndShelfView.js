@@ -11,7 +11,7 @@ import { dayKey } from '../services/activityClock.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
 import { esc, formatClock, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=23';
-import { getState, updateState } from '../state.js?v=3';
+import { getState, updateState } from '../state.js?v=26';
 
 let focusEndAt = 0;
 let focusPlannedMin = 25;

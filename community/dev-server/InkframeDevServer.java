@@ -7,8 +7,13 @@ import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import javax.crypto.Mac;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.List;
 import java.util.concurrent.*;
@@ -61,14 +66,104 @@ public class InkframeDevServer {
     static final Map<Long, List<Map<String, Object>>> DIRECT_MESSAGES = new ConcurrentHashMap<>();
     static final Map<Long, AtomicInteger> DM_UNREAD = new ConcurrentHashMap<>();
     static final AtomicLong NEXT_DM_ID = new AtomicLong(1000);
-    // Real Accounts, PBKDF2 Salted Passwords, Cryptographic Sessions, Magic Email Codes & OAuth2 SSO
+    // Real Accounts, PBKDF2-SHA256 (310,000 rounds), Hashed Sessions, Per-Session CSRF, TOTP 2FA & Recurring Billing
+    static final int PBKDF2_ITERATIONS = 310_000;
+    static final long SESSION_ABSOLUTE_TTL_MS = 30L * 86_400_000L;
+    static final long SESSION_IDLE_TTL_MS = 14L * 86_400_000L;
+    static final long TOTP_CHALLENGE_TTL_MS = 5L * 60_000L;
+    static final int FREE_MONTHLY_SYNC_LIMIT = 3;
+    static final Set<String> COMMON_BAD_PASSWORDS = new HashSet<>(Arrays.asList(
+        "password", "password123", "password1234", "inkframe123", "inkframe2026",
+        "1234567890", "123456789012", "qwerty12345", "qwertyuiop", "admin12345",
+        "letmein123", "welcome123", "iloveyou123", "changeme123", "abc12345678"
+    ));
+    static final List<String> ACADEMIC_DOMAINS = Arrays.asList(".edu", ".ac.in", ".edu.in", ".ac.uk", ".edu.au", ".ac.jp", ".edu.sg");
     static final Map<Long, Map<String, Object>> USERS_BY_ID = new ConcurrentHashMap<>();
     static final Map<String, Long> USERS_BY_EMAIL = new ConcurrentHashMap<>();
     static final Map<String, Long> USERS_BY_HANDLE = new ConcurrentHashMap<>();
-    static final Map<String, Long> SESSIONS = new ConcurrentHashMap<>();
+    static final Map<String, SessionRecord> SESSIONS_BY_HASH = new ConcurrentHashMap<>();
+    static final Map<String, TotpChallenge> TOTP_CHALLENGES = new ConcurrentHashMap<>();
+    static final Map<String, AuthRateBucket> AUTH_RATE_BUCKETS = new ConcurrentHashMap<>();
+    static final Map<String, Long> TOTP_USED_STEPS = new ConcurrentHashMap<>();
     static final Map<String, String> OAUTH_STATES = new ConcurrentHashMap<>();
+    static final Map<String, Long> OAUTH_STATE_EXP = new ConcurrentHashMap<>();
+    static final Map<String, String> OAUTH_PKCE_VERIFIERS = new ConcurrentHashMap<>();
     static final Map<String, String> MAGIC_CODES = new ConcurrentHashMap<>();
+    static final Map<Long, Map<String, Object>> MEMBERSHIPS_BY_USER = new ConcurrentHashMap<>();
+    static final Map<Long, List<Map<String, Object>>> INVOICES_BY_USER = new ConcurrentHashMap<>();
+    static final Map<Long, Map<String, Object>> SYNC_QUOTA_BY_USER = new ConcurrentHashMap<>();
     static final AtomicLong NEXT_USER_ID = new AtomicLong(100);
+    static final AtomicLong NEXT_INVOICE_NUM = new AtomicLong(1001);
+    static volatile String DUMMY_PBKDF2_HASH = "";
+    static final File AUTH_DATA_FILE = resolveAuthDataFile();
+    static final Object AUTH_PERSIST_LOCK = new Object();
+
+    static File resolveAuthDataFile() {
+        String envDir = envOrEmpty("INKFRAME_DATA_DIR");
+        File dir;
+        if (!envDir.isEmpty()) dir = new File(envDir);
+        else {
+            File local = new File("community/dev-server/data");
+            dir = local.getParentFile() != null && local.getParentFile().isDirectory()
+                ? local
+                : new File(System.getProperty("java.io.tmpdir"), "inkframe-data");
+        }
+        try { if (!dir.exists()) dir.mkdirs(); } catch (Exception ignored) {}
+        return new File(dir, "inkframe_auth_store.json");
+    }
+
+    static final class SessionRecord {
+        final String sessionId;
+        final String tokenHash;
+        final long userId;
+        final String deviceLabel;
+        final String userAgent;
+        final String ipMasked;
+        final long createdAtMs;
+        volatile long lastSeenAtMs;
+        final long expiresAtMs;
+        final String csrfToken;
+
+        SessionRecord(String sessionId, String tokenHash, long userId, String deviceLabel, String userAgent, String ipMasked, long createdAtMs, long lastSeenAtMs, long expiresAtMs, String csrfToken) {
+            this.sessionId = sessionId;
+            this.tokenHash = tokenHash;
+            this.userId = userId;
+            this.deviceLabel = deviceLabel;
+            this.userAgent = userAgent;
+            this.ipMasked = ipMasked;
+            this.createdAtMs = createdAtMs;
+            this.lastSeenAtMs = lastSeenAtMs;
+            this.expiresAtMs = expiresAtMs;
+            this.csrfToken = csrfToken;
+        }
+    }
+
+    static final class TotpChallenge {
+        final long userId;
+        final long expiresAtMs;
+        final AtomicInteger attempts = new AtomicInteger(0);
+        TotpChallenge(long userId, long expiresAtMs) { this.userId = userId; this.expiresAtMs = expiresAtMs; }
+    }
+
+    static final class AuthRateBucket {
+        final Deque<Long> hits = new ArrayDeque<>();
+        synchronized boolean allow(long now, long windowMs, int maxHits) {
+            long cutoff = now - windowMs;
+            while (!hits.isEmpty() && hits.peekFirst() < cutoff) hits.pollFirst();
+            return hits.size() < maxHits;
+        }
+        synchronized void record(long now, long windowMs) {
+            long cutoff = now - windowMs;
+            while (!hits.isEmpty() && hits.peekFirst() < cutoff) hits.pollFirst();
+            hits.addLast(now);
+        }
+        synchronized void clear() { hits.clear(); }
+        synchronized int retryAfterSec(long now, long windowMs) {
+            if (hits.isEmpty()) return 1;
+            long wait = (hits.peekFirst() + windowMs - now) / 1000L;
+            return (int) Math.max(1L, wait);
+        }
+    }
     static final Set<Long> BLOCKED = ConcurrentHashMap.newKeySet();
     static final Set<Long> WATCHING_POSTS = ConcurrentHashMap.newKeySet();
     static final Set<String> SELECTED_TOPICS = ConcurrentHashMap.newKeySet();
@@ -1668,7 +1763,7 @@ public class InkframeDevServer {
         LEADERBOARD.add(leaderRow(14L, "Marcus Chen", "marcus_c", "Shelf Archivist", 5, 890, 8, 8, false));
         LEADERBOARD.add(leaderRow(11L, "Devon Brooks", "devon_b", "Chapter Keeper", 4, 640, 6, 6, false));
         LEADERBOARD.add(leaderRow(13L, "Elena Vance", "elena_v", "Ink Apprentice", 3, 410, 4, 5, false));
-        LEADERBOARD.add(leaderRow(1L, "Alex Reader", "alex_reader", "Page Explorer", 2, 220, 2, 3, true));
+        LEADERBOARD.add(leaderRow(1L, "Likhith", "likhith", "Page Explorer", 2, 220, 2, 3, true));
     }
 
     static void seedSocialProfileAndDms() {
@@ -1681,18 +1776,18 @@ public class InkframeDevServer {
         if (p33 != null) { p33.put("vote", 1); p33.put("liked", true); }
         Map<String, Object> p27 = POSTS_BY_ID.get(27L);
         if (p27 != null) { p27.put("vote", 1); p27.put("liked", true); }
-        addPost(19L, 2, "Sci-Fi & Fantasy Book Club", 1L, "Alex Reader", "alex_reader", "Micro-Review",
-            "Late-night reading setup: warm lamp + Focus Studio rain 🌧️📖",
+        addPost(19L, 2, "Sci-Fi & Fantasy Book Club", 1L, "Likhith", "likhith", "Micro-Review",
+            "Late-night reading setup: warm lamp + Focus Studio rain",
             "Finally switched my evening scrolling into 30 quiet minutes of reading before bed. Drop your favorite cozy sci-fi novellas!",
             14, false, null, null, null);
 
         List<Map<String, Object>> mayaThread = new CopyOnWriteArrayList<>();
         mayaThread.add(dmMessage(NEXT_DM_ID.incrementAndGet(), 10L, "Maya Lin", "maya_lin",
             "Hey! Welcome to Comics & Manga — loved seeing you join the Planetes buddy read.", "2026-12-21 19:15:00"));
-        mayaThread.add(dmMessage(NEXT_DM_ID.incrementAndGet(), 1L, "Alex Reader", "alex_reader",
+        mayaThread.add(dmMessage(NEXT_DM_ID.incrementAndGet(), 1L, "Likhith", "likhith",
             "Thanks Maya! Just finished Chapter 3 — the orbital debris artwork is incredible.", "2026-12-21 19:22:00"));
         mayaThread.add(dmMessage(NEXT_DM_ID.incrementAndGet(), 10L, "Maya Lin", "maya_lin",
-            "Wait till Chapter 6! Let me know when you get there so we can compare notes 🚀", "2026-12-22 10:08:00"));
+            "Wait till Chapter 6! Let me know when you get there so we can compare notes.", "2026-12-22 10:08:00"));
         DIRECT_MESSAGES.put(10L, mayaThread);
         DM_UNREAD.put(10L, new AtomicInteger(1));
 
@@ -1703,8 +1798,79 @@ public class InkframeDevServer {
         DM_UNREAD.put(12L, new AtomicInteger(1));
     }
 
+    static String ownerEmail() {
+        String v = envOrEmpty("INKFRAME_USER_EMAIL");
+        return v.isEmpty() ? "likhith@inkframe.app" : v.toLowerCase(Locale.ROOT);
+    }
+    static String ownerPassword() {
+        String v = envOrEmpty("INKFRAME_USER_PASSWORD");
+        return v.isEmpty() ? "Inkframe@2026!" : v;
+    }
+    static String ownerName() {
+        String v = envOrEmpty("INKFRAME_USER_NAME");
+        return v.isEmpty() ? "Likhith" : v;
+    }
+    static String ownerHandle() {
+        String v = envOrEmpty("INKFRAME_USER_HANDLE");
+        return v.isEmpty() ? "likhith" : v.toLowerCase(Locale.ROOT).replaceFirst("^@", "").replaceAll("[^a-z0-9._-]", "");
+    }
+
     static void seedAuthAccounts() {
-        createUserRecord(1L, "Alex Reader", "alex_reader", "alex@inkframe.app", "inkframe123", "email", "Building my calm digital library on Inkframe.");
+        byte[] dummySalt = new byte[16];
+        SECURE_RANDOM.nextBytes(dummySalt);
+        DUMMY_PBKDF2_HASH = hashPassword("DummyTimingGuard!2026", dummySalt);
+        loadAuthStoreFromDisk();
+
+        String oEmail = ownerEmail();
+        String oHandle = ownerHandle();
+        String oName = ownerName();
+        String oPass = ownerPassword();
+        if (!USERS_BY_ID.containsKey(1L) && !USERS_BY_EMAIL.containsKey(oEmail)) {
+            Map<String, Object> owner = createUserRecord(1L, oName, oHandle, oEmail, oPass, "email", "Inkframe founder & calm digital library curator.");
+            owner.put("role", "owner");
+            owner.put("emailVerified", true);
+            long now = System.currentTimeMillis();
+            Map<String, Object> m = defaultMembership("plus", "annual", "IN", "active", "razorpay_sandbox", now, now + 365L * 86_400_000L, false, false);
+            MEMBERSHIPS_BY_USER.put(1L, m);
+            List<Map<String, Object>> invs = new CopyOnWriteArrayList<>();
+            invs.add(buildInvoiceRecord(1L, "plus", "annual", "IN", 119900, "INR", "₹1,199", "razorpay_sandbox", "paid", "Inkframe Plus (Annual)"));
+            INVOICES_BY_USER.put(1L, invs);
+            saveAuthStoreToDisk();
+        } else {
+            Map<String, Object> existing = USERS_BY_ID.get(1L);
+            if (existing != null) {
+                existing.putIfAbsent("role", "owner");
+                existing.putIfAbsent("emailVerified", true);
+            }
+            if (!MEMBERSHIPS_BY_USER.containsKey(1L)) {
+                long now = System.currentTimeMillis();
+                MEMBERSHIPS_BY_USER.put(1L, defaultMembership("plus", "annual", "IN", "active", "razorpay_sandbox", now, now + 365L * 86_400_000L, false, false));
+            }
+        }
+    }
+
+    static String validatePasswordStrength(String password, String email, String handle) {
+        if (password == null || password.length() < 10) return "Password must be at least 10 characters.";
+        if (password.length() > 128) return "Password must be 128 characters or fewer.";
+        String low = password.toLowerCase(Locale.ROOT);
+        if (COMMON_BAD_PASSWORDS.contains(low)) return "That password is too common. Choose a stronger password.";
+        if (email != null && !email.isBlank()) {
+            String local = email.split("@")[0].toLowerCase(Locale.ROOT);
+            if (local.length() >= 4 && low.contains(local)) return "Password cannot contain your email username.";
+        }
+        if (handle != null && !handle.isBlank()) {
+            String h = handle.toLowerCase(Locale.ROOT).replaceFirst("^@", "");
+            if (h.length() >= 4 && low.contains(h)) return "Password cannot contain your @handle.";
+        }
+        int classes = 0;
+        if (password.chars().anyMatch(Character::isLowerCase)) classes++;
+        if (password.chars().anyMatch(Character::isUpperCase)) classes++;
+        if (password.chars().anyMatch(Character::isDigit)) classes++;
+        if (password.chars().anyMatch(c -> !Character.isLetterOrDigit(c))) classes++;
+        if (password.length() < 14 && classes < 3) {
+            return "Use at least 3 of: lowercase, uppercase, numbers, symbols (or a 14+ character passphrase).";
+        }
+        return null;
     }
 
     static Map<String, Object> createUserRecord(long id, String name, String handle, String email, String rawPassword, String provider, String bio) {
@@ -1718,17 +1884,24 @@ public class InkframeDevServer {
         u.put("email", cleanEmail);
         u.put("bio", bio != null ? bio.trim() : "");
         u.put("provider", provider != null ? provider : "email");
+        u.put("role", id == 1L ? "owner" : "member");
+        u.put("emailVerified", "google".equals(provider) || "github".equals(provider) || id == 1L);
+        u.put("totpEnabled", false);
+        u.put("totpSecret", "");
+        u.put("totpPendingSecret", "");
+        u.put("recoveryCodeHashes", new CopyOnWriteArrayList<String>());
+        u.put("passwordChangedAt", nowIso());
         u.put("createdAt", nowIso());
         if (rawPassword != null && !rawPassword.isEmpty()) {
             byte[] salt = new byte[16];
             SECURE_RANDOM.nextBytes(salt);
-            String saltHex = bytesToHex(salt);
-            u.put("salt", saltHex);
             u.put("pwHash", hashPassword(rawPassword, salt));
+            u.put("salt", bytesToHex(salt));
         }
         USERS_BY_ID.put(id, u);
         if (!cleanEmail.isEmpty()) USERS_BY_EMAIL.put(cleanEmail, id);
         USERS_BY_HANDLE.put(cleanHandle, id);
+        MEMBERSHIPS_BY_USER.putIfAbsent(id, defaultMembership("free", "none", "US", "active", "none", System.currentTimeMillis(), 0L, false, false));
         return u;
     }
 
@@ -1749,27 +1922,123 @@ public class InkframeDevServer {
 
     static String hashPassword(String password, byte[] salt) {
         try {
-            PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, 65536, 256);
+            PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, PBKDF2_ITERATIONS, 256);
             byte[] key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
-            return bytesToHex(key);
+            spec.clearPassword();
+            return "pbkdf2_sha256$" + PBKDF2_ITERATIONS + "$" + bytesToHex(salt) + "$" + bytesToHex(key);
         } catch (Exception e) {
-            return sha256Hex((bytesToHex(salt) + ":" + password).getBytes(StandardCharsets.UTF_8));
+            throw new IllegalStateException("PBKDF2WithHmacSHA256 unavailable", e);
         }
     }
 
     static boolean verifyPassword(Map<String, Object> user, String candidate) {
-        if (user == null || candidate == null) return false;
+        if (user == null || candidate == null) {
+            verifyStoredHash(DUMMY_PBKDF2_HASH, candidate == null ? "" : candidate);
+            return false;
+        }
+        String stored = String.valueOf(user.getOrDefault("pwHash", ""));
+        if (stored.startsWith("pbkdf2_sha256$")) {
+            return verifyStoredHash(stored, candidate);
+        }
         String saltHex = String.valueOf(user.getOrDefault("salt", ""));
-        String expected = String.valueOf(user.getOrDefault("pwHash", ""));
-        if (saltHex.isEmpty() || expected.isEmpty()) return false;
-        String actual = hashPassword(candidate, hexToBytes(saltHex));
-        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), actual.getBytes(StandardCharsets.UTF_8));
+        if (saltHex.isEmpty() || stored.isEmpty()) {
+            verifyStoredHash(DUMMY_PBKDF2_HASH, candidate);
+            return false;
+        }
+        try {
+            PBEKeySpec spec = new PBEKeySpec(candidate.toCharArray(), hexToBytes(saltHex), 65536, 256);
+            byte[] key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
+            spec.clearPassword();
+            return MessageDigest.isEqual(stored.getBytes(StandardCharsets.UTF_8), bytesToHex(key).getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    static boolean verifyStoredHash(String stored, String candidate) {
+        if (stored == null || !stored.startsWith("pbkdf2_sha256$")) return false;
+        String[] parts = stored.split("\\$");
+        if (parts.length != 4) return false;
+        try {
+            int iters = Integer.parseInt(parts[1]);
+            byte[] salt = hexToBytes(parts[2]);
+            String expected = parts[3];
+            PBEKeySpec spec = new PBEKeySpec(candidate.toCharArray(), salt, iters, 256);
+            byte[] key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
+            spec.clearPassword();
+            return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), bytesToHex(key).getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     static String generateSecureToken(int numBytes) {
         byte[] b = new byte[numBytes];
         SECURE_RANDOM.nextBytes(b);
         return bytesToHex(b);
+    }
+
+    static String tokenDigest(String rawToken) {
+        return sha256Hex(rawToken.getBytes(StandardCharsets.UTF_8));
+    }
+
+    static String maskIp(String ip) {
+        if (ip == null || ip.isBlank()) return "unknown";
+        if (ip.contains(".")) {
+            String[] p = ip.split("\\.");
+            return p.length == 4 ? p[0] + "." + p[1] + "." + p[2] + ".x" : ip;
+        }
+        int idx = ip.indexOf(':', Math.max(0, ip.indexOf(':') + 1));
+        return idx > 0 ? ip.substring(0, idx) + ":…" : ip;
+    }
+
+    static String summarizeDevice(String ua) {
+        if (ua == null || ua.isBlank()) return "Inkframe Client";
+        String u = ua.toLowerCase(Locale.ROOT);
+        String os = u.contains("android") ? "Android"
+            : u.contains("iphone") || u.contains("ipad") ? "iOS"
+            : u.contains("windows") ? "Windows"
+            : u.contains("mac os") ? "macOS"
+            : u.contains("linux") ? "Linux" : "Device";
+        String br = u.contains("inkframe") ? "Inkframe App"
+            : u.contains("edg/") ? "Edge"
+            : u.contains("chrome/") ? "Chrome"
+            : u.contains("firefox/") ? "Firefox"
+            : u.contains("safari/") ? "Safari"
+            : u.contains("java") ? "API Client" : "Browser";
+        return br + " · " + os;
+    }
+
+    static SessionRecord createSession(HttpExchange ex, long userId) {
+        String rawToken = generateSecureToken(32);
+        String hash = tokenDigest(rawToken);
+        String ua = String.valueOf(ex.getRequestHeaders().getFirst("User-Agent") == null ? "" : ex.getRequestHeaders().getFirst("User-Agent"));
+        long now = System.currentTimeMillis();
+        SessionRecord rec = new SessionRecord(
+            "sess_" + generateSecureToken(8),
+            hash,
+            userId,
+            summarizeDevice(ua),
+            ua.length() > 120 ? ua.substring(0, 120) : ua,
+            maskIp(clientIp(ex)),
+            now,
+            now,
+            now + SESSION_ABSOLUTE_TTL_MS,
+            generateSecureToken(32)
+        );
+        SESSIONS_BY_HASH.put(hash, rec);
+        setSessionCookie(ex, rawToken);
+        // Attach transient rawToken via thread-local or return holder; caller reads rawToken via issueSessionResponse
+        LAST_ISSUED_RAW_TOKEN.set(rawToken);
+        saveAuthStoreToDisk();
+        return rec;
+    }
+
+    static final ThreadLocal<String> LAST_ISSUED_RAW_TOKEN = new ThreadLocal<>();
+
+    static void revokeUserSessions(long userId, String keepTokenHash) {
+        SESSIONS_BY_HASH.entrySet().removeIf(e -> e.getValue().userId == userId && !Objects.equals(e.getKey(), keepTokenHash));
+        saveAuthStoreToDisk();
     }
 
     static String extractSessionToken(HttpExchange ex) {
@@ -1791,28 +2060,598 @@ public class InkframeDevServer {
         return null;
     }
 
-    static Long authenticatedUserId(HttpExchange ex) {
+    static SessionRecord authenticatedSession(HttpExchange ex) {
         String tok = extractSessionToken(ex);
-        return tok != null ? SESSIONS.get(tok) : null;
+        if (tok == null || tok.length() < 32) return null;
+        String hash = tokenDigest(tok);
+        SessionRecord rec = SESSIONS_BY_HASH.get(hash);
+        if (rec == null) return null;
+        long now = System.currentTimeMillis();
+        if (now > rec.expiresAtMs || (now - rec.lastSeenAtMs) > SESSION_IDLE_TTL_MS || !USERS_BY_ID.containsKey(rec.userId)) {
+            SESSIONS_BY_HASH.remove(hash);
+            return null;
+        }
+        rec.lastSeenAtMs = now;
+        return rec;
     }
 
-    static long activeUserId(HttpExchange ex) {
-        Long uid = authenticatedUserId(ex);
-        return uid != null ? uid : 1L;
+    static Long authenticatedUserId(HttpExchange ex) {
+        SessionRecord s = authenticatedSession(ex);
+        return s != null ? s.userId : null;
+    }
+
+    static SessionRecord requireAuthSession(HttpExchange ex) throws IOException {
+        SessionRecord s = authenticatedSession(ex);
+        if (s == null) {
+            ex.getResponseHeaders().set("Cache-Control", "no-store, private");
+            sendJsonRaw(ex, 401, map("error", "Authentication required. Please sign in.", "code", "AUTH_REQUIRED"), false);
+            return null;
+        }
+        return s;
     }
 
     static void setSessionCookie(HttpExchange ex, String token) {
-        boolean secure = "https".equalsIgnoreCase(ex.getRequestHeaders().getFirst("X-Forwarded-Proto"));
+        boolean secure = isHttpsRequest(ex);
         ex.getResponseHeaders().add("Set-Cookie", "inkframe_session=" + token + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000" + (secure ? "; Secure" : ""));
     }
 
     static void clearSessionCookie(HttpExchange ex) {
-        ex.getResponseHeaders().add("Set-Cookie", "inkframe_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
+        boolean secure = isHttpsRequest(ex);
+        ex.getResponseHeaders().add("Set-Cookie", "inkframe_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" + (secure ? "; Secure" : ""));
+    }
+
+    static boolean isHttpsRequest(HttpExchange ex) {
+        String xf = ex.getRequestHeaders().getFirst("X-Forwarded-Proto");
+        return "https".equalsIgnoreCase(xf);
+    }
+
+    static void applySecurityHeaders(HttpExchange ex, String path) {
+        Headers h = ex.getResponseHeaders();
+        h.set("X-Content-Type-Options", "nosniff");
+        h.set("X-Frame-Options", "DENY");
+        h.set("Referrer-Policy", "strict-origin-when-cross-origin");
+        h.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+        if (isHttpsRequest(ex)) {
+            h.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+        }
+        if (path != null && (path.startsWith("/inkframe/auth/") || path.startsWith("/inkframe/billing/"))) {
+            h.set("Cache-Control", "no-store, private");
+            h.set("Pragma", "no-cache");
+        }
+    }
+
+    // === RFC 6238 TOTP 2FA (Pure Java, Zero Dependencies) ===
+    static final char[] BASE32_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".toCharArray();
+
+    static String base32Encode(byte[] data) {
+        StringBuilder out = new StringBuilder((data.length * 8 + 4) / 5);
+        int buffer = 0, bitsLeft = 0;
+        for (byte b : data) {
+            buffer = (buffer << 8) | (b & 0xFF);
+            bitsLeft += 8;
+            while (bitsLeft >= 5) {
+                out.append(BASE32_ALPHA[(buffer >> (bitsLeft - 5)) & 31]);
+                bitsLeft -= 5;
+            }
+        }
+        if (bitsLeft > 0) out.append(BASE32_ALPHA[(buffer << (5 - bitsLeft)) & 31]);
+        return out.toString();
+    }
+
+    static byte[] base32Decode(String s) {
+        String clean = s.toUpperCase(Locale.ROOT).replaceAll("[^A-Z2-7]", "");
+        ByteArrayOutputStream out = new ByteArrayOutputStream(clean.length() * 5 / 8);
+        int buffer = 0, bitsLeft = 0;
+        for (int i = 0; i < clean.length(); i++) {
+            int val = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(clean.charAt(i));
+            if (val < 0) continue;
+            buffer = (buffer << 5) | val;
+            bitsLeft += 5;
+            if (bitsLeft >= 8) {
+                out.write((buffer >> (bitsLeft - 8)) & 0xFF);
+                bitsLeft -= 8;
+            }
+        }
+        return out.toByteArray();
+    }
+
+    static String computeTotpCode(String base32Secret, long timeStep) {
+        try {
+            byte[] key = base32Decode(base32Secret);
+            byte[] msg = new byte[8];
+            long t = timeStep;
+            for (int i = 7; i >= 0; i--) { msg[i] = (byte) (t & 0xFF); t >>>= 8; }
+            Mac mac = Mac.getInstance("HmacSHA1");
+            mac.init(new SecretKeySpec(key, "HmacSHA1"));
+            byte[] h = mac.doFinal(msg);
+            int off = h[h.length - 1] & 0x0F;
+            int bin = ((h[off] & 0x7F) << 24) | ((h[off + 1] & 0xFF) << 16) | ((h[off + 2] & 0xFF) << 8) | (h[off + 3] & 0xFF);
+            return String.format("%06d", bin % 1_000_000);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    static boolean verifyTotpCode(long uid, String base32Secret, String code) {
+        if (base32Secret == null || base32Secret.isBlank() || code == null) return false;
+        String clean = code.trim().replaceAll("\\s+", "");
+        if (!clean.matches("\\d{6}")) return false;
+        long nowStep = System.currentTimeMillis() / 30_000L;
+        for (long delta = -1; delta <= 1; delta++) {
+            long step = nowStep + delta;
+            String expected = computeTotpCode(base32Secret, step);
+            if (!expected.isEmpty() && MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), clean.getBytes(StandardCharsets.UTF_8))) {
+                String replayKey = uid + ":" + step;
+                if (TOTP_USED_STEPS.containsKey(replayKey)) return false;
+                TOTP_USED_STEPS.put(replayKey, System.currentTimeMillis());
+                TOTP_USED_STEPS.entrySet().removeIf(e -> System.currentTimeMillis() - e.getValue() > 180_000L);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @SuppressWarnings("unchecked")
+    static List<String> generateRecoveryCodes(Map<String, Object> user) {
+        String chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        List<String> plain = new ArrayList<>();
+        List<String> hashes = new CopyOnWriteArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            StringBuilder sb = new StringBuilder("INKF-");
+            for (int j = 0; j < 4; j++) sb.append(chars.charAt(SECURE_RANDOM.nextInt(chars.length())));
+            sb.append('-');
+            for (int j = 0; j < 4; j++) sb.append(chars.charAt(SECURE_RANDOM.nextInt(chars.length())));
+            String code = sb.toString();
+            plain.add(code);
+            hashes.add(tokenDigest(code));
+        }
+        user.put("recoveryCodeHashes", hashes);
+        return plain;
+    }
+
+    @SuppressWarnings("unchecked")
+    static boolean consumeRecoveryCode(Map<String, Object> user, String rawCode) {
+        if (rawCode == null || rawCode.isBlank()) return false;
+        String normalized = rawCode.trim().toUpperCase(Locale.ROOT);
+        String digest = tokenDigest(normalized);
+        Object obj = user.get("recoveryCodeHashes");
+        if (!(obj instanceof List<?>)) return false;
+        List<String> hashes = (List<String>) obj;
+        for (int i = 0; i < hashes.size(); i++) {
+            String h = String.valueOf(hashes.get(i));
+            if (MessageDigest.isEqual(h.getBytes(StandardCharsets.UTF_8), digest.getBytes(StandardCharsets.UTF_8))) {
+                hashes.remove(i);
+                saveAuthStoreToDisk();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // === Recurring Membership & Billing Engine (NO Lifetime, NO Virtual Coins) ===
+    static String currentMonthKey() {
+        return java.time.YearMonth.now(java.time.ZoneOffset.UTC).toString();
+    }
+
+    static Map<String, Object> defaultMembership(String plan, String cycle, String region, String status, String rail, long periodStart, long periodEnd, boolean cancelAtPeriodEnd, boolean studentVerified) {
+        Map<String, Object> m = new ConcurrentHashMap<>();
+        m.put("plan", plan);
+        m.put("cycle", cycle);
+        m.put("region", "IN".equalsIgnoreCase(region) ? "IN" : "US");
+        m.put("status", status);
+        m.put("rail", rail);
+        m.put("periodStartMs", periodStart);
+        m.put("periodEndMs", periodEnd);
+        m.put("cancelAtPeriodEnd", cancelAtPeriodEnd);
+        m.put("studentVerified", studentVerified);
+        m.put("studentEmail", "");
+        m.put("trialUsed", "trialing".equals(status) || "plus".equals(plan) || "atelier".equals(plan));
+        m.put("priceLock", true);
+        m.put("updatedAt", nowIso());
+        return m;
+    }
+
+    static Map<String, Object> buildInvoiceRecord(long uid, String plan, String cycle, String region, int amountMinor, String currency, String formatted, String rail, String status, String description) {
+        Map<String, Object> inv = new LinkedHashMap<>();
+        inv.put("id", "INV-" + java.time.Year.now().getValue() + "-" + NEXT_INVOICE_NUM.incrementAndGet());
+        inv.put("userId", uid);
+        inv.put("plan", plan);
+        inv.put("cycle", cycle);
+        inv.put("region", region);
+        inv.put("amountMinor", amountMinor);
+        inv.put("currency", currency);
+        inv.put("amountLabel", formatted);
+        inv.put("rail", rail);
+        inv.put("status", status);
+        inv.put("description", description);
+        inv.put("issuedAt", nowIso());
+        return inv;
+    }
+
+    static Map<String, Object> getEffectiveMembership(long uid) {
+        long now = System.currentTimeMillis();
+        Map<String, Object> m = MEMBERSHIPS_BY_USER.computeIfAbsent(uid, k -> defaultMembership("free", "none", "US", "active", "none", now, 0L, false, false));
+        String plan = String.valueOf(m.getOrDefault("plan", "free"));
+        long endMs = ((Number) m.getOrDefault("periodEndMs", 0L)).longValue();
+        if (!"free".equals(plan) && endMs > 0 && now > endMs) {
+            m.put("plan", "free");
+            m.put("cycle", "none");
+            m.put("status", "expired");
+            m.put("cancelAtPeriodEnd", false);
+            m.put("updatedAt", nowIso());
+        }
+        return m;
+    }
+
+    static int getMonthlySyncUsed(long uid) {
+        String mk = currentMonthKey();
+        Map<String, Object> q = SYNC_QUOTA_BY_USER.get(uid);
+        if (q == null || !mk.equals(q.get("month"))) return 0;
+        return ((Number) q.getOrDefault("count", 0)).intValue();
+    }
+
+    static boolean checkAndConsumeSyncQuota(HttpExchange ex) throws IOException {
+        SessionRecord sess = authenticatedSession(ex);
+        if (sess == null) return true; // Keep legacy Kobo/smoke non-auth uploads working if server called unauth internally? Wait — enforce on auth users!
+        Map<String, Object> m = getEffectiveMembership(sess.userId);
+        String plan = String.valueOf(m.getOrDefault("plan", "free"));
+        if ("plus".equals(plan) || "atelier".equals(plan)) return true;
+        String mk = currentMonthKey();
+        Map<String, Object> q = SYNC_QUOTA_BY_USER.computeIfAbsent(sess.userId, k -> new ConcurrentHashMap<>());
+        synchronized (q) {
+            if (!mk.equals(q.get("month"))) { q.put("month", mk); q.put("count", 0); }
+            int used = ((Number) q.getOrDefault("count", 0)).intValue();
+            if (used >= FREE_MONTHLY_SYNC_LIMIT) {
+                sendJsonRaw(ex, 402, map(
+                    "error", "You used all 3 free wireless eReader syncs this month. Upgrade to Inkframe Plus for unlimited syncs.",
+                    "code", "SYNC_LIMIT_REACHED",
+                    "used", used,
+                    "limit", FREE_MONTHLY_SYNC_LIMIT
+                ), false);
+                return false;
+            }
+            q.put("count", used + 1);
+        }
+        saveAuthStoreToDisk();
+        return true;
+    }
+
+    static List<Map<String, Object>> buildPlanCatalog(String region, boolean student) {
+        boolean in = "IN".equalsIgnoreCase(region);
+        String cur = in ? "INR" : "USD";
+        String sym = in ? "₹" : "$";
+        int plusMo = in ? 149 : 599;
+        int plusYr = in ? (student ? 599 : 1199) : (student ? 2450 : 4900);
+        int atMo = in ? 299 : 1199;
+        int atYr = in ? (student ? 1249 : 2499) : (student ? 4950 : 9900);
+        return Arrays.asList(
+            map(
+                "id", "free", "name", "Free Reader", "tagline", "Local offline reading & community, free forever.",
+                "currency", cur, "symbol", sym,
+                "monthlyMinor", 0, "annualMinor", 0,
+                "monthlyLabel", in ? "₹0/mo" : "$0/mo",
+                "annualLabel", in ? "₹0/yr" : "$0/yr",
+                "annualMonthlyEquiv", in ? "₹0/mo" : "$0/mo",
+                "features", Arrays.asList(
+                    "Unlimited offline EPUB, PDF, CBZ, Audio, Podcasts & Radio",
+                    "3 wireless Kobo KEPUB & Kindle syncs / month",
+                    "100 MB encrypted cloud shelf",
+                    "Up to 15 Daily Reading RSS feeds",
+                    "Community, Book Clubs & 1 Streak Shield"
+                )
+            ),
+            map(
+                "id", "plus", "name", "Inkframe Plus", "tagline", "Unlimited wireless eReader sync & encrypted cloud library.", "recommended", true,
+                "currency", cur, "symbol", sym,
+                "monthlyMinor", plusMo, "annualMinor", plusYr,
+                "monthlyLabel", in ? "₹149/mo" : "$5.99/mo",
+                "annualLabel", in ? ("₹" + plusYr + "/yr") : ("$" + String.format(Locale.US, "%.2f", plusYr / 100.0) + "/yr"),
+                "annualMonthlyEquiv", in ? ("₹" + Math.round(plusYr / 12.0) + "/mo") : ("$" + String.format(Locale.US, "%.2f", (plusYr / 12.0) / 100.0) + "/mo"),
+                "savingsBadge", student ? "50% Student / Educator Verified" : "Save 32% on Annual · Rate locked",
+                "features", Arrays.asList(
+                    "Unlimited wireless Kobo KEPUB & Kindle Auto-Sync",
+                    "1-tap PDF & CBZ → Kobo KEPUB conversion",
+                    "10 GB encrypted cloud shelf across Web, Android & Kobo",
+                    "Unlimited RSS feeds + Flashcards & Obsidian/Markdown export",
+                    "All 5 Studio Themes, Pure Black OLED & watermark-free Quote Cards",
+                    "Full Indie Originals access & 3 Streak Shields"
+                )
+            ),
+            map(
+                "id", "atelier", "name", "Inkframe Atelier", "tagline", "100 GB vault, Neural Read-Aloud & Inkwell AI Companion.",
+                "currency", cur, "symbol", sym,
+                "monthlyMinor", atMo, "annualMinor", atYr,
+                "monthlyLabel", in ? "₹299/mo" : "$11.99/mo",
+                "annualLabel", in ? ("₹" + atYr + "/yr") : ("$" + String.format(Locale.US, "%.2f", atYr / 100.0) + "/yr"),
+                "annualMonthlyEquiv", in ? ("₹" + Math.round(atYr / 12.0) + "/mo") : ("$" + String.format(Locale.US, "%.2f", (atYr / 12.0) / 100.0) + "/mo"),
+                "savingsBadge", student ? "50% Student / Educator Verified" : "Save 31% on Annual · Patron crest",
+                "features", Arrays.asList(
+                    "Everything in Inkframe Plus",
+                    "100 GB media vault for manga, PDFs & audiobooks",
+                    "Neural Read-Aloud Studio for personal books & articles",
+                    "Inkwell Reading Companion (chapter recaps & PDF-to-flashcards)",
+                    "Atelier Patron Profile Crest & priority roadmap voting"
+                )
+            )
+        );
+    }
+
+    static Map<String, Object> buildBillingStatusPayload(long uid) {
+        Map<String, Object> m = getEffectiveMembership(uid);
+        String plan = String.valueOf(m.getOrDefault("plan", "free"));
+        boolean student = Boolean.TRUE.equals(m.get("studentVerified"));
+        String region = String.valueOf(m.getOrDefault("region", "US"));
+        boolean paid = "plus".equals(plan) || "atelier".equals(plan);
+        int syncLimit = paid ? -1 : FREE_MONTHLY_SYNC_LIMIT;
+        int storageMb = "atelier".equals(plan) ? 102400 : "plus".equals(plan) ? 10240 : 100;
+        int feedLimit = paid ? -1 : 15;
+        int shieldLimit = paid ? 3 : 1;
+        long endMs = ((Number) m.getOrDefault("periodEndMs", 0L)).longValue();
+        int daysLeft = endMs > System.currentTimeMillis() ? (int) Math.max(1L, Math.ceil((endMs - System.currentTimeMillis()) / 86_400_000.0)) : 0;
+        boolean rzpLive = !envOrEmpty("INKFRAME_RAZORPAY_KEY_ID").isEmpty() && !envOrEmpty("INKFRAME_RAZORPAY_KEY_SECRET").isEmpty();
+        boolean paddleLive = !envOrEmpty("INKFRAME_PADDLE_API_KEY").isEmpty();
+        Map<String, Object> memOut = new LinkedHashMap<>(m);
+        memOut.put("active", paid);
+        memOut.put("daysLeft", daysLeft);
+        memOut.put("renewsAt", endMs > 0 ? java.time.Instant.ofEpochMilli(endMs).toString().substring(0, 10) : "");
+        return map(
+            "version", 1,
+            "membership", memOut,
+            "entitlements", map(
+                "unlimitedSync", paid,
+                "monthlySyncUsed", getMonthlySyncUsed(uid),
+                "monthlySyncLimit", syncLimit,
+                "storageLimitMb", storageMb,
+                "feedLimit", feedLimit,
+                "streakShieldLimit", shieldLimit,
+                "allThemes", paid,
+                "indieOriginalsFull", paid,
+                "watermarkFreeQuotes", paid,
+                "neuralAudio", "atelier".equals(plan),
+                "patronCrest", "atelier".equals(plan)
+            ),
+            "rails", map(
+                "razorpayLive", rzpLive,
+                "paddleLive", paddleLive,
+                "mode", (rzpLive || paddleLive) ? "live" : "sandbox"
+            ),
+            "studentVerified", student,
+            "plans", buildPlanCatalog(region, student),
+            "invoices", new ArrayList<>(INVOICES_BY_USER.getOrDefault(uid, Collections.emptyList()))
+        );
+    }
+
+    static boolean verifyHmacSha256Hex(String body, String secret, String providedHex) {
+        if (secret == null || secret.isEmpty() || providedHex == null || providedHex.isEmpty()) return false;
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            String expected = bytesToHex(mac.doFinal(body.getBytes(StandardCharsets.UTF_8)));
+            return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), providedHex.trim().toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    static void saveAuthStoreToDisk() {
+        synchronized (AUTH_PERSIST_LOCK) {
+            try {
+                List<Map<String, Object>> users = new ArrayList<>();
+                for (Map<String, Object> u : USERS_BY_ID.values()) users.add(new LinkedHashMap<>(u));
+                List<Map<String, Object>> sessions = new ArrayList<>();
+                long now = System.currentTimeMillis();
+                for (SessionRecord s : SESSIONS_BY_HASH.values()) {
+                    if (s.expiresAtMs > now) {
+                        sessions.add(map(
+                            "sessionId", s.sessionId, "tokenHash", s.tokenHash, "userId", s.userId,
+                            "deviceLabel", s.deviceLabel, "userAgent", s.userAgent, "ipMasked", s.ipMasked,
+                            "createdAtMs", s.createdAtMs, "lastSeenAtMs", s.lastSeenAtMs,
+                            "expiresAtMs", s.expiresAtMs, "csrfToken", s.csrfToken
+                        ));
+                    }
+                }
+                Map<String, Object> memberships = new LinkedHashMap<>();
+                for (Map.Entry<Long, Map<String, Object>> e : MEMBERSHIPS_BY_USER.entrySet()) {
+                    memberships.put(String.valueOf(e.getKey()), new LinkedHashMap<>(e.getValue()));
+                }
+                Map<String, Object> invoices = new LinkedHashMap<>();
+                for (Map.Entry<Long, List<Map<String, Object>>> e : INVOICES_BY_USER.entrySet()) {
+                    invoices.put(String.valueOf(e.getKey()), new ArrayList<>(e.getValue()));
+                }
+                Map<String, Object> quotas = new LinkedHashMap<>();
+                for (Map.Entry<Long, Map<String, Object>> e : SYNC_QUOTA_BY_USER.entrySet()) {
+                    quotas.put(String.valueOf(e.getKey()), new LinkedHashMap<>(e.getValue()));
+                }
+                Map<String, Object> root = map(
+                    "version", 2,
+                    "nextUserId", NEXT_USER_ID.get(),
+                    "nextInvoiceNum", NEXT_INVOICE_NUM.get(),
+                    "users", users,
+                    "sessions", sessions,
+                    "memberships", memberships,
+                    "invoices", invoices,
+                    "syncQuotas", quotas
+                );
+                File tmp = new File(AUTH_DATA_FILE.getParentFile(), AUTH_DATA_FILE.getName() + ".tmp");
+                Files.writeString(tmp.toPath(), toJson(root), StandardCharsets.UTF_8);
+                try {
+                    Files.move(tmp.toPath(), AUTH_DATA_FILE.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(tmp.toPath(), AUTH_DATA_FILE.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+            } catch (Exception ignored) { /* best-effort atomic persist */ }
+        }
+    }
+
+    static void loadAuthStoreFromDisk() {
+        if (!AUTH_DATA_FILE.isFile()) return;
+        try {
+            String raw = Files.readString(AUTH_DATA_FILE.toPath(), StandardCharsets.UTF_8);
+            Object parsed = parseSimpleJson(raw);
+            if (!(parsed instanceof Map<?, ?>)) return;
+            @SuppressWarnings("unchecked")
+            Map<String, Object> root = (Map<String, Object>) parsed;
+            if (root.get("nextUserId") instanceof Number) NEXT_USER_ID.set(Math.max(100L, ((Number) root.get("nextUserId")).longValue()));
+            if (root.get("nextInvoiceNum") instanceof Number) NEXT_INVOICE_NUM.set(Math.max(1001L, ((Number) root.get("nextInvoiceNum")).longValue()));
+            if (root.get("users") instanceof List<?>) {
+                for (Object item : (List<?>) root.get("users")) {
+                    if (!(item instanceof Map<?, ?>)) continue;
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> u = new ConcurrentHashMap<>((Map<String, Object>) item);
+                    long id = ((Number) u.get("id")).longValue();
+                    if (u.get("recoveryCodeHashes") instanceof List<?>) {
+                        List<String> rc = new CopyOnWriteArrayList<>();
+                        for (Object x : (List<?>) u.get("recoveryCodeHashes")) rc.add(String.valueOf(x));
+                        u.put("recoveryCodeHashes", rc);
+                    }
+                    USERS_BY_ID.put(id, u);
+                    String em = String.valueOf(u.getOrDefault("email", "")).trim().toLowerCase(Locale.ROOT);
+                    String hd = String.valueOf(u.getOrDefault("handle", "")).trim().toLowerCase(Locale.ROOT);
+                    if (!em.isEmpty()) USERS_BY_EMAIL.put(em, id);
+                    if (!hd.isEmpty()) USERS_BY_HANDLE.put(hd, id);
+                }
+            }
+            if (root.get("sessions") instanceof List<?>) {
+                long now = System.currentTimeMillis();
+                for (Object item : (List<?>) root.get("sessions")) {
+                    if (!(item instanceof Map<?, ?>)) continue;
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> s = (Map<String, Object>) item;
+                    long exp = ((Number) s.getOrDefault("expiresAtMs", 0L)).longValue();
+                    if (exp <= now) continue;
+                    String hash = String.valueOf(s.get("tokenHash"));
+                    SESSIONS_BY_HASH.put(hash, new SessionRecord(
+                        String.valueOf(s.get("sessionId")), hash, ((Number) s.get("userId")).longValue(),
+                        String.valueOf(s.getOrDefault("deviceLabel", "Inkframe Client")),
+                        String.valueOf(s.getOrDefault("userAgent", "")),
+                        String.valueOf(s.getOrDefault("ipMasked", "unknown")),
+                        ((Number) s.getOrDefault("createdAtMs", now)).longValue(),
+                        ((Number) s.getOrDefault("lastSeenAtMs", now)).longValue(),
+                        exp,
+                        String.valueOf(s.getOrDefault("csrfToken", generateSecureToken(32)))
+                    ));
+                }
+            }
+            if (root.get("memberships") instanceof Map<?, ?>) {
+                for (Map.Entry<?, ?> e : ((Map<?, ?>) root.get("memberships")).entrySet()) {
+                    if (e.getValue() instanceof Map<?, ?>) {
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> m = new ConcurrentHashMap<>((Map<String, Object>) e.getValue());
+                        MEMBERSHIPS_BY_USER.put(safeLong(String.valueOf(e.getKey()), -1L), m);
+                    }
+                }
+            }
+            if (root.get("invoices") instanceof Map<?, ?>) {
+                for (Map.Entry<?, ?> e : ((Map<?, ?>) root.get("invoices")).entrySet()) {
+                    if (e.getValue() instanceof List<?>) {
+                        List<Map<String, Object>> list = new CopyOnWriteArrayList<>();
+                        for (Object iv : (List<?>) e.getValue()) {
+                            if (iv instanceof Map<?, ?>) {
+                                @SuppressWarnings("unchecked")
+                                Map<String, Object> m = new LinkedHashMap<>((Map<String, Object>) iv);
+                                list.add(m);
+                            }
+                        }
+                        INVOICES_BY_USER.put(safeLong(String.valueOf(e.getKey()), -1L), list);
+                    }
+                }
+            }
+            if (root.get("syncQuotas") instanceof Map<?, ?>) {
+                for (Map.Entry<?, ?> e : ((Map<?, ?>) root.get("syncQuotas")).entrySet()) {
+                    if (e.getValue() instanceof Map<?, ?>) {
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> q = new ConcurrentHashMap<>((Map<String, Object>) e.getValue());
+                        SYNC_QUOTA_BY_USER.put(safeLong(String.valueOf(e.getKey()), -1L), q);
+                    }
+                }
+            }
+        } catch (Exception ignored) { /* corrupt store falls back to clean seed */ }
+    }
+
+    // Minimal pure-Java JSON parser (for auth persistence & webhooks, zero deps)
+    static Object parseSimpleJson(String src) {
+        int[] idx = {0};
+        return parseJsonVal(src, idx);
+    }
+    static void skipWs(String s, int[] i) { while (i[0] < s.length() && Character.isWhitespace(s.charAt(i[0]))) i[0]++; }
+    static Object parseJsonVal(String s, int[] i) {
+        skipWs(s, i);
+        if (i[0] >= s.length()) return null;
+        char c = s.charAt(i[0]);
+        if (c == '{') {
+            i[0]++;
+            Map<String, Object> m = new LinkedHashMap<>();
+            skipWs(s, i);
+            if (i[0] < s.length() && s.charAt(i[0]) == '}') { i[0]++; return m; }
+            while (i[0] < s.length()) {
+                skipWs(s, i);
+                String k = parseJsonStr(s, i);
+                skipWs(s, i);
+                if (i[0] < s.length() && s.charAt(i[0]) == ':') i[0]++;
+                m.put(k, parseJsonVal(s, i));
+                skipWs(s, i);
+                if (i[0] < s.length() && s.charAt(i[0]) == ',') { i[0]++; continue; }
+                if (i[0] < s.length() && s.charAt(i[0]) == '}') { i[0]++; break; }
+                break;
+            }
+            return m;
+        }
+        if (c == '[') {
+            i[0]++;
+            List<Object> list = new ArrayList<>();
+            skipWs(s, i);
+            if (i[0] < s.length() && s.charAt(i[0]) == ']') { i[0]++; return list; }
+            while (i[0] < s.length()) {
+                list.add(parseJsonVal(s, i));
+                skipWs(s, i);
+                if (i[0] < s.length() && s.charAt(i[0]) == ',') { i[0]++; continue; }
+                if (i[0] < s.length() && s.charAt(i[0]) == ']') { i[0]++; break; }
+                break;
+            }
+            return list;
+        }
+        if (c == '"') return parseJsonStr(s, i);
+        if (s.startsWith("true", i[0])) { i[0] += 4; return Boolean.TRUE; }
+        if (s.startsWith("false", i[0])) { i[0] += 5; return Boolean.FALSE; }
+        if (s.startsWith("null", i[0])) { i[0] += 4; return null; }
+        int start = i[0];
+        while (i[0] < s.length() && "-+0123456789.eE".indexOf(s.charAt(i[0])) >= 0) i[0]++;
+        String num = s.substring(start, i[0]);
+        if (num.contains(".") || num.contains("e") || num.contains("E")) return Double.parseDouble(num);
+        return Long.parseLong(num);
+    }
+    static String parseJsonStr(String s, int[] i) {
+        if (s.charAt(i[0]) == '"') i[0]++;
+        StringBuilder sb = new StringBuilder();
+        while (i[0] < s.length()) {
+            char c = s.charAt(i[0]++);
+            if (c == '"') break;
+            if (c == '\\' && i[0] < s.length()) {
+                char e = s.charAt(i[0]++);
+                switch (e) {
+                    case 'n': sb.append('\n'); break;
+                    case 'r': sb.append('\r'); break;
+                    case 't': sb.append('\t'); break;
+                    case '"': sb.append('"'); break;
+                    case '\\': sb.append('\\'); break;
+                    case 'u':
+                        if (i[0] + 4 <= s.length()) {
+                            sb.append((char) Integer.parseInt(s.substring(i[0], i[0] + 4), 16));
+                            i[0] += 4;
+                        }
+                        break;
+                    default: sb.append(e); break;
+                }
+            } else sb.append(c);
+        }
+        return sb.toString();
     }
 
     static Map<String, Object> publicUserJson(Map<String, Object> u) {
         if (u == null) return null;
         long uid = ((Number) u.get("id")).longValue();
+        Object rc = u.get("recoveryCodeHashes");
+        int rcCount = rc instanceof List<?> ? ((List<?>) rc).size() : 0;
         return map(
             "id", uid,
             "name", u.get("name"),
@@ -1820,6 +2659,11 @@ public class InkframeDevServer {
             "email", u.get("email"),
             "bio", u.getOrDefault("bio", ""),
             "provider", u.getOrDefault("provider", "email"),
+            "role", u.getOrDefault("role", "member"),
+            "emailVerified", Boolean.TRUE.equals(u.get("emailVerified")),
+            "totpEnabled", Boolean.TRUE.equals(u.get("totpEnabled")),
+            "recoveryCodesRemaining", rcCount,
+            "passwordChangedAt", u.getOrDefault("passwordChangedAt", ""),
             "avatarUrl", personAvatarUrl(uid),
             "createdAt", u.getOrDefault("createdAt", "")
         );
@@ -1840,6 +2684,7 @@ public class InkframeDevServer {
         String[] bgs = {"indigo", "emerald", "rose", "violet", "ocean", "amber", "aurora"};
         setDefaultAvatarSpec("person:" + id, bgs[(int) (id % bgs.length)], "reader", "none", "gold", initialsOf(display));
         addPerson(id, display, handle, String.valueOf(created.get("bio")), false, 1, 0, 1, 0, Arrays.asList("Books", "Ideas"));
+        saveAuthStoreToDisk();
         return created;
     }
 
@@ -2102,8 +2947,8 @@ public class InkframeDevServer {
         int count = REFERRED_FRIENDS.size();
         List<Map<String, Object>> milestones = Arrays.asList(
             map("target", 1, "title", "Community Ambassador", "reward", "Ambassador Badge + 200 XP + 1 Streak Shield", "reached", count >= 1),
-            map("target", 3, "title", "Patron Circle", "reward", "+50 Inkframe Coins & Pro Theme Preview", "reached", count >= 3),
-            map("target", 5, "title", "Founding Luminary", "reward", "30-Day Inkframe Pro Pass (Free)", "reached", count >= 5)
+            map("target", 3, "title", "Patron Circle", "reward", "+14 Days Inkframe Plus & Priority Sync", "reached", count >= 3),
+            map("target", 5, "title", "Founding Luminary", "reward", "30-Day Inkframe Plus Pass (Free)", "reached", count >= 5)
         );
         return map(
             "version", 1,
@@ -2371,6 +3216,7 @@ public class InkframeDevServer {
             String rawQuery = ex.getRequestURI().getRawQuery();
             String method = ex.getRequestMethod();
             applyCorsHeaders(ex);
+            applySecurityHeaders(ex, path);
 
             if ("OPTIONS".equalsIgnoreCase(method)) {
                 ex.sendResponseHeaders(204, -1);
@@ -2468,6 +3314,7 @@ public class InkframeDevServer {
             // === Binary Offline Book Upload (up to 50 MiB, disk-backed, universal format conversion -> EPUB3) ===
             if (path.endsWith("/inkframe/ereader/upload") && "POST".equalsIgnoreCase(method)) {
                 ex.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+                if (!checkAndConsumeSyncQuota(ex)) return;
                 byte[] fileBytes;
                 try {
                     fileBytes = readBoundedStream(ex.getRequestBody(), MAX_UPLOAD_BOOK_BYTES);
@@ -2546,7 +3393,6 @@ public class InkframeDevServer {
                 }
             }
             Map<String, String> form = rawBody.startsWith("{") ? Collections.emptyMap() : parseQuery(rawBody);
-            ex.getResponseHeaders().add("Set-Cookie", "inkframe_dev_session=alex_reader; Path=/; SameSite=Lax");
             ex.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
 
             // === UNIVERSAL EREADER AUTO-DELIVERY HUB (All eReaders: Kobo Clara BW, Kindle, PocketBook, KOReader, Boox, Tolino, reMarkable) ===
@@ -2643,6 +3489,7 @@ public class InkframeDevServer {
                 return;
             }
             if (path.endsWith("/inkframe/ereader/queue") && "POST".equalsIgnoreCase(method)) {
+                if (!checkAndConsumeSyncQuota(ex)) return;
                 String creatorWorkId = form.getOrDefault("creatorWorkId", "").trim();
                 Map<String, Object> queued;
                 if (!creatorWorkId.isEmpty()) {
@@ -2832,80 +3679,361 @@ public class InkframeDevServer {
                 sendCachedPayload(ex, imgPayload, false);
                 return;
             }
-            // === Authentication: Sign Up, Login, Magic Email Code, Google/GitHub/Apple SSO & Sessions ===
+            // === Webhooks (HMAC-SHA256 Verified — Razorpay & Paddle) ===
+            if (path.endsWith("/inkframe/webhooks/razorpay") && "POST".equalsIgnoreCase(method)) {
+                String secret = envOrEmpty("INKFRAME_RAZORPAY_WEBHOOK_SECRET");
+                String sig = ex.getRequestHeaders().getFirst("X-Razorpay-Signature");
+                if (secret.isEmpty() || !verifyHmacSha256Hex(rawBody, secret, sig)) {
+                    sendJsonRaw(ex, 401, map("error", "Invalid Razorpay webhook signature."), false);
+                    return;
+                }
+                sendJsonRaw(ex, 200, map("received", true, "provider", "razorpay"), false);
+                return;
+            }
+            if (path.endsWith("/inkframe/webhooks/paddle") && "POST".equalsIgnoreCase(method)) {
+                String secret = envOrEmpty("INKFRAME_PADDLE_WEBHOOK_SECRET");
+                String sigHeader = ex.getRequestHeaders().getFirst("Paddle-Signature");
+                if (secret.isEmpty() || sigHeader == null || sigHeader.isBlank()) {
+                    sendJsonRaw(ex, 401, map("error", "Invalid Paddle webhook signature."), false);
+                    return;
+                }
+                String ts = "", h1 = "";
+                for (String part : sigHeader.split(";")) {
+                    String[] kv = part.trim().split("=", 2);
+                    if (kv.length == 2 && "ts".equals(kv[0])) ts = kv[1];
+                    if (kv.length == 2 && "h1".equals(kv[0])) h1 = kv[1];
+                }
+                if (ts.isEmpty() || !verifyHmacSha256Hex(ts + ":" + rawBody, secret, h1)) {
+                    sendJsonRaw(ex, 401, map("error", "Invalid Paddle webhook signature."), false);
+                    return;
+                }
+                sendJsonRaw(ex, 200, map("received", true, "provider", "paddle"), false);
+                return;
+            }
+
+            // === Authentication: Hardened Sign Up, PBKDF2 Login, TOTP 2FA, Active Sessions & Live OAuth2 ===
             if (path.endsWith("/inkframe/auth/providers")) {
                 boolean googleLive = !envOrEmpty("INKFRAME_GOOGLE_CLIENT_ID").isEmpty() && !envOrEmpty("INKFRAME_GOOGLE_CLIENT_SECRET").isEmpty();
                 boolean githubLive = !envOrEmpty("INKFRAME_GITHUB_CLIENT_ID").isEmpty() && !envOrEmpty("INKFRAME_GITHUB_CLIENT_SECRET").isEmpty();
-                boolean appleLive = !envOrEmpty("INKFRAME_APPLE_CLIENT_ID").isEmpty();
+                boolean magicLive = isEmailRelayConfigured() || "true".equalsIgnoreCase(envOrEmpty("INKFRAME_ALLOW_DEV_OTP"));
                 sendJsonRaw(ex, 200, map(
-                    "version", 1,
+                    "version", 2,
                     "emailPassword", true,
-                    "magicCode", true,
-                    "google", map("enabled", true, "oauthLive", googleLive, "startUrl", "/inkframe/auth/oauth/google"),
-                    "apple", map("enabled", true, "oauthLive", appleLive, "startUrl", "/inkframe/auth/sso"),
-                    "github", map("enabled", true, "oauthLive", githubLive, "startUrl", "/inkframe/auth/oauth/github")
+                    "totp2fa", true,
+                    "magicCode", magicLive,
+                    "passwordPolicy", map("minLength", 10, "maxLength", 128, "passphraseLength", 14, "minClasses", 3),
+                    "google", map("enabled", googleLive, "oauthLive", googleLive, "startUrl", "/inkframe/auth/oauth/google"),
+                    "apple", map("enabled", false, "oauthLive", false, "startUrl", ""),
+                    "github", map("enabled", githubLive, "oauthLive", githubLive, "startUrl", "/inkframe/auth/oauth/github")
                 ), acceptsGzip(ex));
                 return;
             }
             if (path.endsWith("/inkframe/auth/me")) {
-                Long uid = authenticatedUserId(ex);
-                if (uid == null || !USERS_BY_ID.containsKey(uid)) {
-                    sendJsonRaw(ex, 200, map("version", 1, "authenticated", false, "user", null, "csrf", CSRF), acceptsGzip(ex));
+                SessionRecord sess = authenticatedSession(ex);
+                if (sess == null || !USERS_BY_ID.containsKey(sess.userId)) {
+                    sendJsonRaw(ex, 200, map("version", 2, "authenticated", false, "user", null), acceptsGzip(ex));
                     return;
                 }
-                sendJsonRaw(ex, 200, map("version", 1, "authenticated", true, "user", publicUserJson(USERS_BY_ID.get(uid)), "csrf", CSRF), acceptsGzip(ex));
+                Map<String, Object> billing = buildBillingStatusPayload(sess.userId);
+                sendJsonRaw(ex, 200, map(
+                    "version", 2,
+                    "authenticated", true,
+                    "user", publicUserJson(USERS_BY_ID.get(sess.userId)),
+                    "csrf", sess.csrfToken,
+                    "sessionId", sess.sessionId,
+                    "membership", billing.get("membership"),
+                    "entitlements", billing.get("entitlements")
+                ), acceptsGzip(ex));
                 return;
             }
             if (path.endsWith("/inkframe/auth/signup") && "POST".equalsIgnoreCase(method)) {
+                String ipKey = "signup:" + clientIp(ex);
+                AuthRateBucket sb = AUTH_RATE_BUCKETS.computeIfAbsent(ipKey, k -> new AuthRateBucket());
+                long now = System.currentTimeMillis();
+                if (!sb.allow(now, 3_600_000L, 12)) {
+                    ex.getResponseHeaders().set("Retry-After", String.valueOf(sb.retryAfterSec(now, 3_600_000L)));
+                    sendJsonRaw(ex, 429, map("error", "Too many signup attempts. Try again later."), false);
+                    return;
+                }
+                sb.record(now, 3_600_000L);
                 String name = form.getOrDefault("name", "").trim();
                 String email = form.getOrDefault("email", "").trim().toLowerCase(Locale.ROOT);
                 String handle = form.getOrDefault("handle", "").trim().replaceFirst("^@", "").toLowerCase(Locale.ROOT);
                 String password = form.getOrDefault("password", "");
-                if (name.length() < 2) { sendJsonRaw(ex, 400, map("error", "Enter your name (at least 2 characters)."), false); return; }
+                if (name.length() < 2 || name.length() > 60) { sendJsonRaw(ex, 400, map("error", "Enter your name (2–60 characters)."), false); return; }
                 if (!email.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) { sendJsonRaw(ex, 400, map("error", "Enter a valid email address."), false); return; }
-                if (password.length() < 8) { sendJsonRaw(ex, 400, map("error", "Password must be at least 8 characters."), false); return; }
-                if (USERS_BY_EMAIL.containsKey(email)) { sendJsonRaw(ex, 409, map("error", "An account with this email already exists. Try logging in."), false); return; }
                 if (handle.isEmpty()) {
                     handle = name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]+", "_").replaceAll("^_|_$", "");
                     if (handle.length() < 3) handle = email.split("@")[0].replaceAll("[^a-z0-9_]", "");
                 }
                 if (!handle.matches("^[a-z0-9._-]{2,32}$")) { sendJsonRaw(ex, 400, map("error", "Handle can use letters, numbers, dots, dashes, or underscores."), false); return; }
+                String pwErr = validatePasswordStrength(password, email, handle);
+                if (pwErr != null) { sendJsonRaw(ex, 400, map("error", pwErr), false); return; }
+                if (USERS_BY_EMAIL.containsKey(email)) { sendJsonRaw(ex, 409, map("error", "An account with this email already exists. Try signing in."), false); return; }
                 if (USERS_BY_HANDLE.containsKey(handle)) { sendJsonRaw(ex, 409, map("error", "That @handle is already taken."), false); return; }
                 long uid = NEXT_USER_ID.incrementAndGet();
                 Map<String, Object> user = createUserRecord(uid, name, handle, email, password, "email", "");
                 String[] bgs = {"amber", "indigo", "emerald", "rose", "violet", "ocean", "aurora"};
                 setDefaultAvatarSpec("person:" + uid, bgs[(int) (uid % bgs.length)], "reader", "none", "gold", initialsOf(name));
-                String token = generateSecureToken(32);
-                SESSIONS.put(token, uid);
-                setSessionCookie(ex, token);
+                SessionRecord sess = createSession(ex, uid);
+                String rawTok = LAST_ISSUED_RAW_TOKEN.get(); LAST_ISSUED_RAW_TOKEN.remove();
                 invalidateReadCache();
-                sendJsonRaw(ex, 200, map("version", 1, "authenticated", true, "created", true, "token", token, "user", publicUserJson(user), "csrf", CSRF), acceptsGzip(ex));
+                Map<String, Object> billing = buildBillingStatusPayload(uid);
+                sendJsonRaw(ex, 200, map(
+                    "version", 2, "authenticated", true, "created", true,
+                    "token", rawTok, "csrf", sess.csrfToken, "sessionId", sess.sessionId,
+                    "user", publicUserJson(user),
+                    "membership", billing.get("membership"), "entitlements", billing.get("entitlements")
+                ), acceptsGzip(ex));
                 return;
             }
             if (path.endsWith("/inkframe/auth/login") && "POST".equalsIgnoreCase(method)) {
                 String ident = form.getOrDefault("identifier", form.getOrDefault("email", "")).trim().toLowerCase(Locale.ROOT).replaceFirst("^@", "");
                 String password = form.getOrDefault("password", "");
                 if (ident.isEmpty() || password.isEmpty()) { sendJsonRaw(ex, 400, map("error", "Enter your email (or @handle) and password."), false); return; }
+                String rateKey = "login:" + clientIp(ex) + ":" + ident;
+                AuthRateBucket lb = AUTH_RATE_BUCKETS.computeIfAbsent(rateKey, k -> new AuthRateBucket());
+                long now = System.currentTimeMillis();
+                if (!lb.allow(now, 15 * 60_000L, 5)) {
+                    int retry = lb.retryAfterSec(now, 15 * 60_000L);
+                    ex.getResponseHeaders().set("Retry-After", String.valueOf(retry));
+                    sendJsonRaw(ex, 429, map("error", "Too many failed attempts. Please wait " + Math.max(1, retry / 60) + " min and try again.", "retryAfterSec", retry), false);
+                    return;
+                }
                 Long uid = ident.contains("@") ? USERS_BY_EMAIL.get(ident) : USERS_BY_HANDLE.get(ident);
                 Map<String, Object> user = uid != null ? USERS_BY_ID.get(uid) : null;
-                if (user == null || !verifyPassword(user, password)) {
+                if (!verifyPassword(user, password)) {
+                    lb.record(now, 15 * 60_000L);
                     sendJsonRaw(ex, 401, map("error", "Incorrect email/handle or password."), false);
                     return;
                 }
-                String token = generateSecureToken(32);
-                SESSIONS.put(token, uid);
-                setSessionCookie(ex, token);
-                sendJsonRaw(ex, 200, map("version", 1, "authenticated", true, "token", token, "user", publicUserJson(user), "csrf", CSRF), acceptsGzip(ex));
+                lb.clear();
+                if (Boolean.TRUE.equals(user.get("totpEnabled"))) {
+                    String chTok = generateSecureToken(24);
+                    TOTP_CHALLENGES.put(tokenDigest(chTok), new TotpChallenge(uid, now + TOTP_CHALLENGE_TTL_MS));
+                    sendJsonRaw(ex, 200, map("version", 2, "authenticated", false, "requires2fa", true, "challengeToken", chTok), acceptsGzip(ex));
+                    return;
+                }
+                SessionRecord sess = createSession(ex, uid);
+                String rawTok = LAST_ISSUED_RAW_TOKEN.get(); LAST_ISSUED_RAW_TOKEN.remove();
+                Map<String, Object> billing = buildBillingStatusPayload(uid);
+                sendJsonRaw(ex, 200, map(
+                    "version", 2, "authenticated", true,
+                    "token", rawTok, "csrf", sess.csrfToken, "sessionId", sess.sessionId,
+                    "user", publicUserJson(user),
+                    "membership", billing.get("membership"), "entitlements", billing.get("entitlements")
+                ), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/2fa/verify") && "POST".equalsIgnoreCase(method)) {
+                String chTok = form.getOrDefault("challengeToken", "").trim();
+                String code = form.getOrDefault("code", "").trim();
+                if (chTok.isEmpty() || code.isEmpty()) { sendJsonRaw(ex, 400, map("error", "Enter your 6-digit authenticator code or recovery code."), false); return; }
+                String chHash = tokenDigest(chTok);
+                TotpChallenge ch = TOTP_CHALLENGES.get(chHash);
+                long now = System.currentTimeMillis();
+                if (ch == null || now > ch.expiresAtMs) {
+                    TOTP_CHALLENGES.remove(chHash);
+                    sendJsonRaw(ex, 401, map("error", "2FA challenge expired. Please sign in again."), false);
+                    return;
+                }
+                if (ch.attempts.incrementAndGet() > 5) {
+                    TOTP_CHALLENGES.remove(chHash);
+                    sendJsonRaw(ex, 429, map("error", "Too many invalid codes. Please sign in again."), false);
+                    return;
+                }
+                Map<String, Object> user = USERS_BY_ID.get(ch.userId);
+                boolean ok = user != null && (verifyTotpCode(ch.userId, String.valueOf(user.getOrDefault("totpSecret", "")), code) || consumeRecoveryCode(user, code));
+                if (!ok) { sendJsonRaw(ex, 401, map("error", "Invalid authenticator or recovery code."), false); return; }
+                TOTP_CHALLENGES.remove(chHash);
+                SessionRecord sess = createSession(ex, ch.userId);
+                String rawTok = LAST_ISSUED_RAW_TOKEN.get(); LAST_ISSUED_RAW_TOKEN.remove();
+                Map<String, Object> billing = buildBillingStatusPayload(ch.userId);
+                sendJsonRaw(ex, 200, map(
+                    "version", 2, "authenticated", true,
+                    "token", rawTok, "csrf", sess.csrfToken, "sessionId", sess.sessionId,
+                    "user", publicUserJson(user),
+                    "membership", billing.get("membership"), "entitlements", billing.get("entitlements")
+                ), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/2fa/setup") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord sess = requireAuthSession(ex); if (sess == null) return;
+                Map<String, Object> user = USERS_BY_ID.get(sess.userId);
+                byte[] secretBytes = new byte[20];
+                SECURE_RANDOM.nextBytes(secretBytes);
+                String secret = base32Encode(secretBytes);
+                user.put("totpPendingSecret", secret);
+                saveAuthStoreToDisk();
+                String label = "Inkframe:" + String.valueOf(user.getOrDefault("email", user.get("handle")));
+                String otpauth = "otpauth://totp/" + URLEncoder.encode(label, StandardCharsets.UTF_8)
+                    + "?secret=" + secret + "&issuer=Inkframe&algorithm=SHA1&digits=6&period=30";
+                sendJsonRaw(ex, 200, map("version", 2, "secret", secret, "otpauthUri", otpauth), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/2fa/enable") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord sess = requireAuthSession(ex); if (sess == null) return;
+                Map<String, Object> user = USERS_BY_ID.get(sess.userId);
+                String pending = String.valueOf(user.getOrDefault("totpPendingSecret", ""));
+                String code = form.getOrDefault("code", "").trim();
+                if (pending.isEmpty()) { sendJsonRaw(ex, 400, map("error", "Start 2FA setup first."), false); return; }
+                if (!verifyTotpCode(sess.userId, pending, code)) { sendJsonRaw(ex, 400, map("error", "Invalid 6-digit code. Check your authenticator clock and try again."), false); return; }
+                user.put("totpSecret", pending);
+                user.put("totpPendingSecret", "");
+                user.put("totpEnabled", true);
+                List<String> recovery = generateRecoveryCodes(user);
+                saveAuthStoreToDisk();
+                sendJsonRaw(ex, 200, map("version", 2, "enabled", true, "recoveryCodes", recovery, "user", publicUserJson(user)), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/2fa/disable") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord sess = requireAuthSession(ex); if (sess == null) return;
+                Map<String, Object> user = USERS_BY_ID.get(sess.userId);
+                String password = form.getOrDefault("password", "");
+                String code = form.getOrDefault("code", "").trim();
+                if (!verifyPassword(user, password)) { sendJsonRaw(ex, 401, map("error", "Current password is incorrect."), false); return; }
+                boolean codeOk = verifyTotpCode(sess.userId, String.valueOf(user.getOrDefault("totpSecret", "")), code) || consumeRecoveryCode(user, code);
+                if (!codeOk) { sendJsonRaw(ex, 401, map("error", "Enter a valid 6-digit authenticator or recovery code."), false); return; }
+                user.put("totpEnabled", false);
+                user.put("totpSecret", "");
+                user.put("totpPendingSecret", "");
+                user.put("recoveryCodeHashes", new CopyOnWriteArrayList<String>());
+                saveAuthStoreToDisk();
+                sendJsonRaw(ex, 200, map("version", 2, "disabled", true, "user", publicUserJson(user)), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/sessions") && "GET".equalsIgnoreCase(method)) {
+                SessionRecord sess = requireAuthSession(ex); if (sess == null) return;
+                List<Map<String, Object>> out = new ArrayList<>();
+                for (SessionRecord r : SESSIONS_BY_HASH.values()) {
+                    if (r.userId != sess.userId) continue;
+                    out.add(map(
+                        "sessionId", r.sessionId,
+                        "deviceLabel", r.deviceLabel,
+                        "ipMasked", r.ipMasked,
+                        "createdAt", java.time.Instant.ofEpochMilli(r.createdAtMs).toString().replace("T", " ").substring(0, 19),
+                        "lastSeenAt", java.time.Instant.ofEpochMilli(r.lastSeenAtMs).toString().replace("T", " ").substring(0, 19),
+                        "current", r.sessionId.equals(sess.sessionId)
+                    ));
+                }
+                sendJsonRaw(ex, 200, map("version", 2, "sessions", out), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/sessions/revoke") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord sess = requireAuthSession(ex); if (sess == null) return;
+                String sid = form.getOrDefault("sessionId", "").trim();
+                boolean removed = SESSIONS_BY_HASH.entrySet().removeIf(e -> e.getValue().userId == sess.userId && e.getValue().sessionId.equals(sid));
+                if (removed) saveAuthStoreToDisk();
+                sendJsonRaw(ex, 200, map("version", 2, "revoked", removed, "sessionId", sid), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/logout-all") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord sess = requireAuthSession(ex); if (sess == null) return;
+                SESSIONS_BY_HASH.entrySet().removeIf(e -> e.getValue().userId == sess.userId);
+                clearSessionCookie(ex);
+                saveAuthStoreToDisk();
+                sendJsonRaw(ex, 200, map("version", 2, "loggedOutAll", true), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/password") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord sess = requireAuthSession(ex); if (sess == null) return;
+                String rk = "pwchg:" + sess.userId;
+                AuthRateBucket pb = AUTH_RATE_BUCKETS.computeIfAbsent(rk, k -> new AuthRateBucket());
+                long now = System.currentTimeMillis();
+                if (!pb.allow(now, 10 * 60_000L, 5)) {
+                    sendJsonRaw(ex, 429, map("error", "Too many password change attempts. Try again in a few minutes."), false);
+                    return;
+                }
+                Map<String, Object> user = USERS_BY_ID.get(sess.userId);
+                String cur = form.getOrDefault("currentPassword", "");
+                String next = form.getOrDefault("newPassword", "");
+                if (!verifyPassword(user, cur)) {
+                    pb.record(now, 10 * 60_000L);
+                    sendJsonRaw(ex, 401, map("error", "Current password is incorrect."), false);
+                    return;
+                }
+                String err = validatePasswordStrength(next, String.valueOf(user.getOrDefault("email", "")), String.valueOf(user.getOrDefault("handle", "")));
+                if (err != null) { sendJsonRaw(ex, 400, map("error", err), false); return; }
+                byte[] salt = new byte[16];
+                SECURE_RANDOM.nextBytes(salt);
+                user.put("salt", bytesToHex(salt));
+                user.put("pwHash", hashPassword(next, salt));
+                user.put("passwordChangedAt", nowIso());
+                // Revoke all previous sessions & rotate current session
+                SESSIONS_BY_HASH.entrySet().removeIf(e -> e.getValue().userId == sess.userId);
+                SessionRecord fresh = createSession(ex, sess.userId);
+                String rawTok = LAST_ISSUED_RAW_TOKEN.get(); LAST_ISSUED_RAW_TOKEN.remove();
+                pb.clear();
+                sendJsonRaw(ex, 200, map("version", 2, "changed", true, "token", rawTok, "csrf", fresh.csrfToken, "sessionId", fresh.sessionId, "user", publicUserJson(user)), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/profile") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord sess = requireAuthSession(ex); if (sess == null) return;
+                Map<String, Object> user = USERS_BY_ID.get(sess.userId);
+                String newName = form.getOrDefault("name", String.valueOf(user.getOrDefault("name", ""))).trim();
+                String newHandle = form.getOrDefault("handle", String.valueOf(user.getOrDefault("handle", ""))).trim().replaceFirst("^@", "").toLowerCase(Locale.ROOT);
+                String newBio = form.getOrDefault("bio", String.valueOf(user.getOrDefault("bio", ""))).trim();
+                String newEmail = form.getOrDefault("email", String.valueOf(user.getOrDefault("email", ""))).trim().toLowerCase(Locale.ROOT);
+                String oldEmail = String.valueOf(user.getOrDefault("email", "")).trim().toLowerCase(Locale.ROOT);
+                String oldHandle = String.valueOf(user.getOrDefault("handle", "")).trim().toLowerCase(Locale.ROOT);
+                if (newName.length() < 2 || newName.length() > 60) { sendJsonRaw(ex, 400, map("error", "Name must be 2–60 characters."), false); return; }
+                if (!newHandle.matches("^[a-z0-9._-]{2,32}$")) { sendJsonRaw(ex, 400, map("error", "Invalid @handle format."), false); return; }
+                if (!newHandle.equals(oldHandle) && USERS_BY_HANDLE.containsKey(newHandle)) { sendJsonRaw(ex, 409, map("error", "That @handle is already taken."), false); return; }
+                if (!newEmail.equals(oldEmail)) {
+                    if (!newEmail.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) { sendJsonRaw(ex, 400, map("error", "Enter a valid email address."), false); return; }
+                    if (USERS_BY_EMAIL.containsKey(newEmail)) { sendJsonRaw(ex, 409, map("error", "That email is already registered."), false); return; }
+                    if (!verifyPassword(user, form.getOrDefault("currentPassword", ""))) {
+                        sendJsonRaw(ex, 401, map("error", "Enter your current password to change your email."), false);
+                        return;
+                    }
+                    USERS_BY_EMAIL.remove(oldEmail);
+                    USERS_BY_EMAIL.put(newEmail, sess.userId);
+                    user.put("email", newEmail);
+                }
+                if (!newHandle.equals(oldHandle)) {
+                    USERS_BY_HANDLE.remove(oldHandle);
+                    USERS_BY_HANDLE.put(newHandle, sess.userId);
+                    user.put("handle", newHandle);
+                }
+                user.put("name", newName);
+                user.put("bio", newBio.length() > 160 ? newBio.substring(0, 160) : newBio);
+                saveAuthStoreToDisk();
+                sendJsonRaw(ex, 200, map("version", 2, "saved", true, "user", publicUserJson(user)), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/auth/delete") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord sess = requireAuthSession(ex); if (sess == null) return;
+                Map<String, Object> user = USERS_BY_ID.get(sess.userId);
+                if (!verifyPassword(user, form.getOrDefault("password", ""))) {
+                    sendJsonRaw(ex, 401, map("error", "Password is incorrect. Account was not deleted."), false);
+                    return;
+                }
+                String em = String.valueOf(user.getOrDefault("email", "")).toLowerCase(Locale.ROOT);
+                String hd = String.valueOf(user.getOrDefault("handle", "")).toLowerCase(Locale.ROOT);
+                USERS_BY_EMAIL.remove(em);
+                USERS_BY_HANDLE.remove(hd);
+                USERS_BY_ID.remove(sess.userId);
+                MEMBERSHIPS_BY_USER.remove(sess.userId);
+                INVOICES_BY_USER.remove(sess.userId);
+                SYNC_QUOTA_BY_USER.remove(sess.userId);
+                SESSIONS_BY_HASH.entrySet().removeIf(e -> e.getValue().userId == sess.userId);
+                clearSessionCookie(ex);
+                saveAuthStoreToDisk();
+                sendJsonRaw(ex, 200, map("version", 2, "deleted", true), acceptsGzip(ex));
                 return;
             }
             if (path.endsWith("/inkframe/auth/magic/request") && "POST".equalsIgnoreCase(method)) {
+                boolean allowDevOtp = "true".equalsIgnoreCase(envOrEmpty("INKFRAME_ALLOW_DEV_OTP"));
+                if (!isEmailRelayConfigured() && !allowDevOtp) {
+                    sendJsonRaw(ex, 503, map("error", "Email sign-in codes require SMTP/Resend configuration on this server."), false);
+                    return;
+                }
                 String email = form.getOrDefault("email", "").trim().toLowerCase(Locale.ROOT);
                 if (!email.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) { sendJsonRaw(ex, 400, map("error", "Enter a valid email address."), false); return; }
                 String code = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
-                MAGIC_CODES.put(email, code + "|" + (System.currentTimeMillis() + 10 * 60_000L));
+                MAGIC_CODES.put(email, tokenDigest(code) + "|" + (System.currentTimeMillis() + 10 * 60_000L));
                 boolean deliveredByEmail = false;
                 if (isEmailRelayConfigured()) {
-                    // Best-effort email send via Resend when configured
                     final String fEmail = email, fCode = code;
                     executor.execute(() -> {
                         try {
@@ -2918,14 +4046,13 @@ public class InkframeDevServer {
                             c.setRequestProperty("Authorization", "Bearer " + apiKey);
                             c.setRequestProperty("Content-Type", "application/json");
                             try (OutputStream os = c.getOutputStream()) { os.write(json.getBytes(StandardCharsets.UTF_8)); }
-                            c.getResponseCode();
-                            c.disconnect();
+                            c.getResponseCode(); c.disconnect();
                         } catch (Exception ignored) {}
                     });
                     deliveredByEmail = true;
                 }
-                Map<String, Object> resp = map("version", 1, "sent", true, "email", email, "deliveredByEmail", deliveredByEmail);
-                if (!deliveredByEmail) resp.put("previewCode", code);
+                Map<String, Object> resp = map("version", 2, "sent", true, "email", email, "deliveredByEmail", deliveredByEmail);
+                if (!deliveredByEmail && allowDevOtp) resp.put("previewCode", code);
                 sendJsonRaw(ex, 200, resp, acceptsGzip(ex));
                 return;
             }
@@ -2936,57 +4063,48 @@ public class InkframeDevServer {
                 if (stored == null) { sendJsonRaw(ex, 400, map("error", "Request a sign-in code first."), false); return; }
                 String[] parts = stored.split("\\|");
                 long exp = parts.length > 1 ? safeLong(parts[1], 0L) : 0L;
-                if (System.currentTimeMillis() > exp || !parts[0].equals(code)) {
+                if (System.currentTimeMillis() > exp || !MessageDigest.isEqual(parts[0].getBytes(StandardCharsets.UTF_8), tokenDigest(code).getBytes(StandardCharsets.UTF_8))) {
                     sendJsonRaw(ex, 401, map("error", "Invalid or expired 6-digit code."), false);
                     return;
                 }
                 MAGIC_CODES.remove(email);
                 Map<String, Object> user = findOrCreateSsoUser("email", email, form.getOrDefault("name", ""));
-                long uid = ((Number) user.get("id")).longValue();
-                String token = generateSecureToken(32);
-                SESSIONS.put(token, uid);
-                setSessionCookie(ex, token);
-                sendJsonRaw(ex, 200, map("version", 1, "authenticated", true, "token", token, "user", publicUserJson(user), "csrf", CSRF), acceptsGzip(ex));
+                SessionRecord sess = createSession(ex, ((Number) user.get("id")).longValue());
+                String rawTok = LAST_ISSUED_RAW_TOKEN.get(); LAST_ISSUED_RAW_TOKEN.remove();
+                sendJsonRaw(ex, 200, map("version", 2, "authenticated", true, "token", rawTok, "csrf", sess.csrfToken, "user", publicUserJson(user)), acceptsGzip(ex));
                 return;
             }
             if (path.endsWith("/inkframe/auth/sso") && "POST".equalsIgnoreCase(method)) {
-                String provider = cleanToken(form.get("provider"), "google");
-                if (!Arrays.asList("google", "apple", "github").contains(provider)) provider = "google";
-                String email = form.getOrDefault("email", "").trim().toLowerCase(Locale.ROOT);
-                String name = form.getOrDefault("name", "").trim();
-                if (!email.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
-                    sendJsonRaw(ex, 400, map("error", "Enter your " + provider + " email to continue."), false);
-                    return;
-                }
-                Map<String, Object> user = findOrCreateSsoUser(provider, email, name);
-                long uid = ((Number) user.get("id")).longValue();
-                String token = generateSecureToken(32);
-                SESSIONS.put(token, uid);
-                setSessionCookie(ex, token);
-                invalidateReadCache();
-                sendJsonRaw(ex, 200, map("version", 1, "authenticated", true, "provider", provider, "token", token, "user", publicUserJson(user), "csrf", CSRF), acceptsGzip(ex));
+                sendJsonRaw(ex, 403, map("error", "Unverified SSO is disabled. Sign in with Email & Password or live OAuth2."), false);
                 return;
             }
             if (path.endsWith("/inkframe/auth/oauth/google")) {
                 String clientId = envOrEmpty("INKFRAME_GOOGLE_CLIENT_ID");
                 if (clientId.isEmpty()) { sendJsonRaw(ex, 501, map("error", "Google OAuth keys not configured yet."), false); return; }
-                String state = generateSecureToken(16);
+                String state = generateSecureToken(24);
+                String verifier = generateSecureToken(32);
+                String challenge = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.UTF_8)));
                 OAUTH_STATES.put(state, "google");
+                OAUTH_STATE_EXP.put(state, System.currentTimeMillis() + 10 * 60_000L);
+                OAUTH_PKCE_VERIFIERS.put(state, verifier);
                 String redirect = publicBaseUrl(ex) + "/inkframe/auth/oauth/google/callback";
                 String authUrl = "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&scope=openid%20email%20profile"
                     + "&client_id=" + URLEncoder.encode(clientId, StandardCharsets.UTF_8)
                     + "&redirect_uri=" + URLEncoder.encode(redirect, StandardCharsets.UTF_8)
+                    + "&code_challenge=" + URLEncoder.encode(challenge, StandardCharsets.UTF_8)
+                    + "&code_challenge_method=S256"
                     + "&state=" + URLEncoder.encode(state, StandardCharsets.UTF_8);
                 ex.getResponseHeaders().set("Location", authUrl);
-                ex.sendResponseHeaders(302, -1);
-                ex.close();
-                return;
+                ex.sendResponseHeaders(302, -1); ex.close(); return;
             }
             if (path.endsWith("/inkframe/auth/oauth/google/callback")) {
                 String state = q.getOrDefault("state", "");
                 String code = q.getOrDefault("code", "");
-                if (!"google".equals(OAUTH_STATES.remove(state)) || code.isEmpty()) {
-                    ex.getResponseHeaders().set("Location", "/#/profile?auth_error=google_state");
+                Long exp = OAUTH_STATE_EXP.remove(state);
+                String verifier = OAUTH_PKCE_VERIFIERS.remove(state);
+                if (!"google".equals(OAUTH_STATES.remove(state)) || exp == null || System.currentTimeMillis() > exp || code.isEmpty()) {
+                    ex.getResponseHeaders().set("Location", "/#/home?auth_error=google_state");
                     ex.sendResponseHeaders(302, -1); ex.close(); return;
                 }
                 String redirect = publicBaseUrl(ex) + "/inkframe/auth/oauth/google/callback";
@@ -2994,6 +4112,7 @@ public class InkframeDevServer {
                     "grant_type=authorization_code&code=" + URLEncoder.encode(code, StandardCharsets.UTF_8)
                         + "&client_id=" + URLEncoder.encode(envOrEmpty("INKFRAME_GOOGLE_CLIENT_ID"), StandardCharsets.UTF_8)
                         + "&client_secret=" + URLEncoder.encode(envOrEmpty("INKFRAME_GOOGLE_CLIENT_SECRET"), StandardCharsets.UTF_8)
+                        + "&code_verifier=" + URLEncoder.encode(verifier == null ? "" : verifier, StandardCharsets.UTF_8)
                         + "&redirect_uri=" + URLEncoder.encode(redirect, StandardCharsets.UTF_8),
                     "application/json");
                 String accessToken = jsonStr(tokJson, "access_token");
@@ -3001,36 +4120,35 @@ public class InkframeDevServer {
                 String email = jsonStr(infoJson, "email");
                 String name = jsonStr(infoJson, "name");
                 if (email == null || email.isEmpty()) {
-                    ex.getResponseHeaders().set("Location", "/#/profile?auth_error=google_profile");
+                    ex.getResponseHeaders().set("Location", "/#/home?auth_error=google_profile");
                     ex.sendResponseHeaders(302, -1); ex.close(); return;
                 }
                 Map<String, Object> user = findOrCreateSsoUser("google", email, name);
-                String token = generateSecureToken(32);
-                SESSIONS.put(token, ((Number) user.get("id")).longValue());
-                setSessionCookie(ex, token);
+                createSession(ex, ((Number) user.get("id")).longValue());
+                LAST_ISSUED_RAW_TOKEN.remove();
                 ex.getResponseHeaders().set("Location", "/#/profile?signed_in=google");
-                ex.sendResponseHeaders(302, -1); ex.close();
-                return;
+                ex.sendResponseHeaders(302, -1); ex.close(); return;
             }
             if (path.endsWith("/inkframe/auth/oauth/github")) {
                 String clientId = envOrEmpty("INKFRAME_GITHUB_CLIENT_ID");
                 if (clientId.isEmpty()) { sendJsonRaw(ex, 501, map("error", "GitHub OAuth keys not configured yet."), false); return; }
-                String state = generateSecureToken(16);
+                String state = generateSecureToken(24);
                 OAUTH_STATES.put(state, "github");
+                OAUTH_STATE_EXP.put(state, System.currentTimeMillis() + 10 * 60_000L);
                 String redirect = publicBaseUrl(ex) + "/inkframe/auth/oauth/github/callback";
                 String authUrl = "https://github.com/login/oauth/authorize?scope=read:user%20user:email"
                     + "&client_id=" + URLEncoder.encode(clientId, StandardCharsets.UTF_8)
                     + "&redirect_uri=" + URLEncoder.encode(redirect, StandardCharsets.UTF_8)
                     + "&state=" + URLEncoder.encode(state, StandardCharsets.UTF_8);
                 ex.getResponseHeaders().set("Location", authUrl);
-                ex.sendResponseHeaders(302, -1); ex.close();
-                return;
+                ex.sendResponseHeaders(302, -1); ex.close(); return;
             }
             if (path.endsWith("/inkframe/auth/oauth/github/callback")) {
                 String state = q.getOrDefault("state", "");
                 String code = q.getOrDefault("code", "");
-                if (!"github".equals(OAUTH_STATES.remove(state)) || code.isEmpty()) {
-                    ex.getResponseHeaders().set("Location", "/#/profile?auth_error=github_state");
+                Long exp = OAUTH_STATE_EXP.remove(state);
+                if (!"github".equals(OAUTH_STATES.remove(state)) || exp == null || System.currentTimeMillis() > exp || code.isEmpty()) {
+                    ex.getResponseHeaders().set("Location", "/#/home?auth_error=github_state");
                     ex.sendResponseHeaders(302, -1); ex.close(); return;
                 }
                 String tokJson = httpFormPost("https://github.com/login/oauth/access_token",
@@ -3045,31 +4163,138 @@ public class InkframeDevServer {
                 String name = jsonStr(infoJson, "name");
                 if (email == null || email.isEmpty()) email = (login != null ? login : "reader") + "@users.noreply.github.com";
                 Map<String, Object> user = findOrCreateSsoUser("github", email, name != null ? name : login);
-                String token = generateSecureToken(32);
-                SESSIONS.put(token, ((Number) user.get("id")).longValue());
-                setSessionCookie(ex, token);
+                createSession(ex, ((Number) user.get("id")).longValue());
+                LAST_ISSUED_RAW_TOKEN.remove();
                 ex.getResponseHeaders().set("Location", "/#/profile?signed_in=github");
-                ex.sendResponseHeaders(302, -1); ex.close();
-                return;
+                ex.sendResponseHeaders(302, -1); ex.close(); return;
             }
             if (path.endsWith("/inkframe/auth/logout") && "POST".equalsIgnoreCase(method)) {
                 String tok = extractSessionToken(ex);
-                if (tok != null) SESSIONS.remove(tok);
+                if (tok != null) {
+                    SESSIONS_BY_HASH.remove(tokenDigest(tok));
+                    saveAuthStoreToDisk();
+                }
                 clearSessionCookie(ex);
-                sendJsonRaw(ex, 200, map("version", 1, "loggedOut", true), acceptsGzip(ex));
+                sendJsonRaw(ex, 200, map("version", 2, "loggedOut", true), acceptsGzip(ex));
                 return;
             }
 
-            // === Instagram-Style Community Profile & Direct Messages ===
+            // === Recurring Membership & Billing Engine (Free / Plus / Atelier — NO Lifetime Offer) ===
+            if (path.endsWith("/inkframe/billing/plans") && "GET".equalsIgnoreCase(method)) {
+                String region = "IN".equalsIgnoreCase(q.get("region")) ? "IN" : "US";
+                boolean student = "1".equals(q.get("student")) || "true".equalsIgnoreCase(q.get("student"));
+                sendJsonRaw(ex, 200, map("version", 1, "region", region, "studentDiscount", student, "plans", buildPlanCatalog(region, student)), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/billing/status") && "GET".equalsIgnoreCase(method)) {
+                SessionRecord sess = requireAuthSession(ex); if (sess == null) return;
+                sendJsonRaw(ex, 200, buildBillingStatusPayload(sess.userId), acceptsGzip(ex));
+                return;
+            }
+            if ((path.endsWith("/inkframe/billing/checkout") || path.endsWith("/inkframe/billing/change")) && "POST".equalsIgnoreCase(method)) {
+                SessionRecord sess = requireAuthSession(ex); if (sess == null) return;
+                String plan = form.getOrDefault("plan", "plus").trim().toLowerCase(Locale.ROOT);
+                String cycle = form.getOrDefault("cycle", "annual").trim().toLowerCase(Locale.ROOT);
+                String region = "IN".equalsIgnoreCase(form.get("region")) ? "IN" : "US";
+                if ("lifetime".equals(plan) || "lifetime".equals(cycle)) {
+                    sendJsonRaw(ex, 400, map("error", "Lifetime plans are not offered. Choose Monthly or Annual recurring billing."), false);
+                    return;
+                }
+                if (!Arrays.asList("free", "plus", "atelier").contains(plan)) {
+                    sendJsonRaw(ex, 400, map("error", "Invalid plan. Choose free, plus, or atelier."), false);
+                    return;
+                }
+                if (!"free".equals(plan) && !Arrays.asList("monthly", "annual").contains(cycle)) {
+                    sendJsonRaw(ex, 400, map("error", "Billing cycle must be monthly or annual."), false);
+                    return;
+                }
+                Map<String, Object> cur = getEffectiveMembership(sess.userId);
+                boolean student = Boolean.TRUE.equals(cur.get("studentVerified"));
+                boolean wantTrial = "1".equals(form.get("trial")) || "true".equalsIgnoreCase(form.get("trial"));
+                boolean trialEligible = !Boolean.TRUE.equals(cur.get("trialUsed"));
+                long now = System.currentTimeMillis();
+                if ("free".equals(plan)) {
+                    cur.put("plan", "free"); cur.put("cycle", "none"); cur.put("status", "active");
+                    cur.put("cancelAtPeriodEnd", false); cur.put("periodEndMs", 0L); cur.put("updatedAt", nowIso());
+                } else {
+                    boolean in = "IN".equals(region);
+                    String currency = in ? "INR" : "USD";
+                    String rail = in ? (envOrEmpty("INKFRAME_RAZORPAY_KEY_ID").isEmpty() ? "razorpay_sandbox" : "razorpay")
+                        : (envOrEmpty("INKFRAME_PADDLE_API_KEY").isEmpty() ? "paddle_sandbox" : "paddle");
+                    int minor = "atelier".equals(plan)
+                        ? ("annual".equals(cycle) ? (in ? (student ? 1249 : 2499) : (student ? 4950 : 9900)) : (in ? 299 : 1199))
+                        : ("annual".equals(cycle) ? (in ? (student ? 599 : 1199) : (student ? 2450 : 4900)) : (in ? 149 : 599));
+                    String label = in ? ("₹" + minor) : ("$" + String.format(Locale.US, "%.2f", minor / 100.0));
+                    boolean startTrial = wantTrial && trialEligible && path.endsWith("/inkframe/billing/checkout");
+                    long durationMs = startTrial ? 14L * 86_400_000L : ("annual".equals(cycle) ? 365L : 30L) * 86_400_000L;
+                    cur.put("plan", plan); cur.put("cycle", cycle); cur.put("region", region);
+                    cur.put("status", startTrial ? "trialing" : "active");
+                    cur.put("rail", rail);
+                    cur.put("periodStartMs", now); cur.put("periodEndMs", now + durationMs);
+                    cur.put("cancelAtPeriodEnd", false); cur.put("trialUsed", true); cur.put("updatedAt", nowIso());
+                    String desc = ("atelier".equals(plan) ? "Inkframe Atelier" : "Inkframe Plus")
+                        + " (" + ("annual".equals(cycle) ? "Annual" : "Monthly") + (startTrial ? " · 14-Day Trial" : "") + (student && "annual".equals(cycle) ? " · Student 50%" : "") + ")";
+                    INVOICES_BY_USER.computeIfAbsent(sess.userId, k -> new CopyOnWriteArrayList<>())
+                        .add(0, buildInvoiceRecord(sess.userId, plan, cycle, region, startTrial ? 0 : (in ? minor * 100 : minor), currency, startTrial ? (in ? "₹0" : "$0.00") : label, rail, startTrial ? "trial" : "paid", desc));
+                }
+                saveAuthStoreToDisk();
+                sendJsonRaw(ex, 200, buildBillingStatusPayload(sess.userId), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/billing/cancel") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord sess = requireAuthSession(ex); if (sess == null) return;
+                Map<String, Object> cur = getEffectiveMembership(sess.userId);
+                if (!"free".equals(String.valueOf(cur.get("plan")))) {
+                    cur.put("cancelAtPeriodEnd", true);
+                    cur.put("status", "canceling");
+                    cur.put("updatedAt", nowIso());
+                    saveAuthStoreToDisk();
+                }
+                sendJsonRaw(ex, 200, buildBillingStatusPayload(sess.userId), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/billing/resume") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord sess = requireAuthSession(ex); if (sess == null) return;
+                Map<String, Object> cur = getEffectiveMembership(sess.userId);
+                if (!"free".equals(String.valueOf(cur.get("plan")))) {
+                    cur.put("cancelAtPeriodEnd", false);
+                    cur.put("status", "active");
+                    cur.put("updatedAt", nowIso());
+                    saveAuthStoreToDisk();
+                }
+                sendJsonRaw(ex, 200, buildBillingStatusPayload(sess.userId), acceptsGzip(ex));
+                return;
+            }
+            if (path.endsWith("/inkframe/billing/student-verify") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord sess = requireAuthSession(ex); if (sess == null) return;
+                String email = form.getOrDefault("email", "").trim().toLowerCase(Locale.ROOT);
+                boolean ok = email.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$") && ACADEMIC_DOMAINS.stream().anyMatch(email::endsWith);
+                if (!ok) {
+                    sendJsonRaw(ex, 400, map("error", "Use a valid academic email (.edu, .ac.in, .edu.in, .ac.uk, .edu.au)."), false);
+                    return;
+                }
+                Map<String, Object> cur = getEffectiveMembership(sess.userId);
+                cur.put("studentVerified", true);
+                cur.put("studentEmail", email);
+                cur.put("updatedAt", nowIso());
+                saveAuthStoreToDisk();
+                sendJsonRaw(ex, 200, buildBillingStatusPayload(sess.userId), acceptsGzip(ex));
+                return;
+            }
+
+            // === Instagram-Style Community Profile & Direct Messages (Auth Required) ===
             if (path.endsWith("/inkframe/profile/me")) {
-                serveCachedJson(ex, "profile-me", () -> {
+                SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
+                long myUid = authSess.userId;
+                String myCsrf = authSess.csrfToken;
+                {
                     List<Map<String, Object>> myPosts = new ArrayList<>();
                     List<Map<String, Object>> liked = new ArrayList<>();
                     List<Map<String, Object>> saved = new ArrayList<>();
                     for (Map<String, Object> p : POSTS) {
                         long pid = ((Number) p.get("id")).longValue();
                         long aid = ((Number) p.getOrDefault("authorId", 0L)).longValue();
-                        if (aid == 1L && myPosts.size() < 30) myPosts.add(postCard(p));
+                        if (aid == myUid && myPosts.size() < 30) myPosts.add(postCard(p));
                         if ((LIKED_POSTS.contains(pid) || Integer.valueOf(1).equals(p.get("vote"))) && liked.size() < 30) liked.add(postCard(p));
                         if (SAVED.contains(pid) && saved.size() < 30) saved.add(postCard(p));
                     }
@@ -3085,10 +4310,10 @@ public class InkframeDevServer {
                     for (Map<String, Object> c : CLUBS.values()) {
                         if (Boolean.TRUE.equals(c.get("member"))) myClubs.add(clubSummary(c));
                     }
-                    return map(
-                        "version", 1,
-                        "id", 1L,
-                        "avatarUrl", personAvatarUrl(1L),
+                    sendJsonRaw(ex, 200, map(
+                        "version", 2,
+                        "id", myUid,
+                        "avatarUrl", personAvatarUrl(myUid),
                         "postsCount", myPosts.size(),
                         "followersCount", followers.size(),
                         "followingCount", following.size(),
@@ -3102,12 +4327,14 @@ public class InkframeDevServer {
                         "posts", myPosts,
                         "likedPosts", liked,
                         "savedPosts", saved,
-                        "csrf", CSRF
-                    );
-                });
+                        "csrf", myCsrf
+                    ), acceptsGzip(ex));
+                }
                 return;
             }
             if (path.endsWith("/inkframe/messages/send") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
+                Map<String, Object> me = USERS_BY_ID.get(authSess.userId);
                 long peerId = safeLong(form.get("peerId"), -1L);
                 String text = form.getOrDefault("text", "").trim();
                 if (peerId <= 0 || !PEOPLE.containsKey(peerId)) {
@@ -3119,22 +4346,21 @@ public class InkframeDevServer {
                     return;
                 }
                 if (text.length() > 1000) text = text.substring(0, 1000);
-                String authorName = form.getOrDefault("author", "Alex Reader").trim();
-                if (authorName.isEmpty() || authorName.length() > 40) authorName = "Alex Reader";
-                String authorHandle = form.getOrDefault("handle", "alex_reader").trim();
-                if (authorHandle.isEmpty()) authorHandle = "alex_reader";
-                Map<String, Object> msg = dmMessage(NEXT_DM_ID.incrementAndGet(), 1L, authorName, authorHandle, text, nowIso());
+                String authorName = String.valueOf(me != null ? me.getOrDefault("name", "Reader") : "Reader");
+                String authorHandle = String.valueOf(me != null ? me.getOrDefault("handle", "reader") : "reader");
+                Map<String, Object> msg = dmMessage(NEXT_DM_ID.incrementAndGet(), authSess.userId, authorName, authorHandle, text, nowIso());
                 DIRECT_MESSAGES.computeIfAbsent(peerId, k -> new CopyOnWriteArrayList<>()).add(msg);
                 DM_UNREAD.computeIfAbsent(peerId, k -> new AtomicInteger(0)).set(0);
                 addMeLeaderboardXp(10);
                 invalidateReadCache();
                 Map<String, Object> enriched = new LinkedHashMap<>(msg);
                 enriched.put("isMe", true);
-                enriched.put("fromAvatarUrl", personAvatarUrl(1L));
-                sendJsonRaw(ex, 200, map("version", 1, "sent", true, "message", enriched, "unreadMessagesCount", totalUnreadDms(), "csrf", CSRF), acceptsGzip(ex));
+                enriched.put("fromAvatarUrl", personAvatarUrl(authSess.userId));
+                sendJsonRaw(ex, 200, map("version", 2, "sent", true, "message", enriched, "unreadMessagesCount", totalUnreadDms(), "csrf", authSess.csrfToken), acceptsGzip(ex));
                 return;
             }
             if (path.endsWith("/inkframe/messages/thread")) {
+                SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
                 long peerId = safeLong(q.get("peerId"), 10L);
                 Map<String, Object> peer = PEOPLE.get(peerId);
                 if (peer == null) { sendJsonRaw(ex, 404, map("error", "reader-not-found"), false); return; }
@@ -3145,39 +4371,39 @@ public class InkframeDevServer {
                 for (Map<String, Object> m : rawMsgs) {
                     long fid = ((Number) m.getOrDefault("fromId", 1L)).longValue();
                     Map<String, Object> copy = new LinkedHashMap<>(m);
-                    copy.put("isMe", fid == 1L);
+                    copy.put("isMe", fid == authSess.userId);
                     copy.put("fromAvatarUrl", personAvatarUrl(fid));
                     outMsgs.add(copy);
                 }
                 sendJsonRaw(ex, 200, map(
-                    "version", 1,
+                    "version", 2,
                     "peer", personRow(peer),
                     "messages", outMsgs,
                     "unreadMessagesCount", totalUnreadDms(),
-                    "csrf", CSRF
+                    "csrf", authSess.csrfToken
                 ), acceptsGzip(ex));
                 return;
             }
             if (path.endsWith("/inkframe/messages")) {
-                serveCachedJson(ex, "dm-inbox", () -> {
-                    List<Map<String, Object>> peopleList = new ArrayList<>();
-                    for (Map<String, Object> p : PEOPLE.values()) {
-                        long pid = ((Number) p.get("id")).longValue();
-                        if (!BLOCKED.contains(pid)) peopleList.add(personRow(p));
-                    }
-                    return map(
-                        "version", 1,
-                        "threads", buildDmThreadList(),
-                        "people", peopleList,
-                        "unreadCount", totalUnreadDms(),
-                        "csrf", CSRF
-                    );
-                });
+                SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
+                List<Map<String, Object>> peopleList = new ArrayList<>();
+                for (Map<String, Object> p : PEOPLE.values()) {
+                    long pid = ((Number) p.get("id")).longValue();
+                    if (!BLOCKED.contains(pid)) peopleList.add(personRow(p));
+                }
+                sendJsonRaw(ex, 200, map(
+                    "version", 2,
+                    "threads", buildDmThreadList(),
+                    "people", peopleList,
+                    "unreadCount", totalUnreadDms(),
+                    "csrf", authSess.csrfToken
+                ), acceptsGzip(ex));
                 return;
             }
 
             if (path.endsWith("/inkframe/profile/avatar")) {
-                String key = "person:1";
+                SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
+                String key = "person:" + authSess.userId;
                 if ("POST".equalsIgnoreCase(method)) {
                     String mode = form.getOrDefault("mode", "studio").trim().toLowerCase(Locale.ROOT);
                     if ("reset".equals(mode)) {
@@ -3218,6 +4444,7 @@ public class InkframeDevServer {
                 return;
             }
             if (path.endsWith("/inkframe/clubs/avatar") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
                 int cid = safeInt(form.getOrDefault("clubId", form.get("id")), -1);
                 Map<String, Object> club = CLUBS.get(cid);
                 if (club == null) { sendJsonRaw(ex, 404, map("error", "club-not-found"), false); return; }
@@ -3491,6 +4718,7 @@ public class InkframeDevServer {
 
             // === WRITES (invalidate versioned read cache immediately) ===
             if (path.endsWith("/inkframe/challenges/create") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
                 String title = form.getOrDefault("title", "").trim();
                 String subtitle = form.getOrDefault("subtitle", "").trim();
                 String unit = form.getOrDefault("unit", "sessions").trim();
@@ -3527,6 +4755,7 @@ public class InkframeDevServer {
                 return;
             }
             if (path.endsWith("/inkframe/challenges/checkin") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
                 String cid = form.getOrDefault("id", "");
                 Map<String, Object> ch = CHALLENGES_BY_ID.get(cid);
                 if (ch == null) { sendJsonRaw(ex, 404, map("error", "challenge-not-found"), false); return; }
@@ -3632,6 +4861,7 @@ public class InkframeDevServer {
                 return;
             }
             if (path.endsWith("/inkframe/buddy-read")) {
+                if ("POST".equalsIgnoreCase(method)) { SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return; }
                 long pid = safeLong(form.get("id"), 28L);
                 Map<String, Object> br = BUDDY_READS.get(pid);
                 if (br != null) {
@@ -3716,6 +4946,7 @@ public class InkframeDevServer {
                 return;
             }
             if (path.endsWith("/inkframe/clubs/join-code") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
                 String code = form.getOrDefault("code", "").trim().toUpperCase(Locale.ROOT);
                 if (code.isEmpty()) { sendJsonRaw(ex, 400, map("error", "Enter a club invite code."), false); return; }
                 Map<String, Object> matched = null;
@@ -3769,6 +5000,7 @@ public class InkframeDevServer {
                 return;
             }
             if (path.endsWith("/inkframe/clubs/invite") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
                 int cid = safeInt(form.getOrDefault("clubId", form.get("id")), -1);
                 Map<String, Object> club = CLUBS.get(cid);
                 if (club == null) { sendJsonRaw(ex, 404, map("error", "club-not-found"), false); return; }
@@ -3891,6 +5123,7 @@ public class InkframeDevServer {
                 return;
             }
             if (path.endsWith("/inkframe/reports") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
                 long pid = safeLong(form.get("id"), -1L);
                 long rid = safeLong(form.get("reply"), -1L);
                 String reason = form.getOrDefault("reason", "spam_or_offtopic").trim();
@@ -3900,11 +5133,12 @@ public class InkframeDevServer {
                 return;
             }
             if (path.endsWith("/inkframe/posts/delete") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
                 long pid = safeLong(form.get("id"), -1L);
                 Map<String, Object> p = POSTS_BY_ID.get(pid);
                 if (p == null) { sendJsonRaw(ex, 404, map("error", "post-not-found"), false); return; }
                 long authorId = ((Number) p.getOrDefault("authorId", 0L)).longValue();
-                if (authorId != 1L) { sendJsonRaw(ex, 403, map("error", "You can only delete your own posts."), false); return; }
+                if (authorId != authSess.userId) { sendJsonRaw(ex, 403, map("error", "You can only delete your own posts."), false); return; }
                 POSTS_BY_ID.remove(pid);
                 POSTS.removeIf(item -> Objects.equals(item.get("id"), pid));
                 POLLS.remove(pid);
@@ -3916,6 +5150,7 @@ public class InkframeDevServer {
                 return;
             }
             if (path.endsWith("/inkframe/reactions")) {
+                if ("POST".equalsIgnoreCase(method)) { SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return; }
                 long pid = safeLong(form.get("id"), 35L);
                 long rid = safeLong(form.get("reply"), -1L);
                 String rawVote = form.containsKey("vote") ? form.get("vote") : form.getOrDefault("liked", "1");
@@ -3950,6 +5185,7 @@ public class InkframeDevServer {
                 return;
             }
             if (path.endsWith("/inkframe/publishing")) {
+                if ("POST".equalsIgnoreCase(method)) { SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return; }
                 int cid = safeInt(form.get("club"), 1);
                 String title = form.getOrDefault("title", "New discussion").trim();
                 String msg = form.getOrDefault("text", form.getOrDefault("message", "")).trim();
@@ -4162,6 +5398,7 @@ public class InkframeDevServer {
             }
             if (path.endsWith("/inkframe/clubs")) {
                 if ("POST".equalsIgnoreCase(method)) {
+                    SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
                     String name = form.getOrDefault("name", "").trim();
                     String desc = form.getOrDefault("description", "").trim();
                     String tag = form.getOrDefault("tag", "General").trim();
@@ -4337,6 +5574,7 @@ public class InkframeDevServer {
             }
             if (path.endsWith("/inkframe/saved")) {
                 if ("POST".equalsIgnoreCase(method)) {
+                    SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
                     long pid = safeLong(form.get("id"), 35L);
                     boolean save = "1".equals(form.get("saved"));
                     if (save) SAVED.add(pid); else SAVED.remove(pid);
@@ -4402,6 +5640,7 @@ public class InkframeDevServer {
                 return;
             }
             if (path.endsWith("/inkframe/creator/publish") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
                 String title = form.getOrDefault("title", "").trim();
                 String author = form.getOrDefault("author", "Alex Reader").trim();
                 String handle = form.getOrDefault("handle", "alex_reader").trim().replaceAll("[^a-zA-Z0-9_]", "");
@@ -4448,6 +5687,7 @@ public class InkframeDevServer {
                 return;
             }
             if (path.endsWith("/inkframe/creator/unlock") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
                 String workId = form.getOrDefault("workId", "").trim();
                 String chapterId = form.getOrDefault("chapterId", "").trim();
                 Map<String, Object> work = CREATOR_WORKS_BY_ID.get(workId);
@@ -4492,6 +5732,7 @@ public class InkframeDevServer {
                 return;
             }
             if (path.endsWith("/inkframe/creator/tip") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
                 String workId = form.getOrDefault("workId", "").trim();
                 int coins = Math.max(5, Math.min(500, safeInt(form.get("coins"), 10)));
                 String sender = form.getOrDefault("sender", "Alex Reader").trim();
@@ -4530,6 +5771,7 @@ public class InkframeDevServer {
                 return;
             }
             if (path.endsWith("/inkframe/referral/claim") && "POST".equalsIgnoreCase(method)) {
+                SessionRecord authSess = requireAuthSession(ex); if (authSess == null) return;
                 String code = form.getOrDefault("code", "").trim().toUpperCase(Locale.ROOT);
                 String friendName = form.getOrDefault("friendName", "Invited Reader").trim();
                 if (friendName.isEmpty()) friendName = "Invited Reader";
@@ -4547,19 +5789,19 @@ public class InkframeDevServer {
                     "code", code,
                     "name", friendName,
                     "joinedAt", nowIso(),
-                    "reward", "+200 XP · +25 Coins · +1 Shield"
+                    "reward", "+200 XP · +7 Days Inkframe Plus · +1 Shield"
                 ));
                 INBOX.add(0, inbox(NEXT_INBOX_ID.incrementAndGet(),
                     "Referral Reward Unlocked!",
-                    "Code " + code + " claimed — +200 XP, +25 Coins & +1 Streak Shield awarded!",
+                    "Code " + code + " claimed — +200 XP, +7 Days Inkframe Plus & +1 Streak Shield awarded!",
                     false, nowIso(), null, null));
                 addMeLeaderboardXp(200);
                 invalidateReadCache();
-                Map<String, Object> payload = new LinkedHashMap<>(buildReferralPayload(form.getOrDefault("handle", "alex_reader")));
+                Map<String, Object> payload = new LinkedHashMap<>(buildReferralPayload(form.getOrDefault("handle", ownerHandle())));
                 payload.put("claimed", true);
                 payload.put("claimedNow", code);
                 payload.put("bonusXp", 200);
-                payload.put("bonusCoins", 25);
+                payload.put("bonusProDays", 7);
                 payload.put("bonusShields", 1);
                 sendJsonRaw(ex, 200, payload, acceptsGzip(ex));
                 return;

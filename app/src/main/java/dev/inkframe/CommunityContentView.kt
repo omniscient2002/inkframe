@@ -3206,9 +3206,7 @@ internal class CommunityContentView(
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     private fun cookiesFor(endpoint: String): String? {
-        val stored = CookieManager.getInstance().getCookie(endpoint)
-        if (!stored.isNullOrBlank()) return stored
-        return if (CommunityCacheLogic.isLoopbackHost(site.host)) "inkframe_dev_session=alex_reader" else null
+        return CookieManager.getInstance().getCookie(endpoint)
     }
 
     private fun loadJson(endpoint: String, cookies: String, form: String? = null, csrf: String? = null): JSONObject {
@@ -3229,6 +3227,9 @@ internal class CommunityContentView(
                 connection.setRequestProperty("Accept", "application/json")
                 connection.setRequestProperty("Accept-Encoding", "gzip")
                 connection.setRequestProperty("Cookie", cookies)
+                AuthSessionStore(activity).load()?.let { sess ->
+                    if (sess.token.isNotBlank()) connection.setRequestProperty("Authorization", "Bearer ${sess.token}")
+                }
                 if (isGet && cached != null && cached.etag.isNotBlank()) {
                     connection.setRequestProperty("If-None-Match", cached.etag)
                 }

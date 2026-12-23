@@ -1,7 +1,7 @@
 // Draggable Floating Quick Notes Assistant — clean, minimal sticky-note capture (mirrors StickyNotesAssistant.kt).
 import { closeModal, openModal, toast } from '../config.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
-import { addQuickNote } from '../state.js?v=3';
+import { addQuickNote } from '../state.js?v=26';
 
 const POS_KEY = 'inkframe_sticky_fab_pos_v1';
 

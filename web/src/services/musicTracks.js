@@ -1,5 +1,5 @@
 import {readMusicTags} from './audioChapters.js';
-import { getState } from '../state.js?v=3';
+import { getState } from '../state.js?v=26';
 import {playMusicQueue} from './audioPlayer.js?v=3';
 
 const cache = new WeakMap();

@@ -2,11 +2,11 @@
 import { esc, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=23';
 import { openShelfEntry } from '../services/localReader.js?v=3';
-import { localShelfFiles, setAppearance } from '../state.js?v=3';
+import { localShelfFiles, setAppearance } from '../state.js?v=26';
 import { COLOR_PRESETS } from '../theme.js?v=23';
 import { openQuickNotesDrawer } from './stickyNotes.js?v=23';
 import { openMessagesInbox } from './messagesModal.js?v=23';
-import { openAuthModal } from './authModal.js?v=23';
+import { openAuthModal } from './authModal.js?v=26';
 
 const ROUTE_ITEMS = [
   { label: 'Library', sub: 'Home overview & continue reading', icon: 'library', hash: '#/home' },

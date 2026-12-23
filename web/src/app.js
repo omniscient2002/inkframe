@@ -1,31 +1,32 @@
 // Inkframe Web App Bootstrapper — Floating Liquid Glass Shell + Command Palette + 4 Destinations.
+import { getAuthSession, refreshSessionQuietly, renderAuthGate } from './components/authModal.js?v=26';
 import { initPlayerBar } from './components/playerBar.js?v=23';
 import { openCommandPalette, isCommandPaletteOpen, closeCommandPalette } from './components/commandPalette.js?v=23';
 import { renderQuoteCardView } from './components/quoteCardStudio.js';
 import { initStickyNotes } from './components/stickyNotes.js?v=23';
 import { esc, openModal, toast, withViewTransition } from './config.js';
 import { iconSvg } from './icons.js?v=23';
-import { checkBackendHealth, syncRemotePartners } from './services/api.js?v=3';
-import { autoSyncImportedFileIfEnabled, initOfflineEreaderAutoSync } from './services/ereaderSync.js?v=17';
+import { checkBackendHealth, syncRemotePartners } from './services/api.js?v=26';
+import { autoSyncImportedFileIfEnabled, initOfflineEreaderAutoSync } from './services/ereaderSync.js?v=26';
+import { refreshBillingStatus } from './services/growthEngine.js?v=26';
 import { openShelfEntry } from './services/localReader.js?v=3';
 import { clearTopbarAddAction, goBack, recordRoute, triggerTopbarAddAction } from './services/navigation.js';
-import { applyCurrentAppearance, getState, localShelfFiles, registerLocalFile, restoreLocalShelf, SUPPORTED_LOCAL_EXTENSIONS } from './state.js?v=3';
+import { applyCurrentAppearance, getState, localShelfFiles, registerLocalFile, restoreLocalShelf, SUPPORTED_LOCAL_EXTENSIONS } from './state.js?v=26';
 import { renderActivityView } from './views/activityView.js?v=23';
-import { renderProfileView, renderSettingsView } from './views/accountViews.js?v=25';
-import { renderBookstoreView } from './views/bookstoreView.js?v=25';
+import { renderProfileView, renderSecurityView, renderSettingsView } from './views/accountViews.js?v=26';
+import { renderBookstoreView } from './views/bookstoreView.js?v=26';
 import { renderMusicLibrary } from './views/musicLibrary.js';
 import { renderCinemaView } from './views/cinemaView.js';
-import { renderCommunityView } from './views/communityView.js?v=23';
+import { renderCommunityView } from './views/communityView.js?v=26';
 import { renderFocusView } from './views/focusAndShelfView.js?v=23';
 import { renderAudiobookChaptersView, renderFilmDetailView, renderFreeLibraryView } from './views/freeLibraryView.js?v=23';
 import { renderHomeView } from './views/homeView.js?v=25';
 import {
-  renderCoinWalletView,
   renderCreatorStudioView,
   renderIndieOriginalView,
   renderProView,
   renderReferralsView,
-} from './views/proAndCreatorView.js?v=25';
+} from './views/proAndCreatorView.js?v=26';
 import { cleanupFeedsView, getFeedsContextLabel, renderFeedsView } from './views/feedsView.js?v=23';
 import { renderPodcastShowView, renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=23';
 import {
@@ -65,10 +66,12 @@ const ROUTES = {
   bookstore: { title: 'Digital Bookstore', topLevel: false, render: renderBookstoreView },
   original: { title: 'Indie Original', topLevel: false, render: renderIndieOriginalView },
   'creator-studio': { title: 'Creator Studio', topLevel: false, render: renderCreatorStudioView },
-  wallet: { title: 'Inkframe Pro', topLevel: false, render: renderProView },
+  wallet: { title: 'Membership', topLevel: false, render: renderProView },
+  membership: { title: 'Membership', topLevel: false, render: renderProView },
+  security: { title: 'Account Security', topLevel: false, render: renderSecurityView },
   referrals: { title: 'Invite Friends', topLevel: false, render: renderReferralsView },
   'quote-card': { title: 'Quote Card Studio', topLevel: false, render: renderQuoteCardView },
-  pro: { title: 'Inkframe Pro', topLevel: false, render: renderProView },
+  pro: { title: 'Membership', topLevel: false, render: renderProView },
   focus: { title: 'Focus Studio', topLevel: false, render: renderFocusView },
   collections: { title: 'Collections', topLevel: false, hasAdd: true, render: renderCollectionsView },
   collection: { title: 'Collection', topLevel: false, hasAdd: true, render: renderCollectionDetailView },
@@ -181,7 +184,35 @@ function renderChrome() {
   }
 }
 
+function setShellVisible(visible) {
+  document.getElementById('ink-topbar')?.classList.toggle('hidden', !visible);
+  document.getElementById('ink-bottombar')?.classList.toggle('hidden', !visible);
+  document.getElementById('sticky-fab')?.classList.toggle('hidden', !visible);
+  if (!visible) document.getElementById('player-bar')?.classList.add('hidden');
+}
+
+function showAuthGateScreen() {
+  setShellVisible(false);
+  const root = document.getElementById('view-root');
+  if (!root) return;
+  renderAuthGate(root, {
+    initialTab: 'login',
+    onAuthenticated: () => {
+      setShellVisible(true);
+      if (!window.location.hash || window.location.hash === '#/login') window.location.hash = '#/home';
+      else navigate();
+      refreshBillingStatus().catch(() => {});
+      initOfflineEreaderAutoSync();
+    },
+  });
+}
+
 function navigate() {
+  if (!getAuthSession().authenticated) {
+    showAuthGateScreen();
+    return;
+  }
+  setShellVisible(true);
   const { id, params } = parseHash();
   recordRoute(window.location.hash || '#/home');
   if (activeId === 'feeds' && id !== 'feeds') cleanupFeedsView();
@@ -260,14 +291,22 @@ async function boot() {
   });
 
   window.addEventListener('hashchange', navigate);
-  navigate();
+  window.addEventListener('inkframe-auth-required', showAuthGateScreen);
 
-  checkBackendHealth().then((h) => {
-    if (h.ok) {
-      syncRemotePartners();
-      initOfflineEreaderAutoSync();
-    }
-  });
+  const user = await refreshSessionQuietly();
+  if (user) {
+    setShellVisible(true);
+    navigate();
+    refreshBillingStatus().catch(() => {});
+    checkBackendHealth().then((h) => {
+      if (h.ok) {
+        syncRemotePartners();
+        initOfflineEreaderAutoSync();
+      }
+    });
+  } else {
+    showAuthGateScreen();
+  }
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});

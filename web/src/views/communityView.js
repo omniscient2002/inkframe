@@ -12,9 +12,9 @@ import {
   syncMyAvatarToServer,
 } from '../components/avatarStudio.js?v=23';
 import { openDirectChat, openMessagesInbox } from '../components/messagesModal.js?v=23';
-import { communityRequest as request } from '../services/api.js?v=3';
+import { communityRequest as request } from '../services/api.js?v=26';
 import { getRewardsSnapshot, recordRewardEvent, syncLeaderboardQuietly } from '../services/rewardsEngine.js';
-import { getState } from '../state.js?v=3';
+import { getState } from '../state.js?v=26';
 
 const sections = ['Feed', 'Clubs', 'People', 'Discover'];
 const EMOJI_CHOICES = ['🔥', '❤️', '🤯', '👏', '😂'];
@@ -32,8 +32,8 @@ let peopleSearchTerm = '';
 
 function myIdentity() {
   const p = getState().profile || {};
-  const author = (p.name || 'Alex Reader').trim() || 'Alex Reader';
-  const handle = (p.handle || author.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_|_$/g, '') || 'alex_reader');
+  const author = (p.name || 'Reader').trim() || 'Reader';
+  const handle = (p.handle || author.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_|_$/g, '') || 'reader');
   return { author, handle };
 }
 

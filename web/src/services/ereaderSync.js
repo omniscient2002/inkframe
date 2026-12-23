@@ -2,7 +2,7 @@
 // Sync Modes: 'new_only' (default — only syncs newly added books), 'all' (syncs all non-skipped offline books), 'manual' (send only books you pick).
 import { getApiBaseUrl, toast } from '../config.js';
 import { convertPdfFileToKoboEpubBlob } from './pdfToEpub.js?v=16';
-import { getState, localShelfFiles, updateState } from '../state.js?v=3';
+import { getState, localShelfFiles, updateState } from '../state.js?v=26';
 
 export const EREADER_OFFLINE_EXTS = new Set([
   'epub', 'pdf', 'cbz', 'cbr', 'zip', 'txt', 'md', 'markdown', 'html', 'htm', 'fb2', 'rtf', 'docx', 'mobi', 'azw3',
@@ -96,9 +96,22 @@ async function fetchJson(url, opts = {}, timeoutMs = 15000) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { ...opts, signal: ctrl.signal });
+    const auth = getState().auth || {};
+    const headers = { ...(opts.headers || {}) };
+    if (auth.token) headers.Authorization = `Bearer ${auth.token}`;
+    if (auth.csrf) headers['X-CSRF-Token'] = auth.csrf;
+    const res = await fetch(url, { ...opts, credentials: 'same-origin', headers, signal: ctrl.signal });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.error) throw new Error(data.error || `Server returned ${res.status}`);
+    if (!res.ok || data.error) {
+      const err = new Error(data.error || `Server returned ${res.status}`);
+      err.status = res.status;
+      err.code = data.code || '';
+      if (res.status === 402 && data.code === 'SYNC_LIMIT_REACHED') {
+        toast('Monthly free sync limit reached (3/3). Opening Membership plans…');
+        window.location.hash = '#/pro';
+      }
+      throw err;
+    }
     return data;
   } finally {
     clearTimeout(t);

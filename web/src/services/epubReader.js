@@ -1,7 +1,7 @@
 import { activeAmbienceId, AMBIENT_SOUNDSCAPES, playAmbience, stopAmbience } from './ambience.js?v=12';
 import { annotationButtons, annotationMarkup, annotationPanels, attachAnnotations, firstVisibleOffset, jumpToText } from './epubNotes.js';
 import { esc, toast } from '../config.js';
-import { getState, updateState } from '../state.js?v=3';
+import { getState, updateState } from '../state.js?v=26';
 
 const markup = /\.(x?html|htm)$/i;
 const host = 'https://epub.invalid';

@@ -2,7 +2,7 @@
 import { esc, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=23';
 import { setTopbarAddAction } from '../services/navigation.js';
-import { localShelfFiles, registerLocalFile } from '../state.js?v=3';
+import { localShelfFiles, registerLocalFile } from '../state.js?v=26';
 import { openCinemaPlayer, showVideoPoster, videoDescription, videoStatus, videoTitle } from '../services/videoCinema.js';
 
 const FILTERS = ['All', 'Watching', 'Series', 'Watched'];

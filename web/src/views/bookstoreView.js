@@ -2,10 +2,10 @@
 import { CATALOGS } from '../../data/catalogs.js';
 import { esc, initialsOf, openModal, toast } from '../config.js';
 import { iconSvg } from '../icons.js?v=23';
-import { buildDigitalOffers, fetchCreatorCatalog, searchStoreLive, trackReferralClick } from '../services/api.js?v=3';
-import { getGrowthSnapshot } from '../services/growthEngine.js';
-import { openCreatorStudioModal, openIndieWorkReaderModal } from './proAndCreatorView.js?v=25';
-import { getState, isWishlisted, toggleWishlist, updateState } from '../state.js?v=3';
+import { buildDigitalOffers, fetchCreatorCatalog, searchStoreLive, trackReferralClick } from '../services/api.js?v=26';
+import { getGrowthSnapshot } from '../services/growthEngine.js?v=26';
+import { openCreatorStudioModal, openIndieWorkReaderModal } from './proAndCreatorView.js?v=26';
+import { getState, isWishlisted, toggleWishlist, updateState } from '../state.js?v=26';
 
 let activeTab = 'book';
 let activeCategory = 'All';

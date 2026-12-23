@@ -9,7 +9,7 @@ import { esc, openModal, toast } from '../config.js';
 import { observeReading } from './activityClock.js';
 import { readAudioChapters } from './audioChapters.js';
 import { playTrack } from './audioPlayer.js?v=3';
-import { getState, recordRecentItem, updateState } from '../state.js?v=3';
+import { getState, recordRecentItem, updateState } from '../state.js?v=26';
 
 export function openShelfEntry(entry, { play = false } = {}) {
   const { id: localId, file, bucket } = entry;
