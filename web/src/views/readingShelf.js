@@ -1,6 +1,6 @@
 import { waveform } from '../components/audioNowPlaying.js';
 import { esc, openModal, toast } from '../config.js';
-import { iconSvg } from '../icons.js?v=3';
+import { iconSvg } from '../icons.js?v=20';
 import { loadShelfCover, openShelfEntry } from '../services/localReader.js?v=3';
 import {
   autoSyncImportedFileIfEnabled,
@@ -13,7 +13,7 @@ import {
 } from '../services/ereaderSync.js?v=17';
 import { setTopbarAddAction } from '../services/navigation.js';
 import { deleteLocalFile, getState, localShelfFiles, registerLocalFile, updateState } from '../state.js?v=3';
-import { editReadingLog } from './activityView.js?v=3';
+import { editReadingLog } from './activityView.js?v=20';
 
 const SORTS = [['recent','Recently opened'],['added','Recently added'],['progress','Most progress'],
   ['series','Grouped by series'],['asc','Title A–Z'],['desc','Title Z–A']];
@@ -101,9 +101,9 @@ export function renderReadingShelf(root, { bucket, title, accept, freeRoute, ico
       </button>` : ''}
       <div class="reading-shelf-heading">
         <h2>${all.length ? `${all.length} ${all.length === 1 ? 'title' : 'titles'}` : `Your ${title.toLowerCase()}`}</h2>
-        ${isEreaderShelf && all.length ? `<button type="button" class="reading-shelf-control" id="reading-sync-ereaders">${unsyncedOnShelf > 0 ? `📲 Sync ${unsyncedOnShelf} to eReader` : '✓ Synced to eReader'}</button>` : ''}
-        <a href="#/collections" class="reading-shelf-control">Collections</a>
-        <button type="button" class="reading-shelf-control" id="reading-sort">Sort</button>
+        ${isEreaderShelf && all.length ? `<button type="button" class="reading-shelf-control" id="reading-sync-ereaders">${iconSvg(unsyncedOnShelf > 0 ? 'tablet' : 'check', 14)}<span>${unsyncedOnShelf > 0 ? `Sync ${unsyncedOnShelf}` : 'Synced'}</span></button>` : ''}
+        <a href="#/collections" class="reading-shelf-control">${iconSvg('layers', 14)}<span>Collections</span></a>
+        <button type="button" class="reading-shelf-control" id="reading-sort">${iconSvg('sliders', 14)}<span>Sort</span></button>
       </div>
       ${search ? `<label class="reading-search"><input type="search" aria-label="Search titles" placeholder="Search titles" value="${esc(query)}" /></label>
         <div class="reading-filters">${[['all','All'],...FILTERS.slice(1),['series','Series']].filter(([value])=>value !== 'abandoned' || filter === 'abandoned').map(([value,label]) =>
@@ -120,11 +120,12 @@ export function renderReadingShelf(root, { bucket, title, accept, freeRoute, ico
           </article>`).join('')}</div>`).join('')}
         ${!matches.length && all.length ? '<p>No titles match your filters.</p>' : ''}
       </div>
-      ${all.length ? '' : `<div class="reading-empty drop-zone">
-        ${iconSvg(icon, 38)}<p>No ${title.toLowerCase()} on this device.</p>
+      ${all.length ? '' : `<div class="reading-empty empty-home-card" style="align-items:center;text-align:center">
+        <span style="color:var(--accent)">${iconSvg(icon, 36)}</span>
+        <p style="margin:6px 0 12px">No ${title.toLowerCase()} yet. Add files from this device or browse the Free Library.</p>
         <div class="empty-actions-row">
-          <button type="button" class="btn btn-primary" id="reading-import">+ Add ${esc(title)}</button>
-          <a class="btn btn-secondary" href="${freeRoute}">Free Library</a>
+          <button type="button" class="btn btn-primary" id="reading-import">${iconSvg('plus', 15)}<span>Add ${esc(title)}</span></button>
+          <a class="btn btn-secondary" href="${freeRoute}">${iconSvg('globe', 15)}<span>Free Library</span></a>
         </div>
       </div>`}
       <input type="file" id="shelf-add" accept="${accept}" multiple hidden />

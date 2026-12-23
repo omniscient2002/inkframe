@@ -85,48 +85,49 @@ internal class LibraryHomeView(
         fun pill(label: String, highlight: Boolean = false, click: () -> Unit) {
             val fg = if (highlight) HomeStyle.accent else HomeStyle.ink
             strip.addView(context.text(label, 12f, fg, "sans-serif-medium").apply {
-                setPadding(context.dp(10), context.dp(5), context.dp(10), context.dp(5))
-                background = context.pressable(HomeStyle.surface, 14)
+                setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
+                background = context.pressable(HomeStyle.surface, 16)
                 isFocusable = true
                 setOnClickListener { click() }
             }, LayoutParams(-2, -2).apply { marginEnd = context.dp(6) })
         }
-        pill("⭐ Lv ${quickRewards.rank.current.level} · ${quickRewards.rank.xp} XP", highlight = true, click = openJournal)
-        if (ribbon.streakDays > 0) {
-            val shieldSuffix = if (quickRewards.shields > 0) " · 🛡️${quickRewards.shields}" else ""
-            pill("🔥 ${ribbon.streakDays}d$shieldSuffix", highlight = true, click = openJournal)
+        val statusSummary = buildString {
+            append("Lv ${quickRewards.rank.current.level}")
+            if (ribbon.streakDays > 0) append(" · ${ribbon.streakDays}d streak")
+            append(" · ")
+            append(if (quickRewards.chestReady) "Chest ready" else "${quickRewards.questsCompleted}/${quickRewards.questsTotal} today")
         }
-        pill(
-            if (quickRewards.chestReady) "🎁 Chest ready!" else "🎯 ${quickRewards.questsCompleted}/${quickRewards.questsTotal} quests",
-            highlight = quickRewards.chestReady,
-            click = openJournal,
-        )
-        pill("✨ Daily Spark") { showDailySparkDialog(items, excludedReading, ribbon, 0) }
-        if (ribbon.todayFocusMinutes > 0) pill("⏱ ${ribbon.todayFocusMinutes}m focused", click = openFocusStudio)
-        if (ribbon.dueCards > 0) pill("🃏 ${ribbon.dueCards} cards due", highlight = true, click = openFlashcards)
-        if (ribbon.unreadFeeds > 0) pill("📰 ${ribbon.unreadFeeds} unread", click = { openSection(LibrarySearchKind.FEED) })
+        pill(statusSummary, highlight = true, click = openJournal)
+        pill("Daily Spark") { showDailySparkDialog(items, excludedReading, ribbon, 0) }
+        if (ribbon.todayFocusMinutes > 0) pill("${ribbon.todayFocusMinutes}m focused", click = openFocusStudio)
+        if (ribbon.dueCards > 0) pill("${ribbon.dueCards} cards due", highlight = true, click = openFlashcards)
+        if (ribbon.unreadFeeds > 0) pill("${ribbon.unreadFeeds} unread", click = { openSection(LibrarySearchKind.FEED) })
         addView(android.widget.HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             addView(strip)
-        }, LayoutParams(-1, -2).apply { bottomMargin = context.dp(10) })
+        }, LayoutParams(-1, -2).apply { bottomMargin = context.dp(12) })
 
         val resume = continueShelf(items, excludedReading)
         if (resume.isNotEmpty()) {
             addView(hero(resume.first()), LayoutParams(-1, -2))
             if (resume.size > 1) {
-                addView(link("Continue list") { showContinueList(resume) },
-                    LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(4) })
+                addView(link("Recently opened") { showContinueList(resume) },
+                    LayoutParams(-1, context.dp(42)).apply { topMargin = context.dp(4) })
             }
         } else {
             val empty = LinearLayout(context).apply {
                 orientation = VERTICAL
-                setPadding(context.dp(12), context.dp(8), context.dp(12), context.dp(8))
-                background = context.surface(HomeStyle.surface, 8)
+                setPadding(context.dp(16), context.dp(14), context.dp(16), context.dp(12))
+                background = context.surface(HomeStyle.surface, 16)
                 addView(context.text(
-                    if (items.isEmpty()) "Add files to your library." else "Start a title to see it here.",
-                    16f, HomeStyle.muted,
+                    if (items.isEmpty()) "Your library is empty" else "Start a title to see it here",
+                    16f, HomeStyle.ink, ReaderStyle.activeHeadingFace,
                 ))
-                if (items.isEmpty()) addView(link("Import files", import), LayoutParams(-2, context.dp(48)))
+                addView(context.text(
+                    if (items.isEmpty()) "Add books, comics, or audio — or browse free classics." else "Pick any shelf below to begin reading.",
+                    13f, HomeStyle.muted,
+                ), LayoutParams(-1, -2).apply { topMargin = context.dp(4) })
+                if (items.isEmpty()) addView(link("Add files", import), LayoutParams(-2, context.dp(44)).apply { topMargin = context.dp(4) })
             }
             addView(empty, LayoutParams(-1, -2))
         }
@@ -173,11 +174,11 @@ internal class LibraryHomeView(
                 }
             }
             addView(
-                discoveryCard("Free Library", "Books · Comics · Audio", "Free ›", PaletteArea.BOOKS, openFreeLibrary),
+                discoveryCard("Free Library", "Classics, comics & audio", "FREE", PaletteArea.BOOKS, openFreeLibrary),
                 LayoutParams(0, -2, 1f),
             )
             addView(
-                discoveryCard("Bookstore", "Latest books & manga", "Shop ›", PaletteArea.COMICS, openBookstore),
+                discoveryCard("Bookstore", "New releases & indie originals", "STORE", PaletteArea.COMICS, openBookstore),
                 LayoutParams(0, -2, 1f).apply { marginStart = context.dp(8) },
             )
         }
@@ -187,7 +188,7 @@ internal class LibraryHomeView(
             val phaseLabel = ribbon.activeFocusPhaseLabel
             val initialLeft = (endAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
             val timerText = context.text(
-                "⏱ $phaseLabel · ${FocusTimerEngine.formatClock(initialLeft)} left",
+                "Focus session · ${FocusTimerEngine.formatClock(initialLeft)} left",
                 13f,
                 HomeStyle.ink,
                 "sans-serif-medium",
@@ -210,10 +211,10 @@ internal class LibraryHomeView(
                     if (!isAttachedToWindow) return
                     val left = endAtMs - System.currentTimeMillis()
                     if (left > 0L) {
-                        timerText.text = "⏱ $phaseLabel · ${FocusTimerEngine.formatClock(left)} left"
+                        timerText.text = "Focus session · ${FocusTimerEngine.formatClock(left)} left"
                         postDelayed(this, 1_000L)
                     } else {
-                        timerText.text = "✓ $phaseLabel complete"
+                        timerText.text = "$phaseLabel complete"
                         liveTimerTick = null
                     }
                 }
@@ -254,9 +255,9 @@ internal class LibraryHomeView(
 
     private fun hero(hit: LibrarySearchHit) = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL
-        val fill = HomeStyle.accent
-        val foreground = HomeStyle.onAccent
-        background = context.pressable(fill, 13)
+        val fill = blendARGB(HomeStyle.surface, HomeStyle.accent, if (ReaderStyle.light) .14f else .18f)
+        val foreground = readableOn(fill)
+        background = context.pressable(fill, 18)
         isFocusable = true
         setOnClickListener { open(hit, true) }
         setPadding(context.dp(10), context.dp(10), context.dp(10), context.dp(10))
@@ -269,7 +270,7 @@ internal class LibraryHomeView(
     private fun heroCopy(hit: LibrarySearchHit, color: Int) =
         LinearLayout(context).apply {
             orientation = VERTICAL
-            addView(context.text("Continue", 14f, color, "sans-serif-medium"))
+            addView(context.text("Continue reading", 12f, HomeStyle.accent, "sans-serif-medium"))
             addView(context.text(hit.title, 23f, color, ReaderStyle.activeHeadingFace).apply {
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END

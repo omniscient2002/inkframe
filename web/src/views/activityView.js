@@ -2,7 +2,7 @@
 // Variable-Reward Sweep Chest, 21 Tiered+Secret Achievements & Shareable Wrapped Card.
 import { esc, openModal, toast } from '../config.js';
 import { openQuoteCardStudio } from '../components/quoteCardStudio.js';
-import { iconSvg } from '../icons.js?v=3';
+import { iconSvg } from '../icons.js?v=20';
 import { communityRequest } from '../services/api.js?v=3';
 import { activitySummary, dayKey, shiftDay } from '../services/activityClock.js';
 import {
@@ -27,10 +27,10 @@ export function openDailySparkModal(onReviewed) {
         <blockquote class="spark-quote">“${esc(spark.quote)}”</blockquote>
         <div class="spark-source">— ${esc(spark.source)}</div>
         <div class="spark-actions">
-          <button type="button" class="btn btn-primary btn-sm" id="sp-review">✓ Keep &amp; Reflect (+25 XP)</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="sp-next">Another Spark ↻</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="sp-card">🎨 Quote Card</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="sp-share">Share to Community</button>
+          <button type="button" class="btn btn-primary btn-sm" id="sp-review">${iconSvg('check', 14)}<span>Save &amp; Reflect (+25 XP)</span></button>
+          <button type="button" class="btn btn-secondary btn-sm" id="sp-next">${iconSvg('refresh', 14)}<span>Another</span></button>
+          <button type="button" class="btn btn-secondary btn-sm" id="sp-card">${iconSvg('sparkles', 14)}<span>Quote Card</span></button>
+          <button type="button" class="btn btn-secondary btn-sm" id="sp-share">${iconSvg('share', 14)}<span>Share</span></button>
         </div>
       </div>
     `;
@@ -59,7 +59,7 @@ export function openDailySparkModal(onReviewed) {
   }
 
   openModal({
-    title: '✨ Daily Spark',
+    title: 'Daily Spark',
     bodyHtml: '<div id="spark-slot"></div>',
     onMount(slot, close) { paintSpark(slot, close); },
   });

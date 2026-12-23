@@ -2,7 +2,7 @@
 // Turns any Sticky Note, Daily Spark, or book highlight into an exportable 1080×1920 PNG card.
 import { closeModal, esc, toast } from '../config.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
-import { shareToCommunityModal } from '../views/activityView.js?v=3';
+import { shareToCommunityModal } from '../views/activityView.js?v=20';
 
 let pendingQuoteDraft = {
   quote: 'Five unhurried minutes with one thoughtful essay beats an hour of mindless scrolling.',

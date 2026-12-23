@@ -1,6 +1,6 @@
 // Unified Videos Library View — Consistent topbar "+ Add", "My Library | Free Library" tabs & local cinema player.
 import { esc, toast } from '../config.js';
-import { iconSvg } from '../icons.js?v=3';
+import { iconSvg } from '../icons.js?v=20';
 import { setTopbarAddAction } from '../services/navigation.js';
 import { localShelfFiles, registerLocalFile } from '../state.js?v=3';
 import { openCinemaPlayer, showVideoPoster, videoDescription, videoStatus, videoTitle } from '../services/videoCinema.js';

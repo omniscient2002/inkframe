@@ -1,7 +1,7 @@
 import { getState, updateState } from '../state.js?v=3';
 import { findMusicLyrics, maxLyricsBytes, parseMusicLyrics } from '../services/musicLyrics.js';
 import { esc, formatClock, openModal, toast } from '../config.js';
-import { iconSvg } from '../icons.js?v=3';
+import { iconSvg } from '../icons.js?v=20';
 import { getMusicEqualizer, musicEqualizerPresets, setMusicEqualizer, getPlaybackSnapshot, subscribePlayer, togglePlayPause, seekTo, stepMusicQueue, goToMusicTrack, setMusicQueueMode, moveMusicQueueTrack, removeMusicQueueTrack } from '../services/audioPlayer.js?v=3';
 
 export function openMusicNowPlaying({ queue = false } = {}) {

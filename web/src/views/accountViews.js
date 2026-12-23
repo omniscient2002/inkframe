@@ -1,18 +1,18 @@
 // Instagram-Inspired Community Profile (Posts · Followers · Following · Messages · Liked · Saved · Shelves · Auth/SSO)
 // + Clean, Locked Settings (zero server/dev/partner exposure).
 import { esc, getApiBaseUrl, openModal, toast } from '../config.js';
-import { iconSvg } from '../icons.js?v=3';
+import { iconSvg } from '../icons.js?v=20';
 import { openShelfEntry } from '../services/localReader.js?v=3';
 import { communityRequest as request } from '../services/api.js?v=3';
 import { getGrowthSnapshot } from '../services/growthEngine.js';
 import { getRewardsSnapshot, syncLeaderboardQuietly } from '../services/rewardsEngine.js';
 import { openQuoteCardStudio } from '../components/quoteCardStudio.js';
-import { buildAvatarSvgDataUrl, openAvatarStudio, syncMyAvatarToServer } from '../components/avatarStudio.js?v=19';
-import { getAuthSession, openAuthModal, refreshSessionQuietly, signOutAccount } from '../components/authModal.js?v=19';
-import { openDirectChat, openMessagesInbox } from '../components/messagesModal.js?v=19';
-import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=19';
+import { buildAvatarSvgDataUrl, openAvatarStudio, syncMyAvatarToServer } from '../components/avatarStudio.js?v=20';
+import { getAuthSession, openAuthModal, refreshSessionQuietly, signOutAccount } from '../components/authModal.js?v=20';
+import { openDirectChat, openMessagesInbox } from '../components/messagesModal.js?v=20';
+import { openCoinTopUpModal, openPersonalizePlanModal, openReferralModal } from './proAndCreatorView.js?v=20';
 import { getState, localShelfFiles, setAppearance, updateState } from '../state.js?v=3';
-import { COLOR_PRESETS, CUSTOM_ACCENT_SWATCHES } from '../theme.js?v=3';
+import { COLOR_PRESETS, CUSTOM_ACCENT_SWATCHES } from '../theme.js?v=20';
 
 const buckets = [
   ['comics', 'Favorite comics', 'pages'],
@@ -40,7 +40,7 @@ export function renderProfileView(root) {
     const src = profile.photo || (profile.avatarSpec ? buildAvatarSvgDataUrl(profile.avatarSpec, profile.name) : `${getApiBaseUrl()}/inkframe/avatar?kind=person&id=1`);
     const inner = `<img src="${esc(src)}" alt="" />`;
     if (interactive) {
-      return `<button type="button" class="profile-avatar ig-avatar profile-avatar-btn" id="prof-avatar-btn" aria-label="Customize avatar" title="Customize avatar">${inner}<span class="profile-avatar-edit-dot" aria-hidden="true">✎</span></button>`;
+      return `<button type="button" class="profile-avatar ig-avatar profile-avatar-btn" id="prof-avatar-btn" aria-label="Customize avatar" title="Customize avatar">${inner}<span class="profile-avatar-edit-dot" aria-hidden="true">${iconSvg('edit', 11)}</span></button>`;
     }
     return `<span class="profile-avatar" aria-hidden="true">${inner}</span>`;
   }
@@ -151,9 +151,9 @@ export function renderProfileView(root) {
             ${post.text ? `<p class="ig-post-text">${esc(post.text)}</p>` : ''}
             ${img ? `<img class="ig-post-img" src="${esc(img)}" alt="" loading="lazy" />` : ''}
             <div class="ig-post-foot">
-              <button type="button" class="btn btn-secondary btn-sm" data-ig-like="${esc(post.id)}" data-liked="${post.vote === 1 || post.liked ? '1' : '0'}">${post.vote === 1 || post.liked ? '♥' : '♡'} ${esc(post.score ?? post.likes ?? 0)}</button>
-              <button type="button" class="btn btn-secondary btn-sm" data-ig-save="${esc(post.id)}" data-saved="${post.saved ? '1' : '0'}">${post.saved ? '★ Saved' : '☆ Save'}</button>
-              <a class="btn btn-secondary btn-sm" href="#/community" style="margin-left:auto">💬 ${esc(post.repliesCount ?? 0)}</a>
+              <button type="button" class="btn btn-secondary btn-sm" data-ig-like="${esc(post.id)}" data-liked="${post.vote === 1 || post.liked ? '1' : '0'}">${iconSvg('heart', 14)}<span>${esc(post.score ?? post.likes ?? 0)}</span></button>
+              <button type="button" class="btn btn-secondary btn-sm" data-ig-save="${esc(post.id)}" data-saved="${post.saved ? '1' : '0'}">${iconSvg('bookmark', 14)}<span>${post.saved ? 'Saved' : 'Save'}</span></button>
+              <a class="btn btn-secondary btn-sm" href="#/community" style="margin-left:auto;display:inline-flex;align-items:center;gap:5px">${iconSvg('message', 14)}<span>${esc(post.repliesCount ?? 0)}</span></a>
             </div>
           </article>
         `;
@@ -204,9 +204,9 @@ export function renderProfileView(root) {
           </div>
           <div class="ig-topbar-actions">
             <button type="button" class="ink-icon-btn surface cm-icon-wrap" id="ig-msg-icon" aria-label="Messages" title="Messages">
-              💬${unreadDm > 0 ? `<span class="cm-badge" aria-hidden="true">${unreadDm > 99 ? '99+' : unreadDm}</span>` : ''}
+              ${iconSvg('message', 18)}${unreadDm > 0 ? `<span class="cm-badge" aria-hidden="true">${unreadDm > 99 ? '99+' : unreadDm}</span>` : ''}
             </button>
-            <a class="ink-icon-btn surface" href="#/settings" aria-label="Settings" title="Settings">${iconSvg('settings', 20)}</a>
+            <a class="ink-icon-btn surface" href="#/settings" aria-label="Settings" title="Settings">${iconSvg('settings', 19)}</a>
           </div>
         </div>
 
@@ -241,30 +241,30 @@ export function renderProfileView(root) {
         <div class="ig-bio-block">
           <div class="ig-name-line">
             <h2>${esc(displayName)}</h2>
-            <a class="ig-rank-chip" href="#/activity?tab=achievements">Lv ${rw.rank.level} · ${esc(rw.rank.title)} · 🔥 ${rw.streak}d</a>
+            <a class="ig-rank-chip" href="#/activity?tab=achievements" style="display:inline-flex;align-items:center;gap:4px">Lv ${rw.rank.level} · ${esc(rw.rank.title)} · ${iconSvg('flame', 12)} ${rw.streak}d</a>
           </div>
           ${profile.bio ? `<p class="ig-bio-text">${esc(profile.bio)}</p>` : ''}
         </div>
 
         <div class="ig-action-row">
           <button type="button" class="btn btn-secondary btn-sm" id="prof-edit-btn">Edit Profile</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="prof-avatar-open">Avatar Studio</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="prof-avatar-open">Avatar</button>
           <button type="button" class="btn btn-primary btn-sm" id="prof-messages-btn">Messages${unreadDm > 0 ? ` (${unreadDm})` : ''}</button>
         </div>
 
         <div class="ig-highlights-row">
-          <a class="ig-highlight-pill" href="#/activity?tab=achievements"><span>🏆</span><small>${rw.unlockedCount}/${rw.totalAchievements}</small></a>
-          <button type="button" class="ig-highlight-pill" id="prof-wallet-btn"><span>🪙</span><small>${growth.coins}</small></button>
-          <a class="ig-highlight-pill ${growth.proActive ? 'pro-lit' : ''}" href="#/pro"><span>👑</span><small>${growth.proActive ? 'Pro' : 'Try Pro'}</small></a>
-          <button type="button" class="ig-highlight-pill" id="prof-qc-btn"><span>🎨</span><small>Quote</small></button>
-          <button type="button" class="ig-highlight-pill" id="prof-ref-btn"><span>🤝</span><small>Invite</small></button>
+          <a class="ig-highlight-pill" href="#/activity?tab=achievements"><span>${iconSvg('trophy', 17)}</span><small>${rw.unlockedCount}/${rw.totalAchievements}</small></a>
+          <button type="button" class="ig-highlight-pill" id="prof-wallet-btn"><span>${iconSvg('coins', 17)}</span><small>${growth.coins}</small></button>
+          <a class="ig-highlight-pill ${growth.proActive ? 'pro-lit' : ''}" href="#/pro"><span>${iconSvg('crown', 17)}</span><small>${growth.proActive ? 'Pro' : 'Pro'}</small></a>
+          <button type="button" class="ig-highlight-pill" id="prof-qc-btn"><span>${iconSvg('sparkles', 17)}</span><small>Quote</small></button>
+          <button type="button" class="ig-highlight-pill" id="prof-ref-btn"><span>${iconSvg('userPlus', 17)}</span><small>Invite</small></button>
         </div>
 
         <div class="ig-tabs" role="tablist" aria-label="Profile sections">
-          <button type="button" class="ig-tab ${activeTab === 'posts' ? 'active' : ''}" data-ig-tab="posts" role="tab" aria-selected="${activeTab === 'posts'}">⊞ Posts (${myPosts.length})</button>
-          <button type="button" class="ig-tab ${activeTab === 'liked' ? 'active' : ''}" data-ig-tab="liked" role="tab" aria-selected="${activeTab === 'liked'}">♥ Liked (${likedPosts.length})</button>
-          <button type="button" class="ig-tab ${activeTab === 'saved' ? 'active' : ''}" data-ig-tab="saved" role="tab" aria-selected="${activeTab === 'saved'}">★ Saved (${savedPosts.length})</button>
-          <button type="button" class="ig-tab ${activeTab === 'shelves' ? 'active' : ''}" data-ig-tab="shelves" role="tab" aria-selected="${activeTab === 'shelves'}">📚 Shelves</button>
+          <button type="button" class="ig-tab ${activeTab === 'posts' ? 'active' : ''}" data-ig-tab="posts" role="tab" aria-selected="${activeTab === 'posts'}" style="display:inline-flex;align-items:center;justify-content:center;gap:5px">${iconSvg('grid', 14)}<span>Posts</span></button>
+          <button type="button" class="ig-tab ${activeTab === 'liked' ? 'active' : ''}" data-ig-tab="liked" role="tab" aria-selected="${activeTab === 'liked'}" style="display:inline-flex;align-items:center;justify-content:center;gap:5px">${iconSvg('heart', 14)}<span>Liked</span></button>
+          <button type="button" class="ig-tab ${activeTab === 'saved' ? 'active' : ''}" data-ig-tab="saved" role="tab" aria-selected="${activeTab === 'saved'}" style="display:inline-flex;align-items:center;justify-content:center;gap:5px">${iconSvg('bookmark', 14)}<span>Saved</span></button>
+          <button type="button" class="ig-tab ${activeTab === 'shelves' ? 'active' : ''}" data-ig-tab="shelves" role="tab" aria-selected="${activeTab === 'shelves'}" style="display:inline-flex;align-items:center;justify-content:center;gap:5px">${iconSvg('library', 14)}<span>Shelves</span></button>
         </div>
 
         <div class="ig-tab-panel">
@@ -522,10 +522,10 @@ export function renderSettingsView(root, onThemeChanged) {
 
       <button type="button" class="settings-row ${s.oledBlack ? 'selected' : ''}" id="set-oled">
         <div>
-          <div class="settings-row-title">True OLED Black</div>
-          <div class="settings-row-sub">${s.oledBlack ? 'On' : 'Off'}</div>
+          <div class="settings-row-title">Pure Black</div>
+          <div class="settings-row-sub">True black background for OLED screens</div>
         </div>
-        <span style="color:var(--accent);font-weight:700">${s.oledBlack ? 'ON' : 'OFF'}</span>
+        <span style="color:var(--accent);font-weight:700">${s.oledBlack ? 'On' : 'Off'}</span>
       </button>
 
       <div class="settings-sec">Accent &amp; Typography</div>
@@ -549,39 +549,41 @@ export function renderSettingsView(root, onThemeChanged) {
       <div class="settings-sec">Themes</div>
       ${COLOR_PRESETS.map((p) => `
         <button type="button" class="settings-row ${s.colorPreset === p.id ? 'selected' : ''}" data-preset="${p.id}">
-          <div>
+          <div style="min-width:0">
             <div class="settings-row-title">${esc(p.label)}</div>
             <div class="settings-row-sub">${esc(p.desc)}</div>
           </div>
-          <div class="swatch-row">
-            <span class="swatch-dot" style="background:${p.shell}"></span>
-            <span class="swatch-dot" style="background:${p.shellAccent}"></span>
-            <span class="swatch-dot" style="background:${p.cats[0]}"></span>
-            <span class="swatch-dot" style="background:${p.cats[1]}"></span>
+          <div style="display:flex;align-items:center;gap:10px;flex-shrink:0">
+            <div class="swatch-row">
+              <span class="swatch-dot" style="background:${p.shell}"></span>
+              <span class="swatch-dot" style="background:${p.shellSurface}"></span>
+              <span class="swatch-dot" style="background:${p.shellAccent}"></span>
+            </div>
+            ${s.colorPreset === p.id ? `<span class="theme-card-check" aria-hidden="true">${iconSvg('check', 13)}</span>` : ''}
           </div>
         </button>
       `).join('')}
 
       <div class="settings-sec">Library &amp; Sync</div>
       <a class="settings-row" href="#/pro" style="text-decoration:none;color:inherit">
-        <div><div class="settings-row-title">👑 Inkframe Pro &amp; Coins</div><div class="settings-row-sub">Membership, coins &amp; friend invites</div></div>
-        <span style="color:var(--accent);font-weight:700">›</span>
+        <div><div class="settings-row-title">Inkframe Pro &amp; Coins</div><div class="settings-row-sub">Membership, coins &amp; friend invites</div></div>
+        <span style="color:var(--accent);display:grid;place-items:center">${iconSvg('chevron', 16)}</span>
       </a>
       <button type="button" class="settings-row" id="set-personalize-btn">
-        <div><div class="settings-row-title">🧭 Reading Plan</div><div class="settings-row-sub">Formats, daily goal &amp; theme</div></div>
-        <span style="color:var(--accent);font-weight:700">Open ›</span>
+        <div><div class="settings-row-title">Reading Plan</div><div class="settings-row-sub">Formats, daily goal &amp; theme</div></div>
+        <span style="color:var(--accent);display:grid;place-items:center">${iconSvg('chevron', 16)}</span>
       </button>
       <a class="settings-row" href="#/free-library" style="text-decoration:none;color:inherit">
         <div><div class="settings-row-title">Free Library</div><div class="settings-row-sub">Books, comics, audiobooks &amp; films</div></div>
-        <span style="color:var(--accent);font-weight:700">›</span>
+        <span style="color:var(--accent);display:grid;place-items:center">${iconSvg('chevron', 16)}</span>
       </a>
       <a class="settings-row" href="#/bookstore" style="text-decoration:none;color:inherit">
         <div><div class="settings-row-title">Digital Bookstore</div><div class="settings-row-sub">eBooks, comics &amp; audiobooks</div></div>
-        <span style="color:var(--accent);font-weight:700">›</span>
+        <span style="color:var(--accent);display:grid;place-items:center">${iconSvg('chevron', 16)}</span>
       </a>
       <a class="settings-row" href="#/shared" style="text-decoration:none;color:inherit">
-        <div><div class="settings-row-title">📲 eReader Sync</div><div class="settings-row-sub">Kobo, Kindle, PocketBook &amp; more</div></div>
-        <span style="color:var(--accent);font-weight:700">›</span>
+        <div><div class="settings-row-title">eReader Sync</div><div class="settings-row-sub">Kobo, Kindle, PocketBook &amp; more</div></div>
+        <span style="color:var(--accent);display:grid;place-items:center">${iconSvg('chevron', 16)}</span>
       </a>
 
       <div class="settings-sec">Backup</div>

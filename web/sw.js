@@ -1,5 +1,5 @@
 // Inkframe PWA Service Worker v3 — Network-First (always fresh!) with automatic offline fallback.
-const CACHE_NAME = 'inkframe-pwa-v14';
+const CACHE_NAME = 'inkframe-pwa-v16';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

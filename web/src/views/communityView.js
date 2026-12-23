@@ -3,15 +3,15 @@
 // Join by Code, Membership Applications, User-Created Polls & Spoiler-Locked Buddy Reads,
 // User-Created Weekly Challenges, Daily Prompt, Reader Circle, Reply Upvotes, Watch, Delete & Report.
 import { esc, getApiBaseUrl, openModal, toast } from '../config.js';
-import { iconSvg } from '../icons.js?v=3';
+import { iconSvg } from '../icons.js?v=20';
 import {
   AVATAR_PALETTES,
   CLUB_ICONS,
   buildClubSvgDataUrl,
   openClubPicStudio,
   syncMyAvatarToServer,
-} from '../components/avatarStudio.js?v=19';
-import { openDirectChat, openMessagesInbox } from '../components/messagesModal.js?v=19';
+} from '../components/avatarStudio.js?v=20';
+import { openDirectChat, openMessagesInbox } from '../components/messagesModal.js?v=20';
 import { communityRequest as request } from '../services/api.js?v=3';
 import { getRewardsSnapshot, recordRewardEvent, syncLeaderboardQuietly } from '../services/rewardsEngine.js';
 import { getState } from '../state.js?v=3';
@@ -39,7 +39,7 @@ function myIdentity() {
 
 function iconButton(icon, label, action, surface = false, badge = 0) {
   const badgeHtml = badge > 0 ? `<span class="cm-badge" aria-hidden="true">${badge > 99 ? '99+' : badge}</span>` : '';
-  return `<button type="button" class="ink-icon-btn ${surface ? 'surface' : ''} cm-icon-wrap" data-action="${action}" aria-label="${esc(badge > 0 ? `${label}, ${badge} unread` : label)}">${iconSvg(icon, 21)}${badgeHtml}</button>`;
+  return `<button type="button" class="ink-icon-btn ${surface ? 'surface' : ''} cm-icon-wrap" data-action="${action}" aria-label="${esc(badge > 0 ? `${label}, ${badge} unread` : label)}">${iconSvg(icon, 19)}${badgeHtml}</button>`;
 }
 
 function imageUrl(value) {
@@ -95,7 +95,7 @@ function buddyReadHtml(post) {
     <div class="cm-buddy-card" data-buddy-box="${esc(post.id)}">
       <div class="cm-buddy-head">
         <div>
-          <span class="cm-buddy-tag">📚 Buddy Read</span>
+          <span class="cm-buddy-tag">${iconSvg('book', 12)} Buddy Read</span>
           <strong>${esc(br.bookTitle)}</strong>
         </div>
         <span class="cm-buddy-parts">${esc(br.participants)} reading</span>

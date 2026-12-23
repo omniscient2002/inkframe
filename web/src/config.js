@@ -42,39 +42,62 @@ export function formatClock(sec) {
   return `${m}:${String(rem).padStart(2, '0')}`;
 }
 
-export function toast(message, durationMs = 2600) {
+export function toast(message, durationMs = 2800) {
   const root = document.getElementById('toast-root');
   if (!root) return;
+  while (root.children.length >= 3) {
+    root.firstElementChild?.remove();
+  }
   const el = document.createElement('div');
   el.className = 'toast';
-  el.textContent = message;
+  const dot = document.createElement('span');
+  dot.className = 'toast-dot';
+  dot.setAttribute('aria-hidden', 'true');
+  const text = document.createElement('span');
+  text.className = 'toast-text';
+  text.textContent = String(message ?? '');
+  el.append(dot, text);
   root.appendChild(el);
-  setTimeout(() => el.remove(), durationMs);
+  setTimeout(() => {
+    el.classList.add('toast-leaving');
+    setTimeout(() => el.remove(), 220);
+  }, durationMs);
 }
 
 let cleanupModal;
+let escListener;
+
+const BACK_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>';
+const CLOSE_ICON = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>';
 
 export function openModal({ title, bodyHtml, wide = false, sheet = false, fullscreen = false, onMount = null, onClose = null }) {
   const root = document.getElementById('modal-root');
   if (!root) return;
   cleanupModal?.();
+  if (escListener) {
+    document.removeEventListener('keydown', escListener);
+    escListener = null;
+  }
   cleanupModal = onClose;
   root.classList.remove('hidden');
-  root.classList.toggle('modal-sheet', Boolean(sheet && !fullscreen));
+  const isSheet = Boolean(sheet && !fullscreen);
+  root.classList.toggle('modal-sheet', isSheet);
   root.classList.toggle('modal-fullscreen', Boolean(fullscreen));
+  document.body.classList.toggle('sheet-open', isSheet);
   root.innerHTML = fullscreen ? `
     <div class="modal-card modal-page">
       <div class="modal-head modal-page-head">
-        <button type="button" class="ink-icon-btn surface" id="modal-close-btn" aria-label="Go back">‹</button>
+        <button type="button" class="ink-icon-btn surface" id="modal-close-btn" aria-label="Go back">${BACK_ICON}</button>
         <h3>${esc(title)}</h3>
       </div>
       <div class="modal-body" id="modal-body-slot">${bodyHtml}</div>
     </div>
   ` : `
     <div class="modal-card ${wide ? 'reader-wide' : ''}">
+      ${isSheet ? '<div class="sheet-handle" aria-hidden="true"></div>' : ''}
       <div class="modal-head">
         <h3>${esc(title)}</h3>
-        <button type="button" class="btn btn-secondary btn-sm" id="modal-close-btn">Close</button>
+        <button type="button" class="modal-close-circle" id="modal-close-btn" aria-label="Close">${CLOSE_ICON}</button>
       </div>
       <div class="modal-body" id="modal-body-slot">${bodyHtml}</div>
     </div>
@@ -82,16 +105,25 @@ export function openModal({ title, bodyHtml, wide = false, sheet = false, fullsc
   const close = () => closeModal();
   root.querySelector('#modal-close-btn')?.addEventListener('click', close);
   root.onclick = (e) => { if (!fullscreen && e.target === root) close(); };
+  if (!fullscreen) {
+    escListener = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', escListener);
+  }
   if (onMount) onMount(root.querySelector('#modal-body-slot'), close);
 }
 
 export function closeModal() {
   const root = document.getElementById('modal-root');
   if (!root) return;
+  if (escListener) {
+    document.removeEventListener('keydown', escListener);
+    escListener = null;
+  }
   const cleanup = cleanupModal;
   cleanupModal = null;
   cleanup?.();
   root.classList.add('hidden');
   root.classList.remove('modal-sheet', 'modal-fullscreen');
+  document.body.classList.remove('sheet-open');
   root.innerHTML = '';
 }

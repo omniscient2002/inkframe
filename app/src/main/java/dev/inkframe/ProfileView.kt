@@ -74,10 +74,10 @@ internal class ProfileView(
             isAccessibilityHeading = true
         }, LinearLayout.LayoutParams(0, -2, 1f))
         val unreadDm = socialSnapshot?.optInt("unreadMessagesCount", 0) ?: 0
-        topBar.addView(action(if (unreadDm > 0) "💬 ($unreadDm)" else "💬") {
+        topBar.addView(action(if (unreadDm > 0) "Inbox ($unreadDm)" else "Inbox") {
             openMessagesDialog()
         }, LinearLayout.LayoutParams(-2, context.dp(44)))
-        topBar.addView(action(if (authEmail.isNotBlank()) "Account ✓" else "Sign In") {
+        topBar.addView(action(if (authEmail.isNotBlank()) "Account" else "Sign In") {
             openAuthDialog()
         }, LinearLayout.LayoutParams(-2, context.dp(44)))
         content.addView(topBar)
@@ -148,7 +148,7 @@ internal class ProfileView(
             }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = context.dp(8) })
             addView(context.homeText(rank.current.title, 14f, HomeStyle.ink, "sans-serif-medium"),
                 LinearLayout.LayoutParams(0, -2, 1f))
-            addView(context.homeText("${rank.xp} XP · 🛡️ $shields", 12f, HomeStyle.accent, "sans-serif-medium"))
+            addView(context.homeText("${rank.xp} XP · $shields shields", 12f, HomeStyle.accent, "sans-serif-medium"))
         }
         content.addView(rankStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(10) })
         val coins = InkGrowthEngine.coins(context)
@@ -158,18 +158,18 @@ internal class ProfileView(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(context.dp(12), context.dp(9), context.dp(12), context.dp(9))
             background = context.surface(HomeStyle.surface, 10)
-            addView(context.homeText(if (proActive) "👑 Inkframe Pro" else "✨ Try Pro (14d)", 13f, HomeStyle.accent, "sans-serif-medium").apply {
+            addView(context.homeText(if (proActive) "Inkframe Pro" else "Try Pro (14d)", 13f, HomeStyle.accent, "sans-serif-medium").apply {
                 setOnClickListener {
                     if (InkGrowthEngine.isProActive(context)) {
                         AlertDialog.Builder(context)
-                            .setTitle("👑 Inkframe Pro Active")
-                            .setMessage("Your 14-day Pro trial is active with unlimited Cloud Sync, all 18 studio themes, 3 Streak Shields, and Creator Coins!")
+                            .setTitle("Inkframe Pro Active")
+                            .setMessage("Your 14-day Pro trial is active with unlimited Cloud Sync, all 5 studio themes, 3 Streak Shields, and Creator Coins.")
                             .setPositiveButton("OK", null)
                             .show()
                     } else {
                         AlertDialog.Builder(context)
-                            .setTitle("✨ Inkframe Pro (14-Day Free Trial)")
-                            .setMessage("Unlock Cloud Sync, +50 Monthly Creator Coins, 3 Streak Shields & all 18 studio themes.\n\nWeb-direct pricing: ₹99/mo (₹799/yr) · \$4.99/mo (\$39.99/yr).")
+                            .setTitle("Inkframe Pro (14-Day Free Trial)")
+                            .setMessage("Unlock Cloud Sync, +50 Monthly Creator Coins, 3 Streak Shields & all 5 studio themes.\n\nWeb-direct pricing: ₹99/mo (₹799/yr) · \$4.99/mo (\$39.99/yr).")
                             .setPositiveButton("Start 14-Day Trial") { _, _ ->
                                 InkGrowthEngine.activateProTrial(context)
                                 render(entries)
@@ -179,11 +179,11 @@ internal class ProfileView(
                     }
                 }
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(context.homeText("🪙 $coins · 🤝 Invite", 12.5f, HomeStyle.ink, "sans-serif-medium").apply {
+            addView(context.homeText("$coins coins · Invite", 12.5f, HomeStyle.ink, "sans-serif-medium").apply {
                 setOnClickListener {
                     val invited = InkGrowthEngine.referredCount(context)
                     AlertDialog.Builder(context)
-                        .setTitle("🪙 Wallet & Friend Referrals")
+                        .setTitle("Wallet & Friend Referrals")
                         .setMessage("Wallet Balance: $coins Inkframe Coins (80% of chapter unlocks & 90% of tips go directly to Indie Creators).\n\nYour Referral Code: $refCode\nInvited Friends: $invited / 5 toward a Free 30-Day Pro Pass!")
                         .setPositiveButton("Share Code") { _, _ ->
                             val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {

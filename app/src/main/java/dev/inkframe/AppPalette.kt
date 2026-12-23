@@ -21,21 +21,21 @@ internal enum class ColorPreset(
     val tileRadius: Int = 13,
     val solidHomeTiles: Boolean = false,
 ) {
-    MONOCHROME("Obsidian Ink", "Alabaster paper, architectural black & crisp bold sans", "sans-serif-black",
-        0xf8f6f1, 0xefece5, 0x111111, 0x111214, 0x1e2024, 0xf8f5ec,
-        listOf(0xc04d46, 0x36699b, 0xae6c20, 0x257d79, 0x805790, 0x4b7a47, 0xb8860b), tileRadius = 13, solidHomeTiles = false),
-    PAPER_ORCHARD("Paper Orchard", "Warm blush-linen paper, deep mulberry ink & editorial serif curves", "serif",
-        0xfaf4ec, 0xf0e4da, 0x8a2e47, 0x26161d, 0x38222c, 0xf6b3a8,
-        listOf(0xa14361, 0x7f5a4b, 0xa46439, 0x4d736b, 0x7b526e, 0x4c7055, 0xa6653b), tileRadius = 18, solidHomeTiles = false),
-    BOTANICAL_SAGE("Botanical Sage", "Oat parchment, calm forest pine & biophilic serif serenity", "serif",
-        0xf3f1e9, 0xe5e6dc, 0x2d5a43, 0x15211b, 0x213229, 0xa7dfb9,
-        listOf(0x2d5a43, 0xb85d42, 0xb07a22, 0x3a6b78, 0x6d557a, 0x3e7347, 0x966434), tileRadius = 15, solidHomeTiles = false),
-    KYOTO_KINTSUGI("Kyoto Kintsugi", "Sumi charcoal dark canvas, 24k liquid gold & jade celadon", "serif",
-        0x11100f, 0x1c1a18, 0xe0b84c, 0x171513, 0x25211d, 0xf0cf74,
-        listOf(0xe0b84c, 0x6eb5a3, 0xd48462, 0x8eb0cf, 0xbc93bd, 0x82b37f, 0xe6a667), tileRadius = 12, solidHomeTiles = false),
-    MIDNIGHT_INDIGO("Midnight Atlas", "Abyssal sapphire dark mode, luminous glacier ice & crisp sans", "sans-serif-medium",
-        0x0b1220, 0x141f33, 0x7dd3fc, 0x0f172a, 0x1c2942, 0xa5b4fc,
-        listOf(0xf472b6, 0x7dd3fc, 0xfbbf24, 0x34d399, 0xa5b4fc, 0x4ade80, 0xfb923c), tileRadius = 10, solidHomeTiles = false);
+    MONOCHROME("Obsidian Ink", "Alabaster paper, architectural black & crisp sans", "sans-serif-black",
+        0xf7f5f0, 0xeeebe4, 0x111111, 0x111214, 0x1e2024, 0xf8f5ec,
+        listOf(0xc04d46, 0x36699b, 0xae6c20, 0x257d79, 0x805790, 0x4b7a47, 0xb8860b), tileRadius = 16, solidHomeTiles = false),
+    PAPER_ORCHARD("Paper Orchard", "Warm blush-linen, mulberry ink & editorial serif", "serif",
+        0xfaf4ec, 0xefe3d8, 0x8a2e47, 0x26161d, 0x38222c, 0xf6b3a8,
+        listOf(0xa14361, 0x7f5a4b, 0xa46439, 0x4d736b, 0x7b526e, 0x4c7055, 0xa6653b), tileRadius = 20, solidHomeTiles = false),
+    BOTANICAL_SAGE("Botanical Sage", "Oat parchment, forest pine & biophilic serif", "serif",
+        0xf2f0e8, 0xe3e5da, 0x2d5a43, 0x15211b, 0x213229, 0xa7dfb9,
+        listOf(0x2d5a43, 0xb85d42, 0xb07a22, 0x3a6b78, 0x6d557a, 0x3e7347, 0x966434), tileRadius = 18, solidHomeTiles = false),
+    KYOTO_KINTSUGI("Kyoto Kintsugi", "Sumi charcoal, warm gold & jade celadon", "serif",
+        0x0f0e0d, 0x1b1916, 0xe2bc54, 0x171513, 0x25211d, 0xf0cf74,
+        listOf(0xe2bc54, 0x6eb5a3, 0xd48462, 0x8eb0cf, 0xbc93bd, 0x82b37f, 0xe6a667), tileRadius = 16, solidHomeTiles = false),
+    MIDNIGHT_INDIGO("Midnight Atlas", "Abyssal sapphire, glacier ice & crisp sans", "sans-serif-medium",
+        0x09101e, 0x131e32, 0x7dd3fc, 0x0f172a, 0x1c2942, 0xa5b4fc,
+        listOf(0xf472b6, 0x7dd3fc, 0xfbbf24, 0x34d399, 0xa5b4fc, 0x4ade80, 0xfb923c), tileRadius = 16, solidHomeTiles = false);
 
     val hasDesignedTiles get() = tileRadius != 13
 

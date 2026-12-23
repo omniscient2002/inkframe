@@ -1,4 +1,4 @@
-// Deep Focus Studio (Background-safe Pomodoro + 12 Real High-Clarity CC0 Field Recordings + Volume + XP).
+// Deep Focus Studio (Background-safe Pomodoro + Ambient Soundscapes + Volume + XP).
 import {
   activeAmbienceId,
   AMBIENT_SOUNDSCAPES,
@@ -10,6 +10,7 @@ import {
 import { dayKey } from '../services/activityClock.js';
 import { recordRewardEvent } from '../services/rewardsEngine.js';
 import { esc, formatClock, toast } from '../config.js';
+import { iconSvg } from '../icons.js?v=20';
 import { getState, updateState } from '../state.js?v=3';
 
 let focusEndAt = 0;
@@ -60,11 +61,11 @@ export function renderFocusView(root) {
 
     root.innerHTML = `
       <div class="focus-panel">
-        <div style="font-size:12px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:1px">${running ? 'Focus Active · Runs in Background' : 'Deep Focus Timer'}</div>
+        <div style="font-size:11.5px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:0.09em">${running ? 'Focus session active' : 'Focus timer'}</div>
         <div class="timer-digits" id="focus-digits">${formatClock(secondsLeft())}</div>
-        <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Earn +${Math.max(30, focusPlannedMin * 2)} XP on completion${todayFocus > 0 ? ` · ${todayFocus}m focused today` : ''}</div>
-        <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
-          <button type="button" class="btn btn-primary" id="fc-toggle">${running ? 'Pause' : 'Start Focus'}</button>
+        <div style="font-size:12.5px;color:var(--muted);margin-bottom:14px">${Math.max(30, focusPlannedMin * 2)} XP on completion${todayFocus > 0 ? ` · ${todayFocus}m today` : ''}</div>
+        <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+          <button type="button" class="btn btn-primary" id="fc-toggle">${iconSvg(running ? 'pause' : 'play', 15)}<span>${running ? 'Pause' : 'Start Focus'}</span></button>
           <button type="button" class="btn btn-secondary" id="fc-reset">Reset</button>
         </div>
         <div style="display:flex;justify-content:center;gap:6px;flex-wrap:wrap">
@@ -73,14 +74,14 @@ export function renderFocusView(root) {
       </div>
 
       <div class="settings-sec" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <span>Real Ambient Soundscapes (12 · CC0 Studio Recordings)</span>
+        <span>Ambient Soundscapes</span>
         ${currentPreset ? `<button type="button" class="btn btn-secondary btn-sm" id="fc-stop-amb">Stop</button>` : ''}
       </div>
 
       <div class="ambience-vol-row">
-        <span>🔊 Volume</span>
+        <span style="display:inline-flex;align-items:center;gap:6px">${iconSvg('volume', 15)} Volume</span>
         <input type="range" id="fc-amb-vol" min="5" max="100" value="${volPct}" aria-label="Ambient sound volume" />
-        <span id="fc-amb-vol-val">${volPct}%</span>
+        <span id="fc-amb-vol-val" class="tabular">${volPct}%</span>
       </div>
 
       <div class="ambience-grid">
@@ -88,7 +89,7 @@ export function renderFocusView(root) {
           const isOn = currentId === a.id;
           return `
             <button type="button" class="ambience-card ${isOn ? 'active' : ''}" data-amb="${a.id}" aria-pressed="${isOn}">
-              <span class="amb-title">${isOn ? '🔊 ' : '○ '}${esc(a.label)}</span>
+              <span class="amb-title" style="display:inline-flex;align-items:center;gap:6px">${iconSvg(isOn ? 'volume' : 'play', 13)}<span>${esc(a.label)}</span></span>
               <small class="amb-sub">${esc(a.subtitle)}</small>
             </button>
           `;

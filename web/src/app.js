@@ -1,42 +1,42 @@
-// Inkframe Web App Bootstrapper — 1:1 Android Shell (Top Bar + 4 Bottom Destinations + Draggable Note FAB).
-import { initPlayerBar } from './components/playerBar.js?v=3';
+// Inkframe Web App Bootstrapper — Floating Liquid Glass Shell + Command Palette + 4 Destinations.
+import { initPlayerBar } from './components/playerBar.js?v=20';
+import { openCommandPalette, isCommandPaletteOpen, closeCommandPalette } from './components/commandPalette.js?v=20';
 import { renderQuoteCardView } from './components/quoteCardStudio.js';
-import { initStickyNotes } from './components/stickyNotes.js?v=12';
+import { initStickyNotes } from './components/stickyNotes.js?v=20';
 import { esc, openModal, toast } from './config.js';
-import { iconSvg } from './icons.js?v=3';
+import { iconSvg } from './icons.js?v=20';
 import { checkBackendHealth, syncRemotePartners } from './services/api.js?v=3';
 import { autoSyncImportedFileIfEnabled, initOfflineEreaderAutoSync } from './services/ereaderSync.js?v=17';
 import { openShelfEntry } from './services/localReader.js?v=3';
 import { clearTopbarAddAction, goBack, recordRoute, triggerTopbarAddAction } from './services/navigation.js';
 import { applyCurrentAppearance, getState, localShelfFiles, registerLocalFile, restoreLocalShelf, SUPPORTED_LOCAL_EXTENSIONS } from './state.js?v=3';
-import { renderActivityView } from './views/activityView.js?v=3';
-import { renderProfileView, renderSettingsView } from './views/accountViews.js?v=19';
-import { renderBookstoreView } from './views/bookstoreView.js?v=19';
+import { renderActivityView } from './views/activityView.js?v=20';
+import { renderProfileView, renderSettingsView } from './views/accountViews.js?v=20';
+import { renderBookstoreView } from './views/bookstoreView.js?v=20';
 import { renderMusicLibrary } from './views/musicLibrary.js';
 import { renderCinemaView } from './views/cinemaView.js';
-import { renderCommunityView } from './views/communityView.js?v=19';
-import { renderFocusView } from './views/focusAndShelfView.js?v=12';
-import { renderAudiobookChaptersView, renderFilmDetailView, renderFreeLibraryView } from './views/freeLibraryView.js?v=17';
-import { renderHomeView } from './views/homeView.js?v=19';
+import { renderCommunityView } from './views/communityView.js?v=20';
+import { renderFocusView } from './views/focusAndShelfView.js?v=20';
+import { renderAudiobookChaptersView, renderFilmDetailView, renderFreeLibraryView } from './views/freeLibraryView.js?v=20';
+import { renderHomeView } from './views/homeView.js?v=22';
 import {
   renderCoinWalletView,
   renderCreatorStudioView,
   renderIndieOriginalView,
   renderProView,
   renderReferralsView,
-} from './views/proAndCreatorView.js?v=19';
-import { cleanupFeedsView, getFeedsContextLabel, renderFeedsView } from './views/feedsView.js?v=17';
-import { renderPodcastShowView, renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=3';
+} from './views/proAndCreatorView.js?v=20';
+import { cleanupFeedsView, getFeedsContextLabel, renderFeedsView } from './views/feedsView.js?v=20';
+import { renderPodcastShowView, renderPodcastsView, renderRadioView } from './views/mediaViews.js?v=20';
 import {
   renderAudiobooksShelf,
   renderBooksShelf,
   renderCollectionDetailView,
   renderCollectionsView,
   renderComicsShelf,
-  renderGlobalSearchModal,
   renderNotesView,
   renderSharedView,
-} from './views/shelvesView.js?v=19';
+} from './views/shelvesView.js?v=20';
 
 const DESTINATIONS = [
   { id: 'home', hash: '#/home', label: 'Library', icon: 'book' },
@@ -135,31 +135,32 @@ function renderChrome() {
     topbar.classList.toggle('library-topbar', activeId === 'home');
     if (activeId === 'home') {
       topbar.innerHTML = `
-        <div class="topbar-title-wrap"><span class="inkframe-wordmark">Inkframe</span></div>
-        <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library" title="Search">${iconSvg('search', 22)}</button>
-        <button type="button" class="btn btn-primary btn-sm topbar-add-btn" id="tb-import" aria-label="Add files" title="Add files">+ Add</button>
+        <div class="topbar-title-wrap"><span class="inkframe-wordmark"><span class="inkframe-mark">${iconSvg('book', 14)}</span>Inkframe</span></div>
+        <button type="button" class="topbar-search-pill" id="tb-search" aria-label="Search or jump (Ctrl+K)" title="Search (Ctrl+K)">
+          ${iconSvg('search', 15)}<span>Search</span><kbd>⌘K</kbd>
+        </button>
+        <button type="button" class="btn btn-primary btn-sm topbar-add-btn" id="tb-import" aria-label="Add files" title="Add files">${iconSvg('plus', 15)}<span>Add</span></button>
       `;
     } else if (route.customHeader) {
       topbar.innerHTML = '';
     } else if (route.topLevel) {
       topbar.innerHTML = `
         <div class="topbar-title-wrap"></div>
-        <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library" title="Search">${iconSvg('search', 22)}</button>
-        <a class="ink-icon-btn" href="#/settings" aria-label="Settings" title="Settings">${iconSvg('settings', 21)}</a>
+        <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library" title="Search (Ctrl+K)">${iconSvg('search', 19)}</button>
+        <a class="ink-icon-btn" href="#/settings" aria-label="Settings" title="Settings">${iconSvg('settings', 19)}</a>
       `;
     } else {
-      // Unified sub-screen header: History-aware Back + Category Title + Search + Consistent "+ Add" pill!
       topbar.innerHTML = `
-        <button type="button" class="ink-icon-btn surface" id="tb-back" aria-label="Go back">${iconSvg('back', 22)}</button>
+        <button type="button" class="ink-icon-btn surface" id="tb-back" aria-label="Go back">${iconSvg('back', 19)}</button>
         <div class="topbar-title-wrap">
           <h1 class="topbar-title" id="tb-title">${esc(route.title)}</h1>
         </div>
-        <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library" title="Search">${iconSvg('search', 21)}</button>
-        ${route.hasAdd ? `<button type="button" class="btn btn-primary btn-sm topbar-add-btn" id="tb-add" aria-label="Add to ${esc(route.title)}">+ Add</button>` : ''}
+        <button type="button" class="ink-icon-btn" id="tb-search" aria-label="Search library" title="Search (Ctrl+K)">${iconSvg('search', 19)}</button>
+        ${route.hasAdd ? `<button type="button" class="btn btn-primary btn-sm topbar-add-btn" id="tb-add" aria-label="Add to ${esc(route.title)}">${iconSvg('plus', 15)}<span>Add</span></button>` : ''}
       `;
     }
     topbar.querySelector('#tb-back')?.addEventListener('click', () => { goBack('#/home'); });
-    topbar.querySelector('#tb-search')?.addEventListener('click', renderGlobalSearchModal);
+    topbar.querySelector('#tb-search')?.addEventListener('click', () => openCommandPalette({ onImport: showImportSheet, onThemeChanged: renderChrome }));
     topbar.querySelector('#tb-import')?.addEventListener('click', showImportSheet);
     topbar.querySelector('#tb-add')?.addEventListener('click', () => {
       if (!triggerTopbarAddAction()) showImportSheet();
@@ -190,6 +191,9 @@ function navigate() {
   const root = document.getElementById('view-root');
   if (root) {
     ROUTES[activeId].render(root, params);
+    root.classList.remove('view-enter');
+    void root.offsetWidth;
+    root.classList.add('view-enter');
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 }
@@ -234,6 +238,24 @@ async function boot() {
 
   initPlayerBar();
   initStickyNotes(() => (activeId === 'feeds' ? getFeedsContextLabel() : (ROUTES[activeId]?.title || 'Library')));
+
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      openCommandPalette({ onImport: showImportSheet, onThemeChanged: renderChrome });
+      return;
+    }
+    if (e.key === 'Escape' && isCommandPaletteOpen()) {
+      closeCommandPalette();
+      return;
+    }
+    if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
+      e.preventDefault();
+      openCommandPalette({ onImport: showImportSheet, onThemeChanged: renderChrome });
+    }
+  });
 
   window.addEventListener('hashchange', navigate);
   navigate();
