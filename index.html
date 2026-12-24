@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Inkframe — Offline Reader &amp; Media Player</title>
+  <meta name="description" content="A private, offline-first, ad-free reader and media player for books, comics, audiobooks, music, videos, podcasts, and notes." />
+  <style>
+    :root { --bg:#fbf9f5; --surface:#f1eee8; --ink:#121214; --muted:#56534e; --rule:#dcd7ce; --accent:#121214; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#0d0c0b; --surface:#181614; --ink:#f8f4eb; --muted:#bbb3a9; --rule:#2e2a26; --accent:#e6c15c; }
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+    main { max-width:740px; margin:0 auto; padding:48px 20px 72px; }
+    .brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:19px; letter-spacing:-.02em; margin-bottom:28px; }
+    .mark { width:30px; height:30px; border-radius:8px; background:var(--ink); color:var(--bg); display:grid; place-items:center; font-size:14px; }
+    h1 { font-size:clamp(34px,6vw,48px); line-height:1.08; letter-spacing:-.035em; margin:0 0 14px; }
+    .lead { font-size:18px; color:var(--muted); margin:0 0 28px; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; margin:28px 0; }
+    .card { background:var(--surface); border:1px solid var(--rule); border-radius:16px; padding:18px; }
+    .card h2 { font-size:16px; margin:0 0 6px; letter-spacing:-.01em; }
+    .card p { font-size:14px; color:var(--muted); margin:0; }
+    nav { display:flex; flex-wrap:wrap; gap:10px; margin-top:28px; }
+    a.btn { display:inline-block; padding:11px 18px; border-radius:999px; text-decoration:none; font-weight:600; font-size:14px; border:1px solid var(--rule); color:var(--ink); background:var(--surface); }
+    a.btn.primary { background:var(--accent); color:var(--bg); border-color:transparent; }
+    footer { margin-top:48px; padding-top:20px; border-top:1px solid var(--rule); font-size:13px; color:var(--muted); display:flex; flex-wrap:wrap; gap:16px; }
+    footer a { color:var(--muted); text-decoration:none; }
+    footer a:hover { color:var(--ink); }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand"><span class="mark" aria-hidden="true">I</span><span>Inkframe</span></div>
+    <h1>A quiet, offline home for everything you read, listen to, and watch.</h1>
+    <p class="lead">Built for Android with zero accounts, zero ads, zero tracking, and zero cloud lock-in. Your library stays on your device.</p>
+
+    <nav>
+      <a class="btn primary" href="./privacy.html">Privacy Policy</a>
+      <a class="btn" href="./support.html">Maintenance &amp; Support</a>
+      <a class="btn" href="./terms.html">Terms &amp; Attributions</a>
+    </nav>
+
+    <div class="grid">
+      <div class="card">
+        <h2>Books &amp; Comics</h2>
+        <p>Read EPUB, PDF, CBZ, CBR, FB2, TXT, MD, RTF, HTML, and DOCX completely offline with bookmarks, highlights, and on-device narration.</p>
+      </div>
+      <div class="card">
+        <h2>Audio &amp; Cinema</h2>
+        <p>Enjoy offline audiobooks, music, and videos with background playback controls, sleep timer, and Picture-in-Picture.</p>
+      </div>
+      <div class="card">
+        <h2>Free Public Libraries</h2>
+        <p>Optional direct access to public-domain classics, audiobooks, open podcasts, RSS reading feeds, and free radio streams.</p>
+      </div>
+      <div class="card">
+        <h2>Notes &amp; Focus</h2>
+        <p>Capture quick thoughts with the floating Sticky Notes companion, organize collections, and focus with offline ambient soundscapes.</p>
+      </div>
+    </div>
+
+    <footer>
+      <span>&copy; 2026 Inkframe</span>
+      <a href="./privacy.html">Privacy Policy</a>
+      <a href="./support.html">Maintenance &amp; Support</a>
+      <a href="./terms.html">Terms</a>
+      <a href="https://github.com/omniscient2002/inkframe/issues">GitHub Issues</a>
+    </footer>
+  </main>
+</body>
+</html>

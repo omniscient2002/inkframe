@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Privacy Policy — Inkframe</title>
+  <meta name="description" content="Privacy Policy for Inkframe Offline Reader & Media Player (dev.inkframe.reader)." />
+  <style>
+    :root { --bg:#fbf9f5; --surface:#f1eee8; --ink:#121214; --muted:#56534e; --rule:#dcd7ce; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#0d0c0b; --surface:#181614; --ink:#f8f4eb; --muted:#bbb3a9; --rule:#2e2a26; }
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; font:15.5px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+    main { max-width:740px; margin:0 auto; padding:40px 20px 72px; }
+    a { color:var(--ink); }
+    .back { display:inline-block; font-size:14px; color:var(--muted); text-decoration:none; margin-bottom:20px; }
+    h1 { font-size:34px; letter-spacing:-.03em; margin:0 0 6px; }
+    .meta { font-size:13.5px; color:var(--muted); margin:0 0 28px; }
+    .summary { background:var(--surface); border:1px solid var(--rule); border-radius:16px; padding:18px; margin-bottom:28px; }
+    .summary strong { display:block; margin-bottom:6px; }
+    h2 { font-size:19px; letter-spacing:-.015em; margin:28px 0 8px; }
+    p, li { color:var(--muted); }
+    li strong { color:var(--ink); }
+    ul { padding-left:20px; }
+    footer { margin-top:44px; padding-top:18px; border-top:1px solid var(--rule); font-size:13px; color:var(--muted); display:flex; flex-wrap:wrap; gap:16px; }
+    footer a { color:var(--muted); text-decoration:none; }
+  </style>
+</head>
+<body>
+  <main>
+    <a class="back" href="./index.html">&larr; Inkframe Home</a>
+    <h1>Privacy Policy</h1>
+    <p class="meta">Effective date: December 24, 2026 &middot; App: Inkframe (<code>dev.inkframe.reader</code>)</p>
+
+    <div class="summary">
+      <strong>Short version</strong>
+      <p style="margin:0">Inkframe does not collect, store, sell, or share any personal data. There are no user accounts, no developer-operated cloud servers, no ads, no analytics, and no tracking SDKs.</p>
+    </div>
+
+    <h2>1. Information We Do Not Collect</h2>
+    <p>Inkframe is designed to operate completely offline. We do not collect:</p>
+    <ul>
+      <li>Names, email addresses, phone numbers, or login credentials</li>
+      <li>Reading history, books, comics, audio, video files, notes, highlights, or bookmarks</li>
+      <li>Device identifiers, advertising IDs, IP logs, or location data</li>
+      <li>Usage analytics, telemetry, or third-party crash reports</li>
+    </ul>
+
+    <h2>2. Local On-Device Storage</h2>
+    <p>Everything you import or create inside Inkframe — including media files, local profile display name/bio/avatar, collections, sticky notes, flashcards, focus sessions, reading progress, and theme preferences — is stored exclusively on your device inside Android app storage. Inkframe sets <code>allowBackup="false"</code> so your library is not automatically uploaded to third-party cloud backups without your action. You can export or delete your local data anytime under <strong>Settings &rarr; Storage &amp; backup</strong> and <strong>Settings &rarr; Privacy &amp; safety</strong>.</p>
+
+    <h2>3. Optional Third-Party Network Requests</h2>
+    <p>Core offline features never require an internet connection. Inkframe connects to external websites <strong>only when you explicitly tap a feature that fetches public content</strong>:</p>
+    <ul>
+      <li><strong>Free Public-Domain Library &amp; OPDS:</strong> Connects directly to Project Gutenberg / Gutendex, LibriVox, Standard Ebooks, and Internet Archive to browse or download public-domain works.</li>
+      <li><strong>RSS Feeds, Web Articles, Podcasts &amp; Radio:</strong> Connects directly to the feed, article, podcast, or radio stream URL you choose to add or play.</li>
+      <li><strong>Optional Dictionary / Translation:</strong> Sends only the selected word or phrase to Free Dictionary API / Wiktionary or MyMemory when you request a lookup.</li>
+      <li><strong>External Links:</strong> Tapping links on the Maintenance &amp; Support page, Privacy Policy, or Google Play listing opens your device's browser or app store directly.</li>
+    </ul>
+    <p>When you access those third-party services, their own privacy policies apply. Inkframe does not proxy those requests through any developer-owned server.</p>
+
+    <h2>4. Android Permissions Explained</h2>
+    <ul>
+      <li><strong>INTERNET:</strong> Used solely for the optional user-initiated public libraries, feeds, podcasts, radio streams, and dictionary lookups listed above.</li>
+      <li><strong>FOREGROUND_SERVICE &amp; FOREGROUND_SERVICE_MEDIA_PLAYBACK:</strong> Required by Android to keep audiobooks, music, podcasts, and radio playing smoothly with lock-screen and notification controls when the app is in the background.</li>
+      <li><strong>WAKE_LOCK:</strong> Prevents the device from interrupting active media playback while the screen is off.</li>
+    </ul>
+
+    <h2>5. Third-Party SDKs &amp; Ads</h2>
+    <p>Inkframe contains <strong>zero</strong> advertising SDKs, analytics libraries, attribution tools, or social login SDKs. Open-source components (<code>libarchive</code>, <code>sherpa-onnx</code>, and <code>AndroidX Media3</code>) run strictly locally on your device.</p>
+
+    <h2>6. Children's Privacy</h2>
+    <p>Because Inkframe collects no personal information from any user, it does not knowingly collect personal information from children under 13 (or the equivalent minimum age in your jurisdiction).</p>
+
+    <h2>7. Changes to This Policy</h2>
+    <p>If Inkframe's privacy practices ever change, this page will be updated with a new effective date before any corresponding app update is released.</p>
+
+    <h2>8. Contact</h2>
+    <p>Questions about this Privacy Policy can be submitted via GitHub Issues at <a href="https://github.com/omniscient2002/inkframe/issues">github.com/omniscient2002/inkframe/issues</a> or by email at <a href="mailto:likhith@inkframe.app">likhith@inkframe.app</a>.</p>
+
+    <footer>
+      <a href="./index.html">Home</a>
+      <a href="./support.html">Maintenance &amp; Support</a>
+      <a href="./terms.html">Terms &amp; Attributions</a>
+    </footer>
+  </main>
+</body>
+</html>
