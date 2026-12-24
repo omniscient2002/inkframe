@@ -157,7 +157,9 @@ internal class FocusStudioActivity : Activity() {
     private fun recordCompletedFocus(finishedMs: Long, nowMs: Long) {
         statsStore.recordCompletedSession(finishedMs)
         runCatching { journal.addTime(ActivityJournal.BOOK, nowMs, finishedMs) }
-        inkNotice("Focus session complete! Logged ${(finishedMs / 60_000L).coerceAtLeast(1)}m to your reading streak.", DialogPalette.Home, long = true)
+        val mins = (finishedMs / 60_000L).toInt().coerceAtLeast(1)
+        runCatching { InkRewardsEngine.recordEvent(this, "focus", (mins * 2 + 20).coerceAtLeast(30)) }
+        inkNotice("Focus session complete! Logged ${mins}m to your reading streak.", DialogPalette.Home, long = true)
     }
 
     private fun persistAndNotify() {
@@ -377,6 +379,9 @@ internal class FocusStudioActivity : Activity() {
                             getSharedPreferences("reader", Context.MODE_PRIVATE)
                                 .edit().putString("last-soundscape", preset.name).apply()
                             AmbientSoundscapeEngine.start(this@FocusStudioActivity, preset)
+                            if (state.running) {
+                                runCatching { InkRewardsEngine.recordEvent(this@FocusStudioActivity, "focus_ambience", 15) }
+                            }
                         }
                         syncUi()
                     }
@@ -435,6 +440,9 @@ internal class FocusStudioActivity : Activity() {
         } else {
             state = FocusTimerEngine.start(state)
             endAtMs = System.currentTimeMillis() + state.remainingMs
+            if (AmbientSoundscapeEngine.activePreset != null) {
+                runCatching { InkRewardsEngine.recordEvent(this, "focus_ambience", 15) }
+            }
             handler.removeCallbacks(ticker)
             handler.postDelayed(ticker, 200L)
         }

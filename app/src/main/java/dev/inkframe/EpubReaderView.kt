@@ -729,14 +729,16 @@ internal class EpubReaderView(
                 }
             }
         }
-        val srvTag = when (serverCfg.mode) {
-            "gemini" -> "Gemini Native TTS (${serverCfg.voice})"
-            "openai" -> "AI Server (${serverCfg.model})"
-            else -> "Not configured"
-        }
-        val srvMark = if (narrator.engine == NarratorEngine.AI_SERVER) "✓ " else ""
-        entries += "${srvMark}☁️ AI Audiobook Server (Orpheus / Chatterbox / Gemini) · $srvTag" to {
-            openAiServerDialog()
+        if (!AppEdition.isPlayStore) {
+            val srvTag = when (serverCfg.mode) {
+                "gemini" -> "Gemini Native TTS (${serverCfg.voice})"
+                "openai" -> "AI Server (${serverCfg.model})"
+                else -> "Not configured"
+            }
+            val srvMark = if (narrator.engine == NarratorEngine.AI_SERVER) "✓ " else ""
+            entries += "${srvMark}☁️ AI Audiobook Server (Orpheus / Chatterbox / Gemini) · $srvTag" to {
+                openAiServerDialog()
+            }
         }
         val sysMark = if (narrator.engine == NarratorEngine.SYSTEM) "✓ " else ""
         entries += "${sysMark}Device Neural Voice (Android System)" to {

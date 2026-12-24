@@ -233,7 +233,11 @@ internal object InkFrameWrapped {
             textSize = 30f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
-        canvas.drawText("inkframe.dev · Offline Library + Social Community", pad, 1264f, tagPaint)
+        canvas.drawText(
+            if (AppEdition.showCommunity) "inkframe.dev · Offline Library + Social Community"
+            else "Inkframe · Private Offline Library",
+            pad, 1264f, tagPaint,
+        )
 
         return bmp
     }
@@ -250,7 +254,7 @@ internal object InkFrameWrapped {
             orientation = LinearLayout.VERTICAL
             setPadding(activity.dp(16), activity.dp(12), activity.dp(16), activity.dp(8))
             addView(preview, LinearLayout.LayoutParams(-1, -2))
-            val site = activity.connectedCommunity()
+            val site = if (AppEdition.showCommunity) activity.connectedCommunity() else null
             if (site != null) {
                 val postBtn = activity.homeText("Post to Community Feed", 14f, CommunityStyle.onAccent, "sans-serif-medium").apply {
                     gravity = Gravity.CENTER

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#151719" id="theme-color-meta" />
+  <meta name="description" content="Inkframe Offline Edition — Private, ad-free reading, listening & watching with zero accounts, zero servers, and free public-domain libraries." />
+  <title>Inkframe — Offline Reader &amp; Media Player</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23121212'/%3E%3Crect x='17' y='15' width='30' height='34' rx='4' fill='none' stroke='%23d4af37' stroke-width='4'/%3E%3Cpath d='M24 25h16M24 33h16M24 41h10' stroke='%23f8f4eb' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles/app.css?v=28" />
+</head>
+<body>
+  <div id="app" class="ink-shell">
+    <header class="ink-topbar" id="ink-topbar"></header>
+    <main id="view-root" class="ink-viewport" tabindex="-1">
+      <div class="loading-shell">Loading Inkframe…</div>
+    </main>
+    <nav class="ink-bottombar" id="ink-bottombar" aria-label="Primary destinations"></nav>
+  </div>
+
+  <div id="player-bar" class="player-bar hidden" role="region" aria-label="Audio player"></div>
+
+  <button type="button" id="sticky-fab" class="sticky-fab cute-note-orb" aria-label="Quick Sticky Notes" title="Quick Sticky Notes (drag to snap to edge)">
+    <svg class="cute-note-svg" viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">
+      <path class="cute-note-body" d="M13 11h16.5L36 17.5V34a4 4 0 0 1-4 4H16a4 4 0 0 1-4-4V15a4 4 0 0 1 1-4Z" />
+      <path class="cute-note-fold" d="M29.5 11v5a1.5 1.5 0 0 0 1.5 1.5h5Z" />
+      <ellipse class="cute-cheek" cx="17.8" cy="27.2" rx="2.1" ry="1.2" />
+      <ellipse class="cute-cheek" cx="30.2" cy="27.2" rx="2.1" ry="1.2" />
+      <g class="cute-eyes-open">
+        <ellipse class="cute-eye" cx="19.6" cy="24.2" rx="1.75" ry="2.25" />
+        <ellipse class="cute-eye" cx="28.4" cy="24.2" rx="1.75" ry="2.25" />
+      </g>
+      <g class="cute-eyes-happy">
+        <path class="cute-eye-arc" d="M17.2 25.0 Q19.6 22.0 22.0 25.0" />
+        <path class="cute-eye-arc" d="M26.0 25.0 Q28.4 22.0 30.8 25.0" />
+      </g>
+    </svg>
+  </button>
+
+  <div id="modal-root" class="modal-root hidden" role="dialog" aria-modal="true"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+  <input type="file" id="global-import-input" multiple accept=".epub,.cbz,.cbr,.zip,.pdf,.txt,.md,.markdown,.html,.htm,.fb2,.rtf,.docx,.mobi,.azw3,.mp3,.m4a,.m4b,.ogg,.wav,.flac,.mp4,.webm,.mkv,.mov,.avi" hidden />
+  <input type="file" id="global-folder-input" webkitdirectory multiple hidden />
+
+  <script>window.__INKFRAME_PLAYSTORE__ = true;</script>
+  <script type="module" src="/src/app.js?v=27"></script>
+</body>
+</html>

@@ -54,6 +54,13 @@ internal object CommunityLinks {
 
     fun clubEndpoint(server: URI): URI = route(server, "inkframe/clubs")
 
+    fun clubInvite(server: URI): URI = route(server, "inkframe/clubs/invite")
+    fun clubJoinCode(server: URI): URI = route(server, "inkframe/clubs/join-code")
+    fun clubInvites(server: URI): URI = route(server, "inkframe/clubs/invites")
+    fun clubInviteRespond(server: URI): URI = route(server, "inkframe/clubs/invites/respond")
+    fun challengeCreate(server: URI): URI = route(server, "inkframe/challenges/create")
+    fun postDelete(server: URI): URI = route(server, "inkframe/posts/delete")
+
     fun clubMembers(server: URI): URI = route(server, "inkframe/clubs/members")
 
     fun clubPosts(server: URI): URI = route(server, "inkframe/clubs/posts")
@@ -82,7 +89,28 @@ internal object CommunityLinks {
     fun emoji(server: URI): URI = route(server, "inkframe/emoji")
     fun poll(server: URI): URI = route(server, "inkframe/poll")
     fun buddyRead(server: URI): URI = route(server, "inkframe/buddy-read")
+    fun challenges(server: URI): URI = route(server, "inkframe/challenges")
+    fun challengeJoin(server: URI): URI = route(server, "inkframe/challenges/join")
+    fun challengeCheckIn(server: URI): URI = route(server, "inkframe/challenges/checkin")
+    fun promptAnswer(server: URI): URI = route(server, "inkframe/prompt/answer")
+    fun leaderboardSync(server: URI): URI = route(server, "inkframe/leaderboard/sync")
+    fun profileAvatar(server: URI): URI = route(server, "inkframe/profile/avatar")
+    fun profileMe(server: URI): URI = route(server, "inkframe/profile/me")
+    fun clubAvatar(server: URI): URI = route(server, "inkframe/clubs/avatar")
+    fun messages(server: URI): URI = route(server, "inkframe/messages")
+    fun messageThread(server: URI): URI = route(server, "inkframe/messages/thread")
+    fun messageSend(server: URI): URI = route(server, "inkframe/messages/send")
+    fun authLogin(server: URI): URI = route(server, "inkframe/auth/login")
+    fun authSignup(server: URI): URI = route(server, "inkframe/auth/signup")
+    fun authSso(server: URI): URI = route(server, "inkframe/auth/sso")
+    fun authLogout(server: URI): URI = route(server, "inkframe/auth/logout")
     fun syncProgress(server: URI): URI = route(server, "inkframe/sync/progress")
+    fun ereaderStatus(server: URI): URI = route(server, "inkframe/ereader/status")
+    fun ereaderConfig(server: URI): URI = route(server, "inkframe/ereader/config")
+    fun ereaderQueue(server: URI): URI = route(server, "inkframe/ereader/queue")
+    fun ereaderUpload(server: URI): URI = route(server, "inkframe/ereader/upload")
+    fun ereaderRemove(server: URI): URI = route(server, "inkframe/ereader/remove")
+    fun ereaderClear(server: URI): URI = route(server, "inkframe/ereader/clear")
 
     fun reports(server: URI): URI = route(server, "inkframe/reports")
 
@@ -96,7 +124,7 @@ internal object CommunityLinks {
         return URI(endpoint + (if ('?' in endpoint) "&" else "?") + "id=$postId&file=$fileId")
     }
 
-    private fun route(server: URI, route: String): URI {
+    internal fun route(server: URI, route: String): URI {
         val base = server.toASCIIString().trimEnd('/')
         return URI(if (server.path.trimEnd('/').endsWith("/index.php")) {
             "$base?r=${route.replace("/", "%2F")}"
@@ -239,7 +267,7 @@ internal class CommunityView(
             openWebDirectory = { activity.openCommunity(CommunityLinks.directory(site), web = true) },
             openWebFeed = { activity.openCommunity(site, web = true) },
             openWebPeople = { activity.openCommunity(CommunityLinks.people(site), web = true) },
-            reconnect = { configure(site) },
+            reconnect = null,
             onUnreadCountChanged = { count ->
                 unreadBadge.visibility = if (count > 0) View.VISIBLE else View.GONE
                 unreadBadge.text = if (count > 99) "99+" else count.toString()
@@ -323,8 +351,6 @@ internal class CommunityView(
             isAccessibilityHeading = true
         }, LinearLayout.LayoutParams(0, -2, 1f))
         if (site != null) {
-            header.addView(action("Settings", outlined = true) { configure(site) },
-                LinearLayout.LayoutParams(-2, activity.dp(48)))
             header.addView(action("Done", outlined = true) { backWithinCommunity() },
                 LinearLayout.LayoutParams(-2, activity.dp(48)))
         }
@@ -338,7 +364,7 @@ internal class CommunityView(
                 isSelected = name == selected
                 isFocusable = true
                 val active = name == selected
-                if (ReaderStyle.preset == ColorPreset.COLOR_BLOCK || ReaderStyle.preset == ColorPreset.COLLECTORS) {
+                if (ReaderStyle.preset.solidHomeTiles) {
                     if (active) setTextColor(HomeStyle.onAccent)
                     background = activity.pressable(if (active) HomeStyle.accent else HomeStyle.surface, 28)
                 } else {
@@ -359,34 +385,8 @@ internal class CommunityView(
             communityCard(
                 if (selected == "Clubs") "Find your club" else "Follow your community",
                 "Join reading clubs, follow readers, and share posts.",
-                "Connect community",
-            ) { configure(null) }
-            val localBtn = action("Connect local community", outlined = true) {
-                connectSite(CommunityLinks.site("http://127.0.0.1:18766"))
-            }
-            content.addView(localBtn, LinearLayout.LayoutParams(-1, activity.dp(48)).apply { topMargin = activity.dp(10) })
-            Thread({
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-                val online = runCatching {
-                    val conn = (java.net.URL("http://127.0.0.1:18766/health").openConnection() as java.net.HttpURLConnection).apply {
-                        connectTimeout = 600
-                        readTimeout = 600
-                    }
-                    try { conn.responseCode == 200 } finally { conn.disconnect() }
-                }.getOrDefault(false)
-                if (online) {
-                    activity.runOnUiThread {
-                        if (!activity.isDestroyed && localBtn.isAttachedToWindow) {
-                            localBtn.text = "● Local community (online)"
-                        }
-                    }
-                }
-            }, "InkframeCommProbe").apply { isDaemon = true }.start()
-            if (store.contains("site") &&
-                CommunityLinks.configuredSite(null, activity.getString(R.string.inkframe_community_origin)) != null) {
-                content.addView(action("Use default community", outlined = true, run = ::restoreDefaultCommunity),
-                    LayoutParams(-1, activity.dp(48)))
-            }
+                "Try again",
+            ) { render() }
             return
         }
         if (selected == "Following") {
@@ -442,7 +442,7 @@ internal class CommunityView(
     }
 
     private fun communityCard(title: String, detail: String, button: String, open: () -> Unit) {
-        val fill = if (ReaderStyle.preset == ColorPreset.COLOR_BLOCK) 0xffffdc54.toInt() else HomeStyle.surface
+        val fill = HomeStyle.surface
         val ink = readableOn(fill)
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL

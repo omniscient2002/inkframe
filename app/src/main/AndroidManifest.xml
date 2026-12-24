@@ -31,6 +31,7 @@
         <activity android:name=".PodcastLibraryActivity" android:exported="false" />
         <activity android:name=".FreeAudiobooksActivity" android:exported="false" />
         <activity android:name=".FreeLibraryActivity" android:exported="false" />
+        <activity android:name=".SupportActivity" android:exported="false" />
         <activity android:name=".BookstoreActivity" android:exported="false" />
         <activity android:name=".FeedReaderActivity" android:exported="false" />
         <activity android:name=".NotesHubActivity" android:exported="false" />

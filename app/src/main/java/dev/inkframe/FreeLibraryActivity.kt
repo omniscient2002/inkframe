@@ -144,13 +144,15 @@ internal class FreeLibraryActivity : Activity() {
             titleCol.addView(text("Books · Comics · Audiobooks", 12f, HomeStyle.muted))
             addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f))
 
-            addView(text("Store ›", 12f, HomeStyle.accent, "sans-serif-medium").apply {
-                setPadding(dp(11), dp(6), dp(11), dp(6))
-                background = pressable(HomeStyle.surface, 12)
-                setOnClickListener {
-                    startActivity(Intent(this@FreeLibraryActivity, BookstoreActivity::class.java))
-                }
-            })
+            if (AppEdition.showBookstore) {
+                addView(text("Store ›", 12f, HomeStyle.accent, "sans-serif-medium").apply {
+                    setPadding(dp(11), dp(6), dp(11), dp(6))
+                    background = pressable(HomeStyle.surface, 12)
+                    setOnClickListener {
+                        startActivity(Intent(this@FreeLibraryActivity, BookstoreActivity::class.java))
+                    }
+                })
+            }
         }
         root.addView(header)
 
@@ -705,7 +707,24 @@ internal class FreeLibraryActivity : Activity() {
                     cancelled = downloadCancel,
                 )
             }.onSuccess { entry ->
-                finishDownloadSuccess(entry, book.title, "Read now", "Saved to your Books shelf for offline reading.")
+                EreaderSync.autoDeliverRemoteBook(
+                    context = applicationContext,
+                    title = book.title,
+                    author = book.author,
+                    sourceUrl = book.epubUrl,
+                    coverUrl = book.coverUrl,
+                    format = "epub",
+                    description = book.description,
+                    genre = book.genre,
+                    externalId = book.id,
+                    sizeBytes = book.sizeBytes,
+                )
+                val syncedNote = if (EreaderSync.isAutoSendEnabled(applicationContext)) {
+                    "Saved to your Books shelf & queued for your eReaders (Kobo Clara BW · OPDS · Inbox)."
+                } else {
+                    "Saved to your Books shelf for offline reading."
+                }
+                finishDownloadSuccess(entry, book.title, "Read now", syncedNote)
             }.onFailure(::finishDownloadFailure)
         }
     }
@@ -731,7 +750,13 @@ internal class FreeLibraryActivity : Activity() {
                     cancelled = downloadCancel,
                 )
             }.onSuccess { entry ->
-                finishDownloadSuccess(entry, comic.title, "Read now", "Saved to your Comics shelf for offline reading.")
+                EreaderSync.autoDeliverLocalBook(applicationContext, java.io.File(filesDir, entry.id), comic.title, comic.creator)
+                val syncedNote = if (EreaderSync.isAutoSendEnabled(applicationContext)) {
+                    "Saved to your Comics shelf & queued for your eReaders."
+                } else {
+                    "Saved to your Comics shelf for offline reading."
+                }
+                finishDownloadSuccess(entry, comic.title, "Read now", syncedNote)
             }.onFailure(::finishDownloadFailure)
         }
     }

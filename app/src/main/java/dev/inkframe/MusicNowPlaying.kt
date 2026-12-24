@@ -138,12 +138,10 @@ internal class MusicNowPlaying(
     }.apply { background = context.pressable(MusicColors.accent, 40) }
     private val previous = context.musicTransportButton(android.R.drawable.ic_media_previous, "Previous track") {
         player?.seekToPrevious()
-    }.apply { background = context.pressable(
-        if (ReaderStyle.preset == ColorPreset.COLLECTORS) MusicColors.surface else Color.TRANSPARENT, 28) }
+    }.apply { background = context.pressable(Color.TRANSPARENT, 28) }
     private val next = context.musicTransportButton(android.R.drawable.ic_media_next, "Next track") {
         player?.seekToNextMediaItem()
-    }.apply { background = context.pressable(
-        if (ReaderStyle.preset == ColorPreset.COLLECTORS) MusicColors.surface else Color.TRANSPARENT, 28) }
+    }.apply { background = context.pressable(Color.TRANSPARENT, 28) }
     private val locate = context.musicButton("Locate file", locateTrack).apply { visibility = View.GONE }
     private val favorite = context.musicIconButton(InkIcon.HEART, "Save to favorites", toggleFavorite).apply {
         background = context.pressable(Color.TRANSPARENT, 12)

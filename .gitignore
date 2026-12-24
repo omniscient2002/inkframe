@@ -8,3 +8,10 @@ local.properties
 community/stage.secrets.env
 *.apk
 .DS_Store
+community/dev-server/data/
+inkframe_auth_store.json
+inkframe_auth_store.json.tmp
+keystore.properties
+*.jks
+*.keystore
+*.aab

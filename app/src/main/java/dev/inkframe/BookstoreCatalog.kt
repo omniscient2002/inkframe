@@ -37,6 +37,7 @@ internal data class AffiliatePartnerConfig(
     val playBooksPartnerToken: String = "",
     val koboAffiliateCode: String = "",
     val driveThruAffiliateId: String = "",
+    val bookshopAffiliateId: String = "",
     val region: String = defaultRegionCode(),
 ) {
     val configuredCount: Int
@@ -47,6 +48,7 @@ internal data class AffiliatePartnerConfig(
             playBooksPartnerToken,
             koboAffiliateCode,
             driveThruAffiliateId,
+            bookshopAffiliateId,
         ).count(String::isNotBlank)
 
     companion object {
@@ -64,6 +66,7 @@ internal data class AffiliatePartnerConfig(
                 playBooksPartnerToken = p.getString("playbooks_token", "").orEmpty().trim(),
                 koboAffiliateCode = p.getString("kobo_code", "").orEmpty().trim(),
                 driveThruAffiliateId = p.getString("drivethru_id", "").orEmpty().trim(),
+                bookshopAffiliateId = p.getString("bookshop_id", "").orEmpty().trim(),
                 region = p.getString("region", defaultRegionCode()).orEmpty().ifBlank { defaultRegionCode() },
             )
         }
@@ -76,6 +79,7 @@ internal data class AffiliatePartnerConfig(
                 .putString("playbooks_token", config.playBooksPartnerToken.trim())
                 .putString("kobo_code", config.koboAffiliateCode.trim())
                 .putString("drivethru_id", config.driveThruAffiliateId.trim())
+                .putString("bookshop_id", config.bookshopAffiliateId.trim())
                 .putString("region", config.region.trim().uppercase(Locale.ROOT).ifBlank { "US" })
                 .apply()
         }
@@ -498,6 +502,16 @@ internal object BookstoreCatalog {
             }
         }
 
+        val cleanIsbn = item.isbn.replace(Regex("[^0-9Xx]"), "")
+        val bookshopUrl = when {
+            config.bookshopAffiliateId.isNotBlank() && cleanIsbn.length == 13 ->
+                "https://bookshop.org/a/${URLEncoder.encode(config.bookshopAffiliateId, "UTF-8")}/$cleanIsbn"
+            config.bookshopAffiliateId.isNotBlank() ->
+                "https://bookshop.org/a/${URLEncoder.encode(config.bookshopAffiliateId, "UTF-8")}?keywords=$encQuery"
+            else ->
+                "https://bookshop.org/beta-search?keywords=$encQuery"
+        }
+
         val offers = mutableListOf<StorePurchaseOffer>()
         when (item.format) {
             StoreFormat.AUDIOBOOK -> {
@@ -550,6 +564,13 @@ internal object BookstoreCatalog {
             }
             StoreFormat.BOOK -> {
                 offers += StorePurchaseOffer(
+                    partnerId = "bookshop_ebooks",
+                    partnerName = "Bookshop.org eBooks (10% Indie Partner)",
+                    subtitle = "Supports indie bookstores · Readium LCP digital edition",
+                    url = bookshopUrl,
+                    estimatedCommissionLabel = "10%",
+                )
+                offers += StorePurchaseOffer(
                     partnerId = "play_books",
                     partnerName = "Google Play Books (eBook)",
                     subtitle = "Instant digital eBook edition on Android",
@@ -590,6 +611,7 @@ internal object BookstoreCatalog {
             amazonInTag = pick("amazonInTag", current.amazonInTag),
             amazonUsTag = pick("amazonUsTag", current.amazonUsTag),
             driveThruAffiliateId = pick("driveThruAffiliateId", current.driveThruAffiliateId),
+            bookshopAffiliateId = pick("bookshopAffiliateId", current.bookshopAffiliateId),
         )
     }
 
@@ -883,7 +905,7 @@ internal object BookstoreCatalog {
 
     fun loadReferralStats(context: Context): StoreReferralStats {
         val p = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
-        val partners = listOf("librofm", "play_books", "kobo", "drivethru", "amazon_in", "amazon_us")
+        val partners = listOf("bookshop_ebooks", "librofm", "play_books", "kobo", "drivethru", "amazon_in", "amazon_us")
         val map = linkedMapOf<String, Int>()
         partners.forEach { id ->
             val count = p.getInt("ref_partner:$id", 0)

@@ -25,9 +25,9 @@ class ThemeContrastAuditTest {
         return (hi + 0.05) / (lo + 0.05)
     }
 
-    @Test fun all18ThemesHaveAccurateDarkShellClassificationAndStrongAccentContrast() {
-        assertEquals(18, ColorPreset.entries.size)
-        assertEquals(18, ColorPreset.entries.map { it.label }.toSet().size)
+    @Test fun allThemesHaveAccurateDarkShellClassificationAndStrongAccentContrast() {
+        assertEquals(5, ColorPreset.entries.size)
+        assertEquals(5, ColorPreset.entries.map { it.label }.toSet().size)
 
         for (preset in ColorPreset.entries) {
             val shellLum = relLuminance(preset.shell)
@@ -40,13 +40,13 @@ class ThemeContrastAuditTest {
             val shellAccentContrast = contrast(preset.shellAccent, preset.shell)
             assertTrue(
                 "${preset.name} shellAccent contrast against shell too low: $shellAccentContrast",
-                shellAccentContrast >= 3.5,
+                shellAccentContrast >= if (preset.hasDesignedTiles) 4.5 else 3.5,
             )
 
             val playerAccentContrast = contrast(preset.playerAccent, preset.player)
             assertTrue(
                 "${preset.name} playerAccent contrast against player too low: $playerAccentContrast",
-                playerAccentContrast >= 4.0,
+                playerAccentContrast >= if (preset.hasDesignedTiles) 4.5 else 4.0,
             )
 
             assertEquals("${preset.name} must have 7 category colors", 7, preset.categoryColors.size)

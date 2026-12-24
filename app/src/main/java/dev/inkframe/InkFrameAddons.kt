@@ -60,13 +60,15 @@ internal object InkFrameAddons {
             }
         }.getOrDefault(emptyList())
 
-        val defaults = defaultCatalog.map { base ->
-            base.copy(
-                enabled = prefs.getBoolean("enabled:${base.id}", false),
-                endpoint = prefs.getString("endpoint:${base.id}", "") ?: "",
-            )
-        }
-        return defaults + custom
+        val defaults = defaultCatalog
+            .filter { !AppEdition.isPlayStore || it.id == "kavita" || it.id == "podcasts_rss" }
+            .map { base ->
+                base.copy(
+                    enabled = prefs.getBoolean("enabled:${base.id}", false),
+                    endpoint = if (AppEdition.isPlayStore && base.id == "kavita") "" else prefs.getString("endpoint:${base.id}", "") ?: "",
+                )
+            }
+        return if (AppEdition.isPlayStore) defaults else defaults + custom
     }
 
     fun saveState(context: Context, addon: InkAddon, auth: String? = null) {
@@ -117,7 +119,11 @@ internal object InkFrameAddons {
         OpdsCatalogBrowser.publicPresets.forEach { preset ->
             entries += Triple("${preset.name} — ${preset.subtitle}", preset.url, null)
         }
-        val labels = entries.map { it.first } + "Configure personal OPDS server URL…"
+        val labels = if (AppEdition.isPlayStore) {
+            entries.map { it.first }
+        } else {
+            entries.map { it.first } + "Configure personal OPDS server URL…"
+        }
         AlertDialog.Builder(activity)
             .setTitle("OPDS Book & Comic Catalogs")
             .setItems(labels.toTypedArray()) { _, which ->
@@ -155,7 +161,10 @@ internal object InkFrameAddons {
                     background = activity.surface(CommunityStyle.surfaceAlt, 12, CommunityStyle.accent)
                     addView(LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL
-                        addView(activity.homeText("🌐 Read-It-Later Web Article → EPUB", 14f, CommunityStyle.accent, "sans-serif-medium"))
+                        addView(activity.homeText(
+                            if (AppEdition.isPlayStore) "Read-It-Later Web Article → EPUB" else "🌐 Read-It-Later Web Article → EPUB",
+                            14f, CommunityStyle.accent, "sans-serif-medium",
+                        ))
                         addView(activity.homeText("Readability extractor · share from browser or paste URL", 12f, CommunityStyle.muted))
                     }, LinearLayout.LayoutParams(0, -2, 1f))
                     addView(activity.homeText("Import ›", 13f, CommunityStyle.accent, "sans-serif-medium"))
@@ -171,8 +180,15 @@ internal object InkFrameAddons {
                 background = activity.surface(CommunityStyle.surfaceAlt, 12, CommunityStyle.accent)
                 addView(LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
-                    addView(activity.homeText("📚 Browse OPDS Catalogs", 14f, CommunityStyle.accent, "sans-serif-medium"))
-                    addView(activity.homeText("Standard Ebooks · Gutenberg · Calibre · Kavita · Komga", 12f, CommunityStyle.muted))
+                    addView(activity.homeText(
+                        if (AppEdition.isPlayStore) "Browse OPDS Catalogs" else "📚 Browse OPDS Catalogs",
+                        14f, CommunityStyle.accent, "sans-serif-medium",
+                    ))
+                    addView(activity.homeText(
+                        if (AppEdition.isPlayStore) "Standard Ebooks · Project Gutenberg"
+                        else "Standard Ebooks · Gutenberg · Calibre · Kavita · Komga",
+                        12f, CommunityStyle.muted,
+                    ))
                 }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(activity.homeText("Browse ›", 13f, CommunityStyle.accent, "sans-serif-medium"))
                 setOnClickListener { openOpdsPicker(activity) { onLibraryChanged?.invoke() } }
@@ -246,14 +262,16 @@ internal object InkFrameAddons {
             setPadding(activity.dp(16), activity.dp(8), activity.dp(16), activity.dp(8))
             addView(listBox)
         }
-        AlertDialog.Builder(activity)
+        val builder = AlertDialog.Builder(activity)
             .setTitle("InkFrame Addon Hub")
             .setView(root)
-            .setNeutralButton("Install Manifest URL") { _, _ ->
+            .setPositiveButton("Done", null)
+        if (!AppEdition.isPlayStore) {
+            builder.setNeutralButton("Install Manifest URL") { _, _ ->
                 promptManifestInstall(activity) { render() }
             }
-            .setPositiveButton("Done", null)
-            .inkShow(DialogPalette.Home)
+        }
+        builder.inkShow(DialogPalette.Home)
     }
 
     private fun configureAddon(activity: Activity, addon: InkAddon, onSaved: () -> Unit) {

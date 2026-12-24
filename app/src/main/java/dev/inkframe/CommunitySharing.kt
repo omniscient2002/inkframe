@@ -10,7 +10,7 @@ import java.net.URI
 
 internal fun Context.connectedCommunity(): URI? =
     CommunityLinks.configuredSite(
-        getSharedPreferences("community", Context.MODE_PRIVATE).getString("site", null),
+        null,
         getString(R.string.inkframe_community_origin),
     )
 

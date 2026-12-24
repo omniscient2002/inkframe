@@ -33,10 +33,12 @@ import android.view.animation.DecelerateInterpolator
 import dev.inkframe.ReaderStyle.dp
 import dev.inkframe.ReaderStyle.inkTrack
 import dev.inkframe.ReaderStyle.pressable
+import dev.inkframe.ReaderStyle.rippleForeground
 import dev.inkframe.ReaderStyle.surface
 import dev.inkframe.ReaderStyle.text
 import android.widget.TextView
 import java.io.File
+import java.net.URI
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -62,9 +64,10 @@ class ReaderActivity : Activity() {
     private var destination = Destination.Library
     private val journalVisible get() = destination == Destination.Activity
     private val profileVisible get() = destination == Destination.Profile
-    private lateinit var communityView: CommunityView
+    private var communityView: CommunityView? = null
     private val communityAttachments = CommunityAttachmentSaver(this)
     private lateinit var profileView: ProfileView
+    private var authGateView: AuthGateView? = null
     private var welcome: ScrollView? = null
     private var librarySearch: LibrarySearchView? = null
     private lateinit var destinationDivider: View
@@ -126,8 +129,11 @@ class ReaderActivity : Activity() {
     private lateinit var root: FrameLayout
     private var stickyNotesFab: View? = null
     private lateinit var libraryWordmark: TextView
+    private lateinit var libraryBrandMark: ImageView
     private lateinit var categoryBack: View
     private lateinit var librarySearchAction: View
+    private lateinit var librarySearchIcon: ImageView
+    private lateinit var librarySearchLabel: TextView
     private lateinit var libraryHome: LibraryHomeView
     private var homeLoad: java.util.concurrent.Future<*>? = null
     private var homeGeneration = 0
@@ -136,6 +142,8 @@ class ReaderActivity : Activity() {
     private lateinit var emptyDetail: TextView
     private lateinit var emptyImport: TextView
     private lateinit var importAction: View
+    private lateinit var importActionIcon: ImageView
+    private lateinit var importActionLabel: TextView
     private var librarySection = "home"
     private val audioShelf get() = librarySection == "audio"
     private val bookShelf get() = librarySection == "books"
@@ -240,8 +248,10 @@ class ReaderActivity : Activity() {
         }
         libraryHost.addView(profileView, 0, LinearLayout.LayoutParams(-1, 0, 1f))
         communityAttachments.restore(savedInstanceState)
-        communityView = CommunityView(this, communityAttachments::chooseDestination).apply { visibility = View.GONE }
-        libraryHost.addView(communityView, 0, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (AppEdition.showCommunity) {
+            communityView = CommunityView(this, communityAttachments::chooseDestination).apply { visibility = View.GONE }
+            libraryHost.addView(communityView, 0, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
         refreshDestinationBar()
         status = text("", 15f).apply {
             gravity = Gravity.CENTER
@@ -264,7 +274,7 @@ class ReaderActivity : Activity() {
                     else -> "Library"
                 }
             },
-            bottomOffsetDp = 82,
+            bottomOffsetDp = 104,
         )
         setContentView(root)
         if (Build.VERSION.SDK_INT >= 29) root.isForceDarkAllowed = false
@@ -273,13 +283,15 @@ class ReaderActivity : Activity() {
         showStatus(null)
         shelf.migrate()
         refreshShelf()
+        if (AppEdition.showAuthGate && AuthSessionStore(this).load() == null) showAuthGate()
+        if (AppEdition.showCloudSync) EreaderSync.syncAllOfflineShelfBooks(applicationContext)
         if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             handleSharedArticleIntent(intent)
         } else if (intent.action == AudioPlaybackService.OPEN_AUDIO) {
             openNotificationAudiobook(intent)
         } else if (savedInstanceState?.containsKey("library_query") == true) {
             openLibrarySearch(savedInstanceState.getString("library_query").orEmpty(), savedInstanceState.getString("library_search_filter"), focus = false)
-        } else if (savedInstanceState?.getBoolean("community_visible") == true) {
+        } else if (savedInstanceState?.getBoolean("community_visible") == true && AppEdition.showCommunity) {
             openDestination(Destination.Community)
         } else if (savedInstanceState?.getBoolean("journal_visible") == true) {
             openJournal()
@@ -289,7 +301,7 @@ class ReaderActivity : Activity() {
             openSettings()
             if (savedInstanceState.getBoolean("storage_visible")) openStorage()
             if (savedInstanceState.getBoolean("privacy_visible")) openPrivacy()
-        } else if (intent.action != ComicLauncher.RESUME &&
+        } else if (!AppEdition.isPlayStore && intent.action != ComicLauncher.RESUME &&
             !prefs.getBoolean("welcome-seen", false) && shelf.entries().isEmpty()
         ) {
             showWelcome()
@@ -342,7 +354,7 @@ class ReaderActivity : Activity() {
 
     private fun buildLibrary(root: FrameLayout) {
         library = ScrollView(this).apply {
-            setBackgroundColor(ReaderStyle.PAPER)
+            setBackgroundColor(HomeStyle.background)
             isFillViewport = true
             isVerticalScrollBarEnabled = false
             setOnScrollChangeListener { _, _, _, _, _ -> shelfCovers.loadVisible() }
@@ -354,7 +366,7 @@ class ReaderActivity : Activity() {
         library.addView(column)
         libraryHost = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(ReaderStyle.PAPER)
+            setBackgroundColor(HomeStyle.background)
         }
         libraryHost.addView(library, LinearLayout.LayoutParams(-1, 0, 1f))
         miniPlayer = ShelfMiniPlayer(this, shelfCovers,
@@ -365,33 +377,78 @@ class ReaderActivity : Activity() {
             marginEnd = dp(14)
             bottomMargin = dp(8)
         })
-        destinationDivider = View(this).apply { setBackgroundColor(HomeStyle.rule) }
-        libraryHost.addView(destinationDivider, LinearLayout.LayoutParams(-1, dp(1)))
+        destinationDivider = View(this).apply { setBackgroundColor(Color.TRANSPARENT); visibility = View.GONE }
+        libraryHost.addView(destinationDivider, LinearLayout.LayoutParams(-1, 0))
         destinationBar = LinearLayout(this).apply {
-            setBackgroundColor(ReaderStyle.PAPER)
             setBaselineAligned(false)
+            setPadding(dp(6), dp(5), dp(6), dp(5))
+            elevation = dp(10).toFloat()
+            clipToOutline = true
         }
-        libraryHost.addView(destinationBar, LinearLayout.LayoutParams(-1, dp(56)))
+        libraryHost.addView(destinationBar, LinearLayout.LayoutParams(-1, dp(60)).apply {
+            marginStart = dp(20)
+            marginEnd = dp(20)
+            bottomMargin = dp(12)
+            topMargin = dp(4)
+        })
         root.addView(libraryHost, FrameLayout.LayoutParams(-1, -1))
         applyInsets(libraryHost, top = true, bottom = true)
 
-        val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        libraryWordmark = text("Inkframe", 31f, face = ReaderStyle.preset.headingFace).apply {
-            letterSpacing = -.035f
+        val header = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        categoryBack = ReaderIcon(this, ReaderIcon.Glyph.LIBRARY, "Back to library") { switchLibrary("home", animate = true) }
+        header.addView(categoryBack, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(8) })
+        libraryBrandMark = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            background = surface(HomeStyle.ink, 8)
+            setImageDrawable(InkIconDrawable(InkIcon.BOOK, HomeStyle.background, dp(14)))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        header.addView(libraryBrandMark, LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(8) })
+        libraryWordmark = text("Inkframe", 21f, HomeStyle.ink, face = ReaderStyle.activeHeadingFace).apply {
+            letterSpacing = -.03f
         }
         header.addView(libraryWordmark, LinearLayout.LayoutParams(0, -2, 1f))
-        categoryBack = ReaderIcon(this, ReaderIcon.Glyph.LIBRARY, "Back to library") { switchLibrary("home", animate = true) }
-        header.addView(categoryBack, 0, LinearLayout.LayoutParams(dp(48), dp(48)))
-        librarySearchAction = android.widget.ImageButton(this).apply {
+        librarySearchIcon = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER
-            setImageDrawable(InkIconDrawable(InkIcon.SEARCH, ReaderStyle.INK, dp(22)))
-            background = pressable(Color.TRANSPARENT, 6)
+            setImageDrawable(InkIconDrawable(InkIcon.SEARCH, HomeStyle.muted, dp(15)))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        librarySearchLabel = text("Search", 13f, HomeStyle.muted, "sans-serif-medium")
+        librarySearchAction = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(14), 0)
+            background = surface(HomeStyle.surface, 19, HomeStyle.rule)
+            foreground = rippleForeground(19)
+            clipToOutline = true
+            isFocusable = true
+            contentDescription = "Search library"
+            addView(librarySearchIcon, LinearLayout.LayoutParams(dp(15), dp(15)))
+            addView(librarySearchLabel, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
             setOnClickListener { openLibrarySearch() }
         }
-        header.addView(librarySearchAction, LinearLayout.LayoutParams(dp(48), dp(48)))
-        importAction = ReaderIcon(this, ReaderIcon.Glyph.IMPORT, "Import comic", ::pickComic)
-        header.addView(importAction, LinearLayout.LayoutParams(dp(48), dp(48)))
-        column.addView(header)
+        header.addView(librarySearchAction, LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(8) })
+        importActionIcon = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            setImageDrawable(InkIconDrawable(InkIcon.ADD, HomeStyle.onAccent, dp(14)))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        importActionLabel = text("Add", 13f, HomeStyle.onAccent, "sans-serif-medium")
+        importAction = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(14), 0)
+            background = pressable(HomeStyle.accent, 19)
+            isFocusable = true
+            contentDescription = "Import files"
+            addView(importActionIcon, LinearLayout.LayoutParams(dp(14), dp(14)))
+            addView(importActionLabel, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(5) })
+            setOnClickListener { if (librarySection == "home") chooseImport() else pickComic() }
+        }
+        header.addView(importAction, LinearLayout.LayoutParams(-2, dp(38)))
+        column.addView(header, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
         libraryHome = LibraryHomeView(this, shelfCovers, ::openLibraryHit, ::openLibrarySection,
             ::loadHomeArtwork, ::chooseImport, ::openCrossMediaCollections, ::openSharedLibrary, ::openSettings,
@@ -401,6 +458,7 @@ class ReaderActivity : Activity() {
             openFlashcards = { startActivity(Intent(this, NotesHubActivity::class.java).putExtra(NotesHubActivity.EXTRA_TAB, "CARDS")) },
             openFreeLibrary = { openFreeLibrary("books") },
             openBookstore = { MediaCategoryMotion.open(this, Intent(this, BookstoreActivity::class.java)) },
+            openSupport = { MediaCategoryMotion.open(this, Intent(this, SupportActivity::class.java)) },
         ).apply { visibility = View.GONE }
         column.addView(libraryHome, LinearLayout.LayoutParams(-1, -2, 1f))
 
@@ -513,6 +571,23 @@ class ReaderActivity : Activity() {
         collection.addView(shelfRows, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         library.isFocusableInTouchMode = true
         library.requestFocus()
+    }
+
+    internal fun showAuthGate() {
+        val origin = runCatching { URI(getString(R.string.inkframe_community_origin)) }.getOrNull() ?: return
+        authGateView?.let { root.removeView(it) }
+        val gate = AuthGateView(this, origin) { session ->
+            prefs.edit()
+                .putString("profile-name", session.name)
+                .putString("profile-handle", session.handle)
+                .putString("profile-bio", session.bio)
+                .apply()
+            authGateView?.let { root.removeView(it) }
+            authGateView = null
+            if (profileVisible) profileView.render(shelf.entries())
+        }
+        authGateView = gate
+        root.addView(gate, FrameLayout.LayoutParams(-1, -1))
     }
 
     private fun openLibrarySearch(query: String = "", filter: String? = null, focus: Boolean = true) {
@@ -740,15 +815,17 @@ class ReaderActivity : Activity() {
             isFocusable = true
             setOnClickListener { closeWelcome() }
         }, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(16) })
-        content.addView(text("Join Community", 16f, ReaderStyle.ACCENT, "sans-serif-medium").apply {
-            gravity = Gravity.CENTER
-            background = surface(ReaderStyle.PAPER, 9, ReaderStyle.RULE)
-            isFocusable = true
-            setOnClickListener {
-                closeWelcome()
-                openDestination(Destination.Community)
-            }
-        }, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(8) })
+        if (AppEdition.showCommunity) {
+            content.addView(text("Join Community", 16f, ReaderStyle.ACCENT, "sans-serif-medium").apply {
+                gravity = Gravity.CENTER
+                background = surface(ReaderStyle.PAPER, 9, ReaderStyle.RULE)
+                isFocusable = true
+                setOnClickListener {
+                    closeWelcome()
+                    openDestination(Destination.Community)
+                }
+            }, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(8) })
+        }
         welcome = intro
         showLibrary(false)
         root.addView(intro, FrameLayout.LayoutParams(-1, -1))
@@ -771,38 +848,32 @@ class ReaderActivity : Activity() {
 
     private fun refreshDestinationBar() {
         destinationBar.removeAllViews()
-        destinationBar.setBackgroundColor(HomeStyle.background)
-        destinationDivider.setBackgroundColor(HomeStyle.rule)
-        destinationDivider.visibility = destinationBar.visibility
-        for (target in Destination.entries) {
+        val dockBase = androidx.core.graphics.ColorUtils.blendARGB(
+            HomeStyle.surface, HomeStyle.background, if (ReaderStyle.light) 0.12f else 0.18f,
+        )
+        val dockBg = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = dp(30).toFloat()
+            setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(dockBase, 245))
+            setStroke(dp(1), HomeStyle.rule)
+        }
+        destinationBar.background = dockBg
+        destinationDivider.visibility = View.GONE
+        for (target in Destination.entries.filter { it != Destination.Community || AppEdition.showCommunity }) {
             val active = target == destination
-            val pill = ReaderStyle.preset == ColorPreset.COLLECTORS
-            val color = when {
-                active && pill -> HomeStyle.onAccent
-                active -> HomeStyle.accent
-                else -> HomeStyle.ink
-            }
-            val control = text(target.label, 12f, color, "sans-serif-medium").apply {
+            val color = if (active) HomeStyle.accent else HomeStyle.muted
+            val activeFill = androidx.core.graphics.ColorUtils.blendARGB(
+                HomeStyle.surface, HomeStyle.accent, if (ReaderStyle.light) 0.12f else 0.22f,
+            )
+            val control = text(target.label, 11f, color, "sans-serif-medium").apply {
                 gravity = Gravity.CENTER
                 compoundDrawablePadding = dp(3)
-                setPadding(0, dp(4), 0, dp(3))
-                val glyph = InkIconDrawable(target.icon, color, dp(22)).apply {
-                    setBounds(0, 0, dp(22), dp(22))
+                setPadding(0, dp(5), 0, dp(4))
+                val glyph = InkIconDrawable(target.icon, color, dp(19)).apply {
+                    setBounds(0, 0, dp(19), dp(19))
                 }
                 setCompoundDrawables(null, glyph, null, null)
-                background = when {
-                    active && pill -> pressable(HomeStyle.accent, 16)
-                    active && ReaderStyle.preset == ColorPreset.MONOCHROME -> {
-                        android.graphics.drawable.LayerDrawable(arrayOf(
-                            pressable(Color.TRANSPARENT, 8),
-                            surface(HomeStyle.accent, 2),
-                        )).apply {
-                            setLayerSize(1, dp(34), dp(3))
-                            setLayerGravity(1, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-                        }
-                    }
-                    else -> pressable(Color.TRANSPARENT, 8)
-                }
+                background = if (active) pressable(activeFill, 24) else pressable(Color.TRANSPARENT, 24)
                 isFocusable = true
                 isSelected = active
                 setOnClickListener {
@@ -811,28 +882,27 @@ class ReaderActivity : Activity() {
                 }
             }
             destinationBar.addView(control, LinearLayout.LayoutParams(0, -1, 1f).apply {
-                marginStart = dp(5)
-                marginEnd = dp(5)
-                topMargin = dp(4)
-                bottomMargin = dp(4)
+                marginStart = dp(3)
+                marginEnd = dp(3)
             })
         }
     }
 
     private fun openDestination(target: Destination) {
-        if (target != Destination.Library) dismissImportKeyboard()
-        destination = target
-        destinationBar.visibility = if (target == Destination.Library && librarySection != "home") View.GONE else View.VISIBLE
-        library.visibility = if (target == Destination.Library) View.VISIBLE else View.GONE
-        communityView.visibility = if (target == Destination.Community) View.VISIBLE else View.GONE
-        if (target != Destination.Community) communityView.suspendContent()
-        activityView.visibility = if (target == Destination.Activity) View.VISIBLE else View.GONE
-        profileView.visibility = if (target == Destination.Profile) View.VISIBLE else View.GONE
+        val resolved = if (target == Destination.Community && !AppEdition.showCommunity) Destination.Library else target
+        if (resolved != Destination.Library) dismissImportKeyboard()
+        destination = resolved
+        destinationBar.visibility = if (resolved == Destination.Library && librarySection != "home") View.GONE else View.VISIBLE
+        library.visibility = if (resolved == Destination.Library) View.VISIBLE else View.GONE
+        communityView?.visibility = if (resolved == Destination.Community) View.VISIBLE else View.GONE
+        if (resolved != Destination.Community) communityView?.suspendContent()
+        activityView.visibility = if (resolved == Destination.Activity) View.VISIBLE else View.GONE
+        profileView.visibility = if (resolved == Destination.Profile) View.VISIBLE else View.GONE
         libraryHost.setBackgroundColor(HomeStyle.background)
         refreshDestinationBar()
-        when (target) {
+        when (resolved) {
             Destination.Library -> refreshShelf()
-            Destination.Community -> communityView.render()
+            Destination.Community -> communityView?.render()
             Destination.Activity -> refreshJournal()
             Destination.Profile -> profileView.render(shelf.entries())
         }
@@ -1024,7 +1094,13 @@ class ReaderActivity : Activity() {
         for (preset in ColorPreset.entries) {
             settingsRow(preset.label, preset.description, ReaderStyle.preset == preset) {
                 if (ReaderStyle.preset != preset) {
-                    prefs.edit().putString(ColorPreset.preference, preset.name).putString("theme", "system").apply()
+                    prefs.edit().putString(ColorPreset.preference, preset.name).putString("theme", "system").apply {
+                        if (preset.hasDesignedTiles) {
+                            remove(ThemeStudio.PREF_CUSTOM_ACCENT)
+                            remove(ThemeStudio.PREF_HEADING_FACE)
+                            if (preset.darkShell) putBoolean(ThemeStudio.PREF_OLED_BLACK, false)
+                        }
+                    }.apply()
                     recreate()
                 }
             }.addView(presetSwatches(preset), 1)
@@ -1065,12 +1141,21 @@ class ReaderActivity : Activity() {
             closeSettings()
             openFreeLibrary("books")
         }
-        settingsRow("Bookstore & Partner IDs", "Browse latest books & manga, or configure affiliate commission IDs", null) {
-            closeSettings()
-            MediaCategoryMotion.open(this, Intent(this, BookstoreActivity::class.java))
+        if (AppEdition.showBookstore) {
+            settingsRow("Digital Bookstore", "Browse latest eBooks, comics & audiobooks", null) {
+                closeSettings()
+                MediaCategoryMotion.open(this, Intent(this, BookstoreActivity::class.java))
+            }
         }
         settingsRow("Storage & backup", "Manage reading files, backups, and cached covers", null, ::openStorage)
         settingsRow("Privacy & safety", "View or clear your on-device profile", null, ::openPrivacy)
+        if (AppEdition.showSupportPage) {
+            settingsSection("Maintenance & support")
+            settingsRow("Maintenance & support", "Help keep Inkframe offline, updated, and free for everyone", null) {
+                closeSettings()
+                MediaCategoryMotion.open(this, Intent(this, SupportActivity::class.java))
+            }
+        }
 
         settingsSection("Home screen")
         val dynamicIcon = prefs.getBoolean("comic_icon", true)
@@ -1121,7 +1206,12 @@ class ReaderActivity : Activity() {
         settingsContent.addView(text("Private · On this device", 18f, ReaderStyle.ACCENT, "serif"))
         settingsContent.addView(text("Your photo, bio, and pinned titles are stored in Inkframe on this device.", 15f, ReaderStyle.MUTED),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(10) })
-        settingsRow("View My Library", "Edit your name, handle, photo, and favorite titles", null) {
+        settingsRow(
+            "View My Library",
+            if (AppEdition.showCommunity) "Edit your name, handle, photo, and favorite titles"
+            else "Edit your name, bio, photo, and favorite titles",
+            null,
+        ) {
             closeSettings()
             openProfile()
         }
@@ -1136,10 +1226,23 @@ class ReaderActivity : Activity() {
                     )
                 }.inkShow()
         }
-        settingsSection("Community")
-        settingsRow("Open Community", "Manage your community account with its host", null) {
-            closeSettings()
-            openDestination(Destination.Community)
+        settingsRow("Privacy policy", "Read how Inkframe keeps all data private and on-device", null) {
+            val url = AppEdition.privacyPolicyUrl
+            if (url.startsWith("https://")) {
+                val opened = runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                }.isSuccess
+                if (!opened) inkNotice("Couldn’t open a browser for the privacy policy.", DialogPalette.Ink)
+            }
+        }
+        if (AppEdition.showCommunity) {
+            settingsSection("Community")
+            settingsRow("Open Community", "Manage your community account with its host", null) {
+                closeSettings()
+                openDestination(Destination.Community)
+            }
         }
     }
 
@@ -1900,6 +2003,9 @@ class ReaderActivity : Activity() {
             "Edit collections" to { editCollectionMembership(entry) },
             "Reading log" to { openReadingLog(entry) },
         )
+        if (AppEdition.showCloudSync && !entry.audiobook) {
+            actions.add(0, "Send to Kobo & eReaders" to { EreaderSync.sendSingleShelfBook(this, entry) })
+        }
         if (annotations.isNotEmpty()) {
             actions += "Export highlights (${annotations.size})" to {
                 val md = BookAnnotations.toMarkdown(entry.displayTitle, annotations)
@@ -2067,29 +2173,29 @@ class ReaderActivity : Activity() {
         dialog.inkShow(shelfPalette())
     }
 
-    private fun renderAudiobookHeader() {
+    private fun renderShelfModeHeader(title: String, freeTab: String, accent: Int, fg: Int) {
         audioShelfHeader.removeAllViews()
-        audioShelfHeader.addView(text("Audiobooks", 34f, AudioStyle.foreground, "serif").apply {
+        audioShelfHeader.addView(text(title, 34f, fg, "serif").apply {
             isAccessibilityHeading = true
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         audioShelfHeader.addView(LinearLayout(this).apply {
-            val library = text("Library", 16f, AudioStyle.accent, "serif").apply {
+            val library = text("My Library", 16f, accent, "serif").apply {
                 gravity = Gravity.CENTER
                 isSelected = true
                 background = android.graphics.drawable.LayerDrawable(arrayOf(
                     android.graphics.drawable.ColorDrawable(Color.TRANSPARENT),
-                    android.graphics.drawable.ColorDrawable(AudioStyle.accent),
+                    android.graphics.drawable.ColorDrawable(accent),
                 )).apply {
                     setLayerHeight(1, dp(2))
                     setLayerGravity(1, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
                 }
             }
             addView(library, LinearLayout.LayoutParams(0, dp(48), 1f))
-            addView(text("Free Classics", 16f, AudioStyle.foreground, "serif").apply {
+            addView(text("Free Library", 16f, fg, "serif").apply {
                 gravity = Gravity.CENTER
                 isFocusable = true
                 background = pressable(Color.TRANSPARENT, 0)
-                setOnClickListener { openFreeAudiobooks() }
+                setOnClickListener { openFreeLibrary(freeTab) }
             }, LinearLayout.LayoutParams(0, dp(48), 1f))
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
     }
@@ -2132,9 +2238,11 @@ class ReaderActivity : Activity() {
     private fun refreshShelf() {
         val home = librarySection == "home"
         categoryBack.visibility = if (home) View.GONE else View.VISIBLE
+        libraryBrandMark.visibility = if (home) View.VISIBLE else View.GONE
         destinationBar.visibility = if (!home && destination == Destination.Library) View.GONE else View.VISIBLE
         librarySearchAction.contentDescription = shelfSearchKind()?.let { "Search ${it.label.lowercase()}" } ?: "Search library"
-        libraryWordmark.textSize = 24f
+        libraryWordmark.text = if (home) "Inkframe" else if (audioShelf) "Audiobooks" else if (bookShelf) "Books" else "Comics"
+        libraryWordmark.textSize = if (home) 21f else 22f
         val entries = if (home) emptyList() else shelf.entries().filter { it.audiobook == audioShelf && it.ebook == bookShelf }
         activePreview = entries.firstOrNull()
         val shelfBackground = when (librarySection) { "home" -> HomeStyle.background; "audio" -> AudioStyle.background; "books" -> BookStyle.background; else -> ReaderStyle.PAPER }
@@ -2142,20 +2250,31 @@ class ReaderActivity : Activity() {
         val accent = when (librarySection) { "audio" -> AudioStyle.accent; "books" -> BookStyle.accent; else -> ReaderStyle.ACCENT }
         val onAccent = if (audioShelf) AudioStyle.onAccent else if (bookShelf) PaletteArea.BOOKS.onAccent else ReaderStyle.DARK
         val ink = when (librarySection) { "home" -> HomeStyle.ink; "audio" -> AudioStyle.foreground; "books" -> BookStyle.ink; else -> ReaderStyle.INK }
-        val muted = when (librarySection) { "audio" -> AudioStyle.secondary; "books" -> BookStyle.muted; else -> ReaderStyle.MUTED }
+        val muted = when (librarySection) { "home" -> HomeStyle.muted; "audio" -> AudioStyle.secondary; "books" -> BookStyle.muted; else -> ReaderStyle.MUTED }
         libraryHost.setBackgroundColor(shelfBackground)
         library.setBackgroundColor(shelfBackground)
+        libraryBrandMark.background = surface(ink, 8)
+        libraryBrandMark.setImageDrawable(InkIconDrawable(InkIcon.BOOK, shelfBackground, dp(14)))
         libraryWordmark.setTextColor(ink)
-        (librarySearchAction as android.widget.ImageButton)
-            .setImageDrawable(InkIconDrawable(InkIcon.SEARCH, ink, dp(22)))
+        librarySearchAction.background = surface(surfaceColor, 19, if (home) HomeStyle.rule else ReaderStyle.RULE)
+        librarySearchAction.foreground = rippleForeground(19)
+        librarySearchIcon.setImageDrawable(InkIconDrawable(InkIcon.SEARCH, muted, dp(15)))
+        librarySearchLabel.setTextColor(muted)
         (categoryBack as ReaderIcon).tintOverride = ink
-        (importAction as ReaderIcon).tintOverride = ink
         categoryBack.background = pressable(surfaceColor, 14)
-        importAction.background = pressable(surfaceColor, 14)
+        val addBg = if (home) HomeStyle.accent else accent
+        val addFg = if (home) HomeStyle.onAccent else onAccent
+        importAction.background = pressable(addBg, 19)
+        importActionIcon.setImageDrawable(InkIconDrawable(InkIcon.ADD, addFg, dp(14)))
+        importActionLabel.setTextColor(addFg)
         refreshDestinationBar()
         libraryHome.visibility = if (home) View.VISIBLE else View.GONE
-        audioShelfHeader.visibility = if (audioShelf) View.VISIBLE else View.GONE
-        if (audioShelf) renderAudiobookHeader()
+        audioShelfHeader.visibility = if (!home) View.VISIBLE else View.GONE
+        if (!home) {
+            val headerTitle = if (audioShelf) "Audiobooks" else if (bookShelf) "Books" else "Comics"
+            val freeTab = if (audioShelf) "audiobooks" else if (bookShelf) "books" else "comics"
+            renderShelfModeHeader(headerTitle, freeTab, accent, ink)
+        }
         if (home) {
             importAction.contentDescription = "Import files"
             emptyState.visibility = View.GONE
@@ -2797,7 +2916,7 @@ class ReaderActivity : Activity() {
             privacyVisible -> closePrivacy()
             settingsVisible -> closeSettings()
             profileVisible && profileView.isEditing -> profileView.closeEditor()
-            destination == Destination.Community && communityView.backWithinCommunity() -> Unit
+            destination == Destination.Community && communityView?.backWithinCommunity() == true -> Unit
             destination != Destination.Library -> showShelfDestination()
             reading -> leaveReader()
             librarySection != "home" -> switchLibrary("home", animate = true)
@@ -3091,6 +3210,7 @@ class ReaderActivity : Activity() {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
                     saved = shelf.add(name, displayedTitle)
                     check(saved) { "The book could not be saved." }
+                    EreaderSync.autoDeliverLocalBook(applicationContext, file, displayedTitle)
                     publish { openEpub(ShelfEntry(name, displayedTitle, 0, -1), book) }
                     return@submit
                 }
@@ -3218,6 +3338,9 @@ class ReaderActivity : Activity() {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 committed = imported.isEmpty() || shelf.addBatch(imported)
                 check(committed) { "The $media could not be saved." }
+                imported.take(10).forEach { (id, shelfTitle) ->
+                    EreaderSync.autoDeliverLocalBook(applicationContext, File(filesDir, id), shelfTitle)
+                }
                 publish {
                     switchLibrary(media)
                     search.setText("")
@@ -3268,6 +3391,7 @@ class ReaderActivity : Activity() {
         val loaded = readPage(book, 0, useGuided)
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         check(shelf.add(file.name, title)) { "The imported comic could not be saved." }
+        EreaderSync.autoDeliverLocalBook(applicationContext, file, title)
         publish { display(book, 0, loaded.image, loaded.panels, cropRect = loaded.cropRect) }
     }
 
@@ -3760,7 +3884,7 @@ class ReaderActivity : Activity() {
     override fun onStart() {
         super.onStart()
         started = true
-        if (destination == Destination.Community) communityView.render()
+        if (destination == Destination.Community) communityView?.render()
         if (libraryHost.visibility == View.VISIBLE) {
             miniPlayer.attach()
             if (destination == Destination.Library && librarySection == "home") refreshLibraryHome()
@@ -3770,7 +3894,7 @@ class ReaderActivity : Activity() {
 
     override fun onStop() {
         started = false
-        communityView.suspendContent()
+        communityView?.suspendContent()
         miniPlayer.detach()
         if (reading || epubReader != null) endReadingClock()
         epubReader?.checkpoint()
@@ -3789,7 +3913,7 @@ class ReaderActivity : Activity() {
     }
 
     override fun onDestroy() {
-        communityView.closeNative()
+        communityView?.closeNative()
         communityAttachments.close()
         homeLoad?.cancel(true)
         librarySearch?.close()

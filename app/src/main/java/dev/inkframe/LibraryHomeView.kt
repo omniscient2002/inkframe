@@ -49,6 +49,7 @@ internal class LibraryHomeView(
     private val openFlashcards: () -> Unit = {},
     private val openFreeLibrary: () -> Unit = {},
     private val openBookstore: () -> Unit = {},
+    private val openSupport: () -> Unit = {},
 ) : LinearLayout(context) {
     private val targets = mutableListOf<ImageView>()
     private var liveTimerTick: Runnable? = null
@@ -76,109 +77,204 @@ internal class LibraryHomeView(
         targets.forEach(covers::unbind)
         targets.clear()
         removeAllViews()
-        addView(context.text("Library", 37f, HomeStyle.ink, face = ReaderStyle.activeHeadingFace).apply {
+        fun sectionLabel(title: String) = context.text(
+            title.uppercase(), 11f, HomeStyle.muted, "sans-serif-medium",
+        ).apply {
+            letterSpacing = 0.09f
             isAccessibilityHeading = true
-        }, LayoutParams(-1, -2).apply { bottomMargin = context.dp(if (ribbon.hasAny) 6 else 12) })
+        }
+        addView(context.text("Library", 33f, HomeStyle.ink, face = ReaderStyle.activeHeadingFace).apply {
+            letterSpacing = -0.03f
+            isAccessibilityHeading = true
+        }, LayoutParams(-1, -2).apply { topMargin = context.dp(6); bottomMargin = context.dp(10) })
 
-        if (ribbon.hasAny) {
-            val strip = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-            fun pill(label: String, highlight: Boolean = false, click: () -> Unit) {
-                val fg = if (highlight) HomeStyle.accent else HomeStyle.ink
-                strip.addView(context.text(label, 12f, fg, "sans-serif-medium").apply {
-                    setPadding(context.dp(10), context.dp(5), context.dp(10), context.dp(5))
-                    background = context.pressable(HomeStyle.surface, 14)
-                    isFocusable = true
-                    setOnClickListener { click() }
-                }, LayoutParams(-2, -2).apply { marginEnd = context.dp(6) })
+        val strip = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        fun pill(label: String, highlight: Boolean = false, click: () -> Unit) {
+            val fg = if (highlight) HomeStyle.accent else HomeStyle.ink
+            strip.addView(context.text(label, 12f, fg, "sans-serif-medium").apply {
+                setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
+                background = context.pressable(HomeStyle.surface, 16)
+                isFocusable = true
+                setOnClickListener { click() }
+            }, LayoutParams(-2, -2).apply { marginEnd = context.dp(6) })
+        }
+        if (AppEdition.showCompetition) {
+            val quickRewards = InkRewardsEngine.quickRibbonSummary(context, ribbon.todayFocusMinutes)
+            val statusSummary = buildString {
+                append("Lv ${quickRewards.rank.current.level}")
+                if (ribbon.streakDays > 0) append(" · ${ribbon.streakDays}d streak")
+                append(" · ")
+                append(if (quickRewards.chestReady) "Chest ready" else "${quickRewards.questsCompleted}/${quickRewards.questsTotal} today")
             }
-            if (ribbon.streakDays > 0) pill("🔥 ${ribbon.streakDays}d streak", highlight = true, click = openJournal)
-            if (ribbon.todayFocusMinutes > 0) pill("⏱ ${ribbon.todayFocusMinutes}m focused", click = openFocusStudio)
-            if (ribbon.dueCards > 0) pill("🃏 ${ribbon.dueCards} cards due", highlight = true, click = openFlashcards)
-            if (ribbon.unreadFeeds > 0) pill("📰 ${ribbon.unreadFeeds} unread", click = { openSection(LibrarySearchKind.FEED) })
+            pill(statusSummary, highlight = true, click = openJournal)
+            pill("Daily Spark") { showDailySparkDialog(items, excludedReading, ribbon, 0) }
+        }
+        if (ribbon.todayFocusMinutes > 0) pill("${ribbon.todayFocusMinutes}m focused", click = openFocusStudio)
+        if (ribbon.dueCards > 0) pill("${ribbon.dueCards} cards due", highlight = true, click = openFlashcards)
+        if (ribbon.unreadFeeds > 0) pill("${ribbon.unreadFeeds} unread", click = { openSection(LibrarySearchKind.FEED) })
+        if (strip.childCount > 0) {
             addView(android.widget.HorizontalScrollView(context).apply {
                 isHorizontalScrollBarEnabled = false
                 addView(strip)
-            }, LayoutParams(-1, -2).apply { bottomMargin = context.dp(10) })
+            }, LayoutParams(-1, -2).apply { bottomMargin = context.dp(12) })
         }
 
         val resume = continueShelf(items, excludedReading)
         if (resume.isNotEmpty()) {
             addView(hero(resume.first()), LayoutParams(-1, -2))
             if (resume.size > 1) {
-                addView(link("Continue list") { showContinueList(resume) },
-                    LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(4) })
+                addView(link("Recently opened") { showContinueList(resume) },
+                    LayoutParams(-1, context.dp(42)).apply { topMargin = context.dp(4) })
             }
         } else {
             val empty = LinearLayout(context).apply {
                 orientation = VERTICAL
-                setPadding(context.dp(12), context.dp(8), context.dp(12), context.dp(8))
-                background = context.surface(HomeStyle.surface, 8)
+                setPadding(context.dp(18), context.dp(18), context.dp(18), context.dp(18))
+                background = context.surface(HomeStyle.surface, 20, HomeStyle.rule)
+                addView(LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(ImageView(context).apply {
+                        scaleType = ImageView.ScaleType.CENTER
+                        setImageDrawable(InkIconDrawable(InkIcon.SPARKLE, HomeStyle.accent, context.dp(13)))
+                        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }, LayoutParams(context.dp(15), context.dp(15)))
+                    addView(context.text("YOUR QUIET STUDIO", 11f, HomeStyle.muted, "sans-serif-medium").apply {
+                        letterSpacing = 0.08f
+                    }, LayoutParams(-2, -2).apply { marginStart = context.dp(6) })
+                })
                 addView(context.text(
-                    if (items.isEmpty()) "Add files to your library." else "Start a title to see it here.",
-                    16f, HomeStyle.muted,
-                ))
-                if (items.isEmpty()) addView(link("Import files", import), LayoutParams(-2, context.dp(48)))
+                    if (items.isEmpty()) "Your library is empty" else "Start a title to see it here",
+                    20f, HomeStyle.ink, ReaderStyle.activeHeadingFace,
+                ).apply {
+                    letterSpacing = -0.02f
+                }, LayoutParams(-1, -2).apply { topMargin = context.dp(8) })
+                addView(context.text(
+                    if (items.isEmpty()) "Add books, comics, audiobooks, or music — or explore thousands of free classics."
+                    else "Pick any shelf below to begin reading.",
+                    13.5f, HomeStyle.muted,
+                ), LayoutParams(-1, -2).apply { topMargin = context.dp(5) })
+                val ctaRow = LinearLayout(context).apply {
+                    val primaryBtn = LinearLayout(context).apply {
+                        gravity = Gravity.CENTER
+                        background = context.pressable(HomeStyle.accent, 12)
+                        isFocusable = true
+                        setOnClickListener { import() }
+                        addView(ImageView(context).apply {
+                            scaleType = ImageView.ScaleType.CENTER
+                            setImageDrawable(InkIconDrawable(InkIcon.ADD, HomeStyle.onAccent, context.dp(14)))
+                            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                        }, LayoutParams(context.dp(15), context.dp(15)))
+                        addView(context.text("Add files", 13.5f, HomeStyle.onAccent, "sans-serif-medium"),
+                            LayoutParams(-2, -2).apply { marginStart = context.dp(6) })
+                    }
+                    val secondaryBtn = LinearLayout(context).apply {
+                        gravity = Gravity.CENTER
+                        background = context.surface(HomeStyle.background, 12, HomeStyle.rule)
+                        foreground = context.rippleForeground(12)
+                        clipToOutline = true
+                        isFocusable = true
+                        setOnClickListener { openFreeLibrary() }
+                        addView(ImageView(context).apply {
+                            scaleType = ImageView.ScaleType.CENTER
+                            setImageDrawable(InkIconDrawable(InkIcon.BOOK, HomeStyle.ink, context.dp(14)))
+                            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                        }, LayoutParams(context.dp(15), context.dp(15)))
+                        addView(context.text("Free Library", 13.5f, HomeStyle.ink, "sans-serif-medium"),
+                            LayoutParams(-2, -2).apply { marginStart = context.dp(6) })
+                    }
+                    if (items.isEmpty()) {
+                        addView(primaryBtn, LayoutParams(0, context.dp(42), 1f).apply { marginEnd = context.dp(8) })
+                    }
+                    addView(secondaryBtn, LayoutParams(0, context.dp(42), 1f))
+                }
+                addView(ctaRow, LayoutParams(-1, -2).apply { topMargin = context.dp(14) })
             }
             addView(empty, LayoutParams(-1, -2))
         }
 
+        addView(sectionLabel("Shelves"), LayoutParams(-1, -2).apply { topMargin = context.dp(18); bottomMargin = context.dp(8) })
         val sections = items.groupBy(LibrarySearchHit::kind)
         val kinds = LibrarySearchKind.entries.filter { it != LibrarySearchKind.ALL && it != LibrarySearchKind.NOTES }
         val columns = 3
-        val tileHeight = if (context.resources.configuration.screenWidthDp >= 600) 82 else 86
-        for (rowKinds in kinds.chunked(columns)) addView(LinearLayout(context).apply {
+        val tileHeight = if (context.resources.configuration.screenWidthDp >= 600) 86 else 90
+        for ((rowIdx, rowKinds) in kinds.chunked(columns).withIndex()) addView(LinearLayout(context).apply {
             for (kind in rowKinds) {
-                val spacing = if (childCount > 0) context.dp(8) else 0
+                val spacing = if (childCount > 0) context.dp(10) else 0
                 addView(category(kind, sections[kind].orEmpty()), LayoutParams(0, -1, 1f).apply {
                     marginStart = spacing
                 })
             }
-        }, LayoutParams(-1, context.dp(tileHeight)).apply { topMargin = context.dp(8) })
-        // Discovery strip: unified Free Library + Paid Bookstore marketplace
+        }, LayoutParams(-1, context.dp(tileHeight)).apply { if (rowIdx > 0) topMargin = context.dp(10) })
+
+        addView(sectionLabel("Discover"), LayoutParams(-1, -2).apply { topMargin = context.dp(18); bottomMargin = context.dp(8) })
+        val neutralTiles = preset == ColorPreset.MONOCHROME
         val discoverStrip = LinearLayout(context).apply {
             fun discoveryCard(title: String, subtitle: String, badge: String, accentArea: PaletteArea, click: () -> Unit): View {
-                val fill = blendARGB(HomeStyle.surface, accentArea.marker, if (ReaderStyle.light) .16f else .22f)
+                val fill = if (neutralTiles) {
+                    blendARGB(HomeStyle.surface, HomeStyle.ink, if (ReaderStyle.light) 0.04f else 0.08f)
+                } else {
+                    blendARGB(HomeStyle.surface, accentArea.marker, if (ReaderStyle.light) 0.14f else 0.22f)
+                }
+                val border = if (neutralTiles) HomeStyle.rule else androidx.core.graphics.ColorUtils.setAlphaComponent(accentArea.marker, if (ReaderStyle.light) 52 else 68)
                 val ink = readableOn(fill)
+                val badgeBg = if (neutralTiles) {
+                    blendARGB(fill, HomeStyle.ink, if (ReaderStyle.light) 0.08f else 0.14f)
+                } else {
+                    blendARGB(fill, accentArea.marker, 0.22f)
+                }
                 return LinearLayout(context).apply {
                     orientation = VERTICAL
-                    setPadding(context.dp(12), context.dp(10), context.dp(12), context.dp(10))
-                    background = context.surface(fill, 13)
-                    foreground = context.rippleForeground(13)
+                    setPadding(context.dp(16), context.dp(14), context.dp(16), context.dp(14))
+                    background = context.surface(fill, 16, border)
+                    foreground = context.rippleForeground(16)
                     clipToOutline = true
                     isFocusable = true
                     setOnClickListener { click() }
                     val topRow = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-                    topRow.addView(context.text(title, 15.5f, ink, ReaderStyle.activeHeadingFace).apply {
+                    topRow.addView(ImageView(context).apply {
+                        scaleType = ImageView.ScaleType.CENTER
+                        setImageDrawable(InkIconDrawable(InkIcon.BOOK, if (neutralTiles) HomeStyle.accent else accentArea.accent, context.dp(16)))
+                        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }, LayoutParams(context.dp(18), context.dp(18)))
+                    topRow.addView(context.text(title, 16f, ink, ReaderStyle.activeHeadingFace).apply {
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
-                    }, LayoutParams(0, -2, 1f))
-                    topRow.addView(context.text(badge, 11f, ink, "sans-serif-medium").apply {
-                        alpha = 0.85f
+                    }, LayoutParams(0, -2, 1f).apply { marginStart = context.dp(8) })
+                    topRow.addView(context.text(badge, 10.5f, ink, "sans-serif-medium").apply {
+                        setPadding(context.dp(8), context.dp(3), context.dp(8), context.dp(3))
+                        background = context.surface(badgeBg, 10)
                     })
                     addView(topRow)
-                    addView(context.text(subtitle, 11.5f, ink).apply {
-                        alpha = 0.78f
+                    addView(context.text(subtitle, 12.5f, if (neutralTiles) HomeStyle.muted else ink).apply {
+                        if (!neutralTiles) alpha = 0.80f
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
-                    }, LayoutParams(-1, -2).apply { topMargin = context.dp(3) })
+                    }, LayoutParams(-1, -2).apply { topMargin = context.dp(5) })
                 }
             }
-            addView(
-                discoveryCard("Free Library", "Books · Comics · Audio", "Free ›", PaletteArea.BOOKS, openFreeLibrary),
-                LayoutParams(0, -2, 1f),
-            )
-            addView(
-                discoveryCard("Bookstore", "Latest books & manga", "Shop ›", PaletteArea.COMICS, openBookstore),
-                LayoutParams(0, -2, 1f).apply { marginStart = context.dp(8) },
-            )
+            if (AppEdition.showBookstore) {
+                addView(
+                    discoveryCard("Free Library", "Classics, comics & audio", "Free", PaletteArea.BOOKS, openFreeLibrary),
+                    LayoutParams(0, -2, 1f),
+                )
+                addView(
+                    discoveryCard("Bookstore", "New releases & indie originals", "Store", PaletteArea.COMICS, openBookstore),
+                    LayoutParams(0, -2, 1f).apply { marginStart = context.dp(10) },
+                )
+            } else {
+                addView(
+                    discoveryCard("Free Library", "Public-domain books, comics, audiobooks & cinema", "Free", PaletteArea.BOOKS, openFreeLibrary),
+                    LayoutParams(-1, -2),
+                )
+            }
         }
-        addView(discoverStrip, LayoutParams(-1, -2).apply { topMargin = context.dp(8) })
+        addView(discoverStrip, LayoutParams(-1, -2))
         if (ribbon.hasLiveFocusTimer) {
             val endAtMs = ribbon.activeFocusEndAtMs
             val phaseLabel = ribbon.activeFocusPhaseLabel
             val initialLeft = (endAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
             val timerText = context.text(
-                "⏱ $phaseLabel · ${FocusTimerEngine.formatClock(initialLeft)} left",
+                "Focus session · ${FocusTimerEngine.formatClock(initialLeft)} left",
                 13f,
                 HomeStyle.ink,
                 "sans-serif-medium",
@@ -201,10 +297,10 @@ internal class LibraryHomeView(
                     if (!isAttachedToWindow) return
                     val left = endAtMs - System.currentTimeMillis()
                     if (left > 0L) {
-                        timerText.text = "⏱ $phaseLabel · ${FocusTimerEngine.formatClock(left)} left"
+                        timerText.text = "Focus session · ${FocusTimerEngine.formatClock(left)} left"
                         postDelayed(this, 1_000L)
                     } else {
-                        timerText.text = "✓ $phaseLabel complete"
+                        timerText.text = "$phaseLabel complete"
                         liveTimerTick = null
                     }
                 }
@@ -233,38 +329,65 @@ internal class LibraryHomeView(
             }
             addView(pill, LayoutParams(-1, -2).apply { topMargin = context.dp(8) })
         }
-        val utilities = LinearLayout(context).apply {
-            addView(link("Focus", openFocusStudio), LayoutParams(0, context.dp(48), 1f))
-            addView(link("Collections", collections), LayoutParams(0, context.dp(48), 1f))
-            addView(link("Shared", shared), LayoutParams(0, context.dp(48), 1f))
-            addView(link("Settings", settings), LayoutParams(0, context.dp(48), 1f))
+        fun utilityCard(label: String, icon: InkIcon, click: () -> Unit) = LinearLayout(context).apply {
+            orientation = VERTICAL
+            gravity = Gravity.CENTER
+            background = context.surface(HomeStyle.surface, 14, HomeStyle.rule)
+            foreground = context.rippleForeground(14)
+            clipToOutline = true
+            isFocusable = true
+            setOnClickListener { click() }
+            addView(ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER
+                setImageDrawable(InkIconDrawable(icon, HomeStyle.accent, context.dp(17)))
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LayoutParams(context.dp(18), context.dp(18)))
+            addView(context.text(label, 11.5f, HomeStyle.ink, "sans-serif-medium").apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }, LayoutParams(-2, -2).apply { topMargin = context.dp(4) })
         }
-        addView(utilities, LayoutParams(-1, -2).apply { topMargin = context.dp(4) })
+        val utilities = LinearLayout(context).apply {
+            addView(utilityCard("Focus", InkIcon.TIMER, openFocusStudio), LayoutParams(0, context.dp(56), 1f).apply { marginEnd = context.dp(8) })
+            addView(utilityCard("Collections", InkIcon.FOLDER, collections), LayoutParams(0, context.dp(56), 1f).apply { marginEnd = context.dp(8) })
+            addView(
+                if (AppEdition.showSharedLibrary) utilityCard("Shared", InkIcon.SHARE, shared)
+                else utilityCard("Support", InkIcon.HEART, openSupport),
+                LayoutParams(0, context.dp(56), 1f).apply { marginEnd = context.dp(8) },
+            )
+            addView(utilityCard("Settings", InkIcon.EQ, settings), LayoutParams(0, context.dp(56), 1f))
+        }
+        addView(utilities, LayoutParams(-1, -2).apply { topMargin = context.dp(14); bottomMargin = context.dp(12) })
         post { covers.loadVisible() }
     }
 
     private fun hero(hit: LibrarySearchHit) = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL
-        val fill = HomeStyle.accent
-        val foreground = HomeStyle.onAccent
-        background = context.pressable(fill, 13)
+        val fill = blendARGB(HomeStyle.surface, HomeStyle.accent, if (ReaderStyle.light) .10f else .16f)
+        val foregroundColor = readableOn(fill)
+        background = context.surface(fill, 20, HomeStyle.rule)
+        foreground = context.rippleForeground(20)
+        clipToOutline = true
         isFocusable = true
         setOnClickListener { open(hit, true) }
-        setPadding(context.dp(10), context.dp(10), context.dp(10), context.dp(10))
+        setPadding(context.dp(12), context.dp(12), context.dp(12), context.dp(12))
         val cropHeroArt = hit.kind == LibrarySearchKind.VIDEO || hit.kind == LibrarySearchKind.MUSIC ||
             hit.kind == LibrarySearchKind.AUDIOBOOK || hit.kind == LibrarySearchKind.PODCAST
-        addView(art(hit.kind, hit, crop = cropHeroArt), LayoutParams(context.dp(83), context.dp(108)))
-        addView(heroCopy(hit, foreground), LayoutParams(0, -2, 1f).apply { marginStart = context.dp(12) })
+        addView(art(hit.kind, hit, crop = cropHeroArt), LayoutParams(context.dp(76), context.dp(102)))
+        addView(heroCopy(hit, foregroundColor), LayoutParams(0, -2, 1f).apply { marginStart = context.dp(14) })
     }
 
     private fun heroCopy(hit: LibrarySearchHit, color: Int) =
         LinearLayout(context).apply {
             orientation = VERTICAL
-            addView(context.text("Continue", 14f, color, "sans-serif-medium"))
-            addView(context.text(hit.title, 23f, color, ReaderStyle.activeHeadingFace).apply {
+            addView(context.text("CONTINUE READING", 10.5f, HomeStyle.accent, "sans-serif-medium").apply {
+                letterSpacing = 0.07f
+            })
+            addView(context.text(hit.title, 20f, color, ReaderStyle.activeHeadingFace).apply {
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
-            })
+                letterSpacing = -0.02f
+            }, LayoutParams(-1, -2).apply { topMargin = context.dp(3) })
             hit.progressPercent?.let { percent ->
                 addView(LinearLayout(context).apply {
                     gravity = Gravity.CENTER_VERTICAL
@@ -272,17 +395,17 @@ internal class LibraryHomeView(
                         max = 100
                         progress = percent
                         progressTintList = ColorStateList.valueOf(color)
-                        progressBackgroundTintList = ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(color, 60))
+                        progressBackgroundTintList = ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(color, 55))
                         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-                    }, LayoutParams(0, context.dp(6), 1f))
-                    addView(context.text("$percent%", 13f, color),
+                    }, LayoutParams(0, context.dp(5), 1f))
+                    addView(context.text("$percent%", 12.5f, color, "sans-serif-medium"),
                         LayoutParams(-2, -2).apply { marginStart = context.dp(8) })
-                }, LayoutParams(-1, -2).apply { topMargin = context.dp(6) })
+                }, LayoutParams(-1, -2).apply { topMargin = context.dp(8) })
             }
-            addView(context.text(hit.subtitle.ifBlank { hit.kind.label }, 14f, color).apply {
+            addView(context.text(hit.subtitle.ifBlank { hit.kind.label }, 13f, HomeStyle.muted).apply {
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
-            }, LayoutParams(-1, -2).apply { topMargin = context.dp(5) })
+            }, LayoutParams(-1, -2).apply { topMargin = context.dp(4) })
         }
 
     private fun category(kind: LibrarySearchKind, section: List<LibrarySearchHit>): View {
@@ -298,51 +421,75 @@ internal class LibraryHomeView(
             LibrarySearchKind.NOTES -> PaletteArea.NOTES
             LibrarySearchKind.ALL -> error("Only media sections have a category tile")
         }
-        val fill = if (preset == ColorPreset.COLOR_BLOCK || preset == ColorPreset.COLLECTORS) {
-            palette.marker
-        } else {
-            blendARGB(HomeStyle.surface, palette.marker, if (ReaderStyle.light) .20f else .24f)
+        val neutralTiles = preset == ColorPreset.MONOCHROME
+        val fill = when {
+            preset.solidHomeTiles -> palette.marker
+            neutralTiles -> blendARGB(HomeStyle.surface, HomeStyle.ink, if (ReaderStyle.light) 0.03f else 0.06f)
+            else -> blendARGB(HomeStyle.surface, palette.marker, if (ReaderStyle.light) 0.14f else 0.20f)
         }
+        val border = if (neutralTiles) HomeStyle.rule
+        else androidx.core.graphics.ColorUtils.setAlphaComponent(palette.marker, if (ReaderStyle.light) 48 else 64)
         val color = readableOn(fill)
+        val iconTint = if (neutralTiles) palette.accent else color
         return FrameLayout(context).apply {
-            background = context.surface(fill, 13)
-            foreground = context.rippleForeground(13)
+            background = context.surface(fill, preset.tileRadius, border)
+            foreground = context.rippleForeground(preset.tileRadius)
             clipToOutline = true
             isFocusable = true
             setOnClickListener { openSection(kind) }
             section.firstOrNull { it.readingEntry != null || it.artworkSource != null }?.let { hit ->
-                addView(art(kind, hit, crop = true).apply { alpha = .52f },
-                    FrameLayout.LayoutParams(context.dp(88), -1, Gravity.END))
+                addView(art(kind, hit, crop = true).apply { alpha = .42f },
+                    FrameLayout.LayoutParams(context.dp(80), -1, Gravity.END))
                 addView(View(context).apply {
                     val direction = if (layoutDirection == LAYOUT_DIRECTION_RTL) {
                         GradientDrawable.Orientation.RIGHT_LEFT
                     } else GradientDrawable.Orientation.LEFT_RIGHT
                     background = GradientDrawable(direction, intArrayOf(fill, Color.TRANSPARENT))
-                }, FrameLayout.LayoutParams(context.dp(88), -1, Gravity.END))
+                }, FrameLayout.LayoutParams(context.dp(80), -1, Gravity.END))
             }
             if (section.isNotEmpty()) {
-                val countBadge = context.text(section.size.toString(), 11f, color, "sans-serif-medium").apply {
-                    alpha = 0.78f
-                    setPadding(context.dp(9), context.dp(7), context.dp(9), context.dp(4))
+                val countBadge = context.text(section.size.toString(), 11f, if (neutralTiles) HomeStyle.muted else color, "sans-serif-medium").apply {
+                    alpha = 0.75f
+                    setPadding(context.dp(10), context.dp(8), context.dp(10), context.dp(4))
                 }
                 addView(countBadge, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
             }
             addView(LinearLayout(context).apply {
                 orientation = VERTICAL
                 gravity = Gravity.BOTTOM or Gravity.START
-                setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(8))
+                setPadding(context.dp(12), context.dp(8), context.dp(12), context.dp(10))
                 addView(ImageView(context).apply {
                     scaleType = ImageView.ScaleType.CENTER
-                    setImageDrawable(InkIconDrawable(kind.icon, color, context.dp(24)))
+                    setImageDrawable(InkIconDrawable(kind.icon, iconTint, context.dp(20)))
                     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-                }, LayoutParams(context.dp(32), context.dp(28)))
-                addView(context.text(kind.label, 16f, color, ReaderStyle.activeHeadingFace).apply {
+                }, LayoutParams(context.dp(22), context.dp(22)))
+                addView(context.text(kind.label, 14.5f, color, ReaderStyle.activeHeadingFace).apply {
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
-                    setShadowLayer(2f, 0f, 0f, fill)
-                })
+                }, LayoutParams(-1, -2).apply { topMargin = context.dp(6) })
             }, FrameLayout.LayoutParams(-1, -1))
         }
+    }
+
+    private fun showDailySparkDialog(
+        items: List<LibrarySearchHit>,
+        excludedReading: Set<String>,
+        ribbon: HomeStatusRibbon,
+        offset: Int,
+    ) {
+        val spark = InkRewardsEngine.dailySpark(context, offset)
+        android.app.AlertDialog.Builder(context)
+            .setTitle("✨ Daily Spark · ${spark.kind}")
+            .setMessage("“${spark.quote}”\n\n— ${spark.source}")
+            .setNeutralButton("Another") { _, _ ->
+                showDailySparkDialog(items, excludedReading, ribbon, offset + 1)
+            }
+            .setNegativeButton("Close", null)
+            .setPositiveButton("✓ Keep & Reflect (+25 XP)") { _, _ ->
+                InkRewardsEngine.recordEvent(context, "spark_review", 25)
+                render(items, excludedReading, ribbon)
+            }
+            .inkShow(DialogPalette.Home)
     }
 
     private fun showContinueList(resume: List<LibrarySearchHit>) {

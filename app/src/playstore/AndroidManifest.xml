@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <activity android:name=".CommunityActivity" tools:node="remove" />
+        <activity android:name=".PublicCatalogActivity" tools:node="remove" />
+        <activity android:name=".SharedLibraryActivity" tools:node="remove" />
+        <activity android:name=".BookstoreActivity" tools:node="remove" />
+        <provider
+            android:name=".SharedDownloadProvider"
+            android:authorities="${applicationId}.shared-downloads"
+            tools:node="remove" />
+    </application>
+</manifest>

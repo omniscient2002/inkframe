@@ -10,7 +10,7 @@ class WorkspaceSnapshotTest {
             version = 1,
             exportedAtMs = 1_750_000_000_000L,
             preferences = SnapshotPreferences(
-                colorPreset = ColorPreset.OLED_OBSIDIAN.name,
+                colorPreset = ColorPreset.KYOTO_KINTSUGI.name,
                 themeMode = "dark",
                 oledBlack = true,
                 customAccent = "#14B8A6",
@@ -32,7 +32,7 @@ class WorkspaceSnapshotTest {
         val json = WorkspaceSnapshot.encode(original)
         val decoded = WorkspaceSnapshot.decode(json)
 
-        assertEquals(ColorPreset.OLED_OBSIDIAN.name, decoded.preferences.colorPreset)
+        assertEquals(ColorPreset.KYOTO_KINTSUGI.name, decoded.preferences.colorPreset)
         assertTrue(decoded.preferences.oledBlack)
         assertEquals("#14B8A6", decoded.preferences.customAccent)
         assertTrue(decoded.preferences.volumePageKeys)

@@ -126,12 +126,6 @@ internal class BookstoreActivity : Activity() {
             })
             titleCol.addView(text("100% Digital · eBooks, Comics & Audio", 12f, HomeStyle.muted))
             addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f))
-
-            addView(text("Partners", 12f, HomeStyle.accent, "sans-serif-medium").apply {
-                setPadding(dp(11), dp(6), dp(11), dp(6))
-                background = pressable(HomeStyle.surface, 12)
-                setOnClickListener { openPartnerSetupDialog() }
-            })
         }
         root.addView(header)
 
